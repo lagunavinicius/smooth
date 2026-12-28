@@ -105,6 +105,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    /// What is playing, at the top of the screen. It has no place in the row of the bar.
+    Music,
 }
 
 impl Island {
@@ -122,6 +124,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Music,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -190,6 +193,8 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// The music has an island of its own at the top of the screen, instead of a turn in the pill.
+    pub music_top: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -218,6 +223,22 @@ impl Bar {
                 let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
                 self.order.insert(at, Island::Tray);
             }
+        }
+    }
+}
+
+impl Bar {
+    /// Does the music hang by itself at the top? With the bar at that edge the pill is there already
+    /// and keeps the music.
+    pub fn music_apart(&self) -> bool {
+        self.music_top && self.edge == Edge::Bottom
+    }
+    /// The edge an island hangs on.
+    pub fn edge_of(&self, i: Island) -> Edge {
+        if i == Island::Music {
+            Edge::Top
+        } else {
+            self.edge
         }
     }
 }
@@ -344,6 +365,7 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            music_top: true,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
@@ -449,7 +471,7 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.order.retain(|i| *i != Island::Music && seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -501,6 +523,24 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn music_has_a_place_of_its_own_at_the_top() {
+        // A file from before this switch.
+        let mut c = Config::parse("[bar]\nedge = \"bottom\"\norder = [\"status\", \"pill\", \"apps\"]");
+        assert!(c.bar.music_top && c.bar.music_apart());
+        assert_eq!((c.bar.edge_of(Island::Music), c.bar.edge_of(Island::Pill)), (Edge::Top, Edge::Bottom));
+        // With the bar up there as well it stays in the pill.
+        c.bar.edge = Edge::Top;
+        assert!(!c.bar.music_apart());
+        c.bar.edge = Edge::Bottom;
+        c.bar.music_top = false;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.bar.music_top && !saved.bar.music_apart());
+        // It is never one of the islands in the row, whatever somebody wrote into the file.
+        let odd = Config::parse("[bar]\norder = [\"music\", \"status\", \"pill\", \"apps\"]");
+        assert_eq!(odd.bar.order, [Island::Status, Island::Pill, Island::Apps]);
     }
 
     #[test]

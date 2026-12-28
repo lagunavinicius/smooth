@@ -237,13 +237,44 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
+        "music" => What::Music,
         _ => match name.split_once('-') {
+            // The island of the music, and its player in every state it can be in.
+            Some(("music", mode)) => {
+                let t = st.track.as_mut()?;
+                match mode {
+                    "island" | "line" => {}
+                    "modes" => (t.shuffle, t.repeat) = (Some(true), Some(os::media::Repeat::One)),
+                    "paused" | "rest" => t.playing = false,
+                    "one" => (t.sources, t.can_shuffle, t.can_repeat) = (1, false, false),
+                    "live" => (t.duration, t.can_seek, t.can_next, t.can_prev, t.can_shuffle, t.can_repeat) = (0.0, false, false, false, false, false),
+                    "plain" => {
+                        (t.artist, t.title) = (String::new(), "Northern Lights and Other Songs for a Very Long Winter by the Sea".into());
+                        st.cover = None;
+                    }
+                    "bare" => {
+                        t.artist.clear();
+                        st.cover = None;
+                    }
+                    "long" => {
+                        t.title = "Northern Lights and Other Songs for a Very Long Winter by the Sea".into();
+                        t.artist = "The Quiet Hours and the Orchestra of the Northern Coast".into();
+                    }
+                    _ => return None,
+                }
+                match mode {
+                    "island" | "rest" | "bare" | "long" => What::Island(Island::Music),
+                    "line" => What::Line,
+                    _ => What::Music,
+                }
+            }
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 if mode != "music" {
                     st.track = None;
                 }
+                st.cfg.bar.music_top = false;
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
@@ -474,11 +505,19 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
+/// Whether it is shown on the upper edge of the screen.
+fn hangs(w: &What) -> bool {
+    matches!(w, What::Line | What::Music | What::Island(Island::Music))
+}
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
+        Some(x) if hangs(x) => {
+            let s = views::size(st, sh, ctx, x);
+            (s.0 + 80.0, s.1 + 40.0)
+        }
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -499,6 +538,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                     glass(p, st, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
                 }
+            }
+            Some(x) if hangs(x) => {
+                let r = rect(40.0, 0.0, w - 80.0, h - 40.0);
+                let shape = smooth_compose::notch::picture(pw, ph, crate::surface::px(r, scale), views::radius(x, r.h) * scale, scale);
+                p.image(&Bitmap::new(pw, ph, shape), p.area(), 0.0, 1.0);
+                view(p, st, ctx, x, r);
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
@@ -544,6 +589,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
     st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.black = Palette::new(true, st.accent, st.cfg.look.tint);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),

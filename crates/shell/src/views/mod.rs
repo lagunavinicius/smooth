@@ -4,6 +4,7 @@ pub mod clips;
 pub mod drop;
 pub mod home;
 pub mod menu;
+pub mod music;
 pub mod quick;
 pub mod settings;
 pub mod start;
@@ -15,6 +16,7 @@ pub mod widgets;
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
 use smooth_compose::painter::Shared;
+use smooth_core::color::Palette;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -50,6 +52,8 @@ pub mod topic {
 pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
+        What::Music => tr("Music").into(),
+        What::Line => settings::island_name(smooth_core::config::Island::Music).into(),
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -87,6 +91,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
+        What::Island(I::Music) | What::Line => MEDIA | ICONS,
+        What::Music => MEDIA | ICONS | APPS | VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -145,6 +151,7 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
+        What::Island(I::Music) | What::Music => (format!("{w:?}{}", st.track.as_ref().map_or("", |t| t.title.as_str())), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -161,6 +168,8 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
+        What::Line => music::LINE,
+        What::Music => music::size(st, ctx),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
@@ -188,21 +197,34 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
+/// The colours a surface is painted in. What grows out of the frame of the screen is black, whatever the theme.
+pub fn palette(st: &State, w: &What) -> Palette {
+    use smooth_core::config::Island as I;
+    match w {
+        What::Island(I::Music) | What::Line | What::Music => st.black,
+        _ => st.pal,
+    }
+}
+
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(_) | What::Line => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
+        What::Music => music::ROUND,
         _ => 28.0,
     }
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
+    ui.c = palette(ui.st, w);
     match w {
         What::Island(i) => bar::draw(ui, *i),
+        What::Line => music::line(ui),
+        What::Music => music::draw(ui),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),

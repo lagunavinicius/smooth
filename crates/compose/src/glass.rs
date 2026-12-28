@@ -4,6 +4,7 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
+use crate::notch;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -41,6 +42,8 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// The soft ends of what grows out of the edge of the screen, for high and for low things.
+    ends: [CompositionSurfaceBrush; 2],
 }
 
 impl GlassStyle {
@@ -55,7 +58,14 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        let end = |low| -> Result<CompositionSurfaceBrush> {
+            let (w, h, px) = notch::end_picture(low, scale);
+            let layer = gfx.layer()?;
+            layer.paint(w as f32, h as f32, 1.0, |p| p.raw(w, h, &px))?;
+            layer.stretch()?;
+            Ok(layer.brush().clone())
+        };
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, ends: [end(false)?, end(true)?] })
     }
 }
 
@@ -104,6 +114,10 @@ pub struct Glass {
     pressed: Cell<bool>,
     lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
+    /// 1 if its upper edge is the edge of the screen, -1 if it is the lower one, else 0. It does not leave that edge.
+    joined: Cell<f32>,
+    /// The soft ends of what hangs there.
+    ends: RefCell<Vec<SpriteVisual>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
@@ -114,23 +128,25 @@ impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
-        for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
+        for n in NAMES.iter().chain(&[h!("ax"), h!("ay"), h!("up")]) {
             props.InsertScalar(n, 0.0)?;
         }
+        props.InsertScalar(h!("k"), 1.0)?;
         let expr = |e: &HSTRING| -> Result<ExpressionAnimation> {
             let x = c.CreateExpressionAnimationWithExpression(e)?;
             x.SetReferenceParameter(h!("g"), &props)?;
             Ok(x)
         };
-        const POS: &str = "Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay)";
-        let pos2 = expr(&HSTRING::from(POS))?;
+        // Joined to the edge of the screen, the outline goes on beyond it, with the round corners out of sight.
+        let pos2 = expr(h!("Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay - Max(g.up, 0) * g.r)"))?;
+        let outline = expr(h!("Vector2(g.w, g.h + Abs(g.up) * g.r)"))?;
         let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
-        let radius = expr(h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))"))?;
+        let radius = expr(&HSTRING::from(format!("Vector2(Min(g.r, g.h / 2) + {}, Min(g.r, g.h / 2))", notch::soft_expr())))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.StartAnimation(h!("Offset"), &pos2)?;
-        geo.StartAnimation(h!("Size"), &size)?;
+        geo.StartAnimation(h!("Size"), &outline)?;
         geo.StartAnimation(h!("CornerRadius"), &radius)?;
 
         let root = c.CreateContainerVisual()?;
@@ -180,6 +196,8 @@ impl Glass {
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
+            joined: Cell::new(0.0),
+            ends: RefCell::new(vec![]),
             frost: RefCell::new(None),
         })
     }
@@ -257,7 +275,12 @@ impl Glass {
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
+        if self.joined.get() == 0.0 {
+            Ok(())
+        } else {
+            self.blacken(s)
+        }
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -280,6 +303,40 @@ impl Glass {
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
     }
 
+    /// From now on it is a part of the frame of the screen (see `notch`) and hangs on the upper edge, or on the lower one
+    /// with `up` -1. `k`: pixels to a unit of the interface.
+    pub fn join(&self, up: f32, k: f32, s: &GlassStyle) -> Result<()> {
+        self.joined.set(up);
+        self.props.InsertScalar(h!("k"), k)?;
+        self.props.InsertScalar(h!("up"), up)?;
+        let (w, h) = notch::end_expr();
+        let edge = "g.py - g.h * g.ay + g.h * Max(-g.up, 0)";
+        // The same pictures for all corners, turned over for the other sides. A pixel of it lies under the body, so that no
+        // light comes through between them.
+        let (left, right, low) = ("g.px - g.w * g.ax + 1", "g.px - g.w * g.ax + g.w - 1", notch::low_expr());
+        // One of the two is always solid, or the ends would turn grey on the way.
+        let (high, low) = (format!("Min(2 - 2 * {low}, 1)"), format!("Min(2 * {low}, 1)"));
+        for (x, side, there) in [(left, -1.0, high.clone()), (left, -1.0, low.clone()), (right, 1.0, high.clone()), (right, 1.0, low.clone())] {
+            let v = self.gfx.compositor.CreateSpriteVisual()?;
+            v.SetScale(Vector3 { X: side, Y: up, Z: 1.0 })?;
+            v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3({x}, {edge}, 0)")))?)?;
+            v.StartAnimation(h!("Size"), &self.expr(&HSTRING::from(format!("Vector2({w} + 1, {h})")))?)?;
+            v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(there))?)?;
+            self.root.Children()?.InsertAtBottom(&v)?;
+            self.ends.borrow_mut().push(v);
+        }
+        self.blacken(s)
+    }
+    /// No glass at all: nothing shines through, and nothing sets it off from the frame.
+    fn blacken(&self, s: &GlassStyle) -> Result<()> {
+        self.backdrop.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(Color::BLACK))?)?;
+        for (i, v) in self.ends.borrow().iter().enumerate() {
+            v.SetBrush(&s.ends[i % 2])?;
+        }
+        self.tint.SetIsVisible(false)?;
+        self.rim.SetIsVisible(false)?;
+        self.shadow.SetIsVisible(false)
+    }
     /// Change the resting point without moving anything.
     pub fn set_anchor(&self, ax: f32, ay: f32) -> Result<()> {
         if self.anchor.get() == (ax, ay) {
@@ -347,11 +404,12 @@ impl Glass {
             return Ok(());
         }
         let r = self.target().rect;
-        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
+        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy() - self.joined.get() * r.h / 2.0, Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
     /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
     pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
+        let dy = if self.joined.get() == 0.0 { dy } else { 0.0 };
         if self.lifted.replace(dy) == dy {
             return Ok(());
         }

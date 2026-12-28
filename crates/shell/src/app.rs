@@ -2,7 +2,8 @@
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
-use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::layout;
+use crate::overlay::{in_the_middle, Music, MusicScene, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -44,6 +45,8 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// The pointer has rested on the line of the music, or left what it called with that.
+    Music,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -94,6 +97,8 @@ struct TrayMenu {
 
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
+/// How long the pointer rests on something, in milliseconds, before it opens after having called it.
+pub const CALLED: u64 = 1000;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
@@ -201,6 +206,11 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    /// The screens where a window lies under the island of the music, and the one where the pointer called it all the same.
+    beneath: Vec<isize>,
+    pub called: Option<isize>,
+    /// Its player was closed under the pointer, which has to leave before it opens it again by resting there.
+    pub shut: bool,
     pub game: bool,
     visible: bool,
     /// The player whose sound moves the bars.
@@ -310,6 +320,9 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            beneath: vec![],
+            called: None,
+            shut: false,
             game: false,
             visible: true,
             listening: None,
@@ -511,13 +524,13 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let looked_at = matches!(self.panel(), Some(What::Home | What::Music));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if looked_at && playing {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -557,7 +570,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if matches!(self.panel(), Some(What::Home | What::Music)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -610,6 +623,14 @@ impl App {
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
+            }
+            Tick::Music => {
+                self.called = self.on_music();
+                if self.called.is_some() {
+                    // Whoever has just called it is still looking for something in it.
+                    self.later(Tick::Tip, CALLED);
+                }
+                self.dirty |= topic::VIEW;
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
@@ -923,7 +944,13 @@ impl App {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
             }
-            Msg::Track(t) => {
+            Msg::Track(mut t) => {
+                if matches!(self.grab, crate::input::Grab::Slide(Slide::Seek, ..)) && !keep_place(st.track.as_ref(), t.as_mut()) {
+                    // What was being moved is over.
+                    self.grab = crate::input::Grab::None;
+                    win::capture(None);
+                }
+                let had = st.music_shown();
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -936,6 +963,14 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                let has = st.music_shown();
+                if had != has {
+                    if !has && self.panel() == Some(&What::Music) {
+                        self.close(!self.soft);
+                    }
+                    self.follow();
+                    self.look_around();
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1200,6 +1235,7 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.black = Palette::new(true, accent, cfg.look.tint);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1347,12 +1383,17 @@ impl App {
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
+        self.follow();
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
         }
+    }
+
+    /// Hear of windows that move, but only while something of ours gets out of their way.
+    fn follow(&self) {
+        wins::FOLLOW.store(self.st.cfg.bar.hide == Hide::Covered || self.st.music_shown(), Relaxed);
     }
 
     pub fn refresh_apps(&mut self) {
@@ -1452,10 +1493,14 @@ impl App {
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
+        self.beneath.clear();
         for s in &self.screens {
-            let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
+            let reached = |area| self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, area));
+            if self.st.cfg.bar.hide == Hide::Covered && reached(s.area(&self.st)) {
                 self.reached.push(s.m.id);
+            }
+            if self.st.music_shown() && reached(s.music_area(&self.st)) {
+                self.beneath.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
@@ -1498,7 +1543,16 @@ impl App {
         if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
+        // Nor does the player.
+        if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music && self.covered.contains(&p.monitor)) {
+            self.close(false);
+        }
         self.aside();
+    }
+    /// The screen on which the pointer is on the island of the music, whatever that is there.
+    fn on_music(&self) -> Option<isize> {
+        let (win, ..) = self.hover.filter(|h| h.1 == Slot::Bar(Island::Music))?;
+        self.screens.iter().find(|s| s.input == win).map(|s| s.m.id)
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -1514,9 +1568,12 @@ impl App {
                 self.after(Tick::Look, 400);
             }
             let s = &self.screens[n];
-            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
+            // What belongs to the music does not need the bar.
+            let of_music = |p: &&Panel| p.what == What::Music || matches!(p.what, What::Menu(_)) && self.st.music_shown() && layout::edge_at(&self.st, p.from.y) != self.st.cfg.bar.edge;
+            let used = [&self.shown.panel, &self.shown.menu].into_iter().flatten().filter(|p| p.monitor == id).any(|p| of_music(&p));
+            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id && !of_music(p)).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id && !of_music(&p));
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -1528,9 +1585,10 @@ impl App {
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
-            if s.side != side {
+            let music = Music::of(MusicScene { playing: self.st.music_shown(), full, beneath: self.beneath.contains(&id), used: used || self.called == Some(id) });
+            if (s.side, s.music) != (side, music) {
                 let from = self.along(&self.screens[n]);
-                self.screens[n].step_aside(&self.st, self.motion, side, from);
+                self.screens[n].step_aside(&self.st, self.motion, side, music, from);
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -1633,11 +1691,12 @@ impl App {
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
+            What::Music => Island::Music,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !crate::overlay::floats(&self.st, &what) {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1753,6 +1812,7 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        self.shut = p.what == What::Music && self.on_music().is_some();
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -2135,6 +2195,13 @@ impl App {
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
             }
+        }
+        if was.bar.music_apart() != now.bar.music_apart() {
+            if self.panel() == Some(&What::Music) {
+                self.close(true);
+            }
+            self.follow();
+            self.look_around();
         }
         let g = |c: &Config| {
             let g = &c.general;

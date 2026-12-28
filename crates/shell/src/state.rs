@@ -26,6 +26,10 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    /// All that is left of the island of the music over a window that lies under it.
+    Line,
+    /// The island of the music, opened: its player.
+    Music,
     Home,
     Start,
     Code,
@@ -49,6 +53,13 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+}
+
+impl What {
+    /// An island as it lies there, with nothing open in it.
+    pub fn closed(&self) -> bool {
+        matches!(self, What::Island(_) | What::Line)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,10 +379,23 @@ pub enum Pill {
     Idle,
 }
 
+/// While the slider is held the song is where the finger has it, whatever the player says. `false` if the news is
+/// about another song, or there is none any more.
+pub fn keep_place(old: Option<&os::media::Track>, new: Option<&mut os::media::Track>) -> bool {
+    let (Some(old), Some(new)) = (old, new) else { return false };
+    let same = (&old.app, &old.title, &old.artist) == (&new.app, &new.title, &new.artist);
+    if same {
+        (new.position, new.at) = (old.position, old.at);
+    }
+    same
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
+    /// The same on black, for what grows out of the frame of the screen.
+    pub black: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
@@ -471,6 +495,7 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
+            black: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
             accent,
@@ -624,7 +649,12 @@ impl State {
             own
         }
     }
+    /// Is there music for its own island? With `Bar::music_apart` the pill leaves it alone.
+    pub fn music_shown(&self) -> bool {
+        self.cfg.bar.music_apart() && self.track.is_some()
+    }
     pub fn pill(&self) -> Pill {
+        let track = self.track.as_ref().filter(|_| !self.cfg.bar.music_apart());
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
@@ -641,13 +671,13 @@ impl State {
             Pill::Making
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if track.is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if track.is_some() {
             Pill::Media
         } else {
             Pill::Idle
@@ -701,7 +731,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
@@ -725,6 +755,62 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn music_is_in_its_island_or_in_the_pill_but_not_in_both() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let shows = |st: &State| (st.music_shown(), st.pill());
+        assert_eq!(shows(&st), (false, Pill::Idle));
+        st.track = Some(song(true));
+        assert_eq!(shows(&st), (true, Pill::Idle));
+        // Whatever comes next has the pill to itself.
+        st.now = 1000;
+        st.own = vec![OwnEvent { title: "Dentist".into(), start: 1600 }];
+        assert_eq!(shows(&st), (true, Pill::Next(1600, "Dentist".into())));
+        st.track = Some(song(false));
+        assert_eq!(shows(&st), (true, Pill::Next(1600, "Dentist".into())), "paused, it stays as long as in the pill");
+        // Switched off, or with the bar up there too, all is as it was.
+        use smooth_core::config::{Bar, Edge};
+        for bar in [Bar { music_top: false, ..Bar::default() }, Bar { edge: Edge::Top, ..Bar::default() }] {
+            st.cfg.bar = bar;
+            assert_eq!(shows(&st), (false, Pill::Next(1600, "Dentist".into())), "an event comes before paused music");
+            st.track = Some(song(true));
+            assert_eq!(shows(&st), (false, Pill::Media));
+            st.track = Some(song(false));
+        }
+        st.own.clear();
+        assert_eq!(shows(&st), (false, Pill::Media));
+    }
+    #[test]
+    fn a_held_slider_stays_with_its_song() {
+        let was = os::media::Track { position: 80.0, duration: 200.0, ..song(true) };
+        let mut same = os::media::Track { position: 12.0, duration: 200.0, playing: false, ..song(true) };
+        assert!(keep_place(Some(&was), Some(&mut same)));
+        assert_eq!((same.position, same.playing), (80.0, false));
+        let mut next = os::media::Track { title: "Next".into(), position: 0.0, ..was.clone() };
+        assert!(!keep_place(Some(&was), Some(&mut next)));
+        assert_eq!(next.position, 0.0);
+        assert!(!keep_place(Some(&was), None));
+    }
+    pub fn song(playing: bool) -> os::media::Track {
+        os::media::Track {
+            app: "Player".into(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing,
+            position: 0.0,
+            duration: 0.0,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            shuffle: None,
+            repeat: None,
+            can_shuffle: false,
+            can_repeat: false,
+            sources: 1,
+        }
     }
     #[test]
     fn a_holiday_lasts_all_day() {

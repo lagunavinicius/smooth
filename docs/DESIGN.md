@@ -50,6 +50,11 @@ cheapest that still looks like glass) and *solid* (also used when Windows is tol
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
+What grows out of the frame of the screen (`Glass::join`) is no glass but solid black, in both themes, without tint, rim or shadow. It widens in a
+soft curve where it meets the edge and is round on the other side. A line, an island and a panel are the same shape in different sizes:
+`compose/notch.rs` works the curves out from the height, once as expressions for the compositor and once in Rust for tests and `--render`. The soft
+ends are small pictures beside the body, held there by expressions of the same property set. What is painted on it uses the dark colours (`views::palette`).
+
 ## Movement
 
 `motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is
@@ -198,6 +203,20 @@ reaches it), whether the pointer called it back, whether something of it is open
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
+## The island of the music
+
+With the bar at the lower edge, music has an island of its own in the middle of the upper one (`Island::Music`, `views/music.rs`), and the pill
+leaves it alone (`Bar::music_apart`, `State::pill`). With the bar at the upper edge, or the switch off, the pill shows music as before.
+`Bar::edge_of` and `layout::music` are the only places that say where it hangs.
+
+- It is there as long as a player offers a song, on every screen that has a bar, and does not hide with the bar. In full screen it is gone.
+- Where a window reaches its place, tabs and title buttons are in the way, so it becomes a line of 74×4 units. A pure function decides
+  (`Music::of` in `shell/overlay.rs`). The line is part of the input window, so touching it is an ordinary mouse message; the island comes
+  out after 160 ms and goes back 300 ms after the pointer left.
+- A click opens the player, resting on it does too. Opened by resting, it closes when the pointer leaves.
+- The input region is the body of the shape. The soft ends belong to the program below.
+- The line shows no wave, so nothing listens to the sound for it. All other waves share one listener.
+
 ## Moving windows
 
 A preview dragged out of the bar becomes a card of its own (`Overlay::haul`). It follows the pointer without a spring, on every
@@ -296,7 +315,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`,
+  `music`, `music-island`, `music-line`, `music-modes`, `music-paused`, `music-plain`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

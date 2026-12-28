@@ -76,11 +76,26 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// Where the island of the music hangs, closed or open: in the middle of the upper edge, and part of it.
+/// It grows downwards.
+pub fn music(ctx: Ctx, s: (f32, f32)) -> Rect {
+    rect(((ctx.w - s.0) / 2.0).round(), 0.0, s.0, s.1)
+}
+/// The edge something at the height `y` hangs on; whatever opens there opens away from it.
+pub fn edge_at(st: &State, y: f32) -> Edge {
+    if st.music_shown() && y < STRIP {
+        st.cfg.bar.edge_of(Island::Music)
+    } else {
+        st.cfg.bar.edge
+    }
+}
+
 /// The part between the middle of an island and the edge of the screen. It belongs to the island
 /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
 /// desktop has all of its corner. What opens under dropped files keeps it, or they would leave as it opens.
 pub fn to_the_edge(st: &State, ctx: Ctx, what: &What, r: Rect) -> Option<Rect> {
-    if !matches!(what, What::Island(_) | What::Drop) {
+    // The island of the music reaches the edge as it is.
+    if !matches!(what, What::Island(_) | What::Drop) || *what == What::Island(Island::Music) {
         return None;
     }
     let corner = *what == What::Island(Island::ShowDesktop) && r.right() > ctx.w - MARGIN - 1.0;
@@ -106,14 +121,23 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
     let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let y = match edge_at(st, from.y) {
+        Edge::Bottom => from.y.min(bottom + 3.0) - gap - s.1,
+        Edge::Top if st.music_shown() => from.bottom() + gap,
+        Edge::Top => from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap,
+    };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
-    let bottom = st.cfg.bar.edge == Edge::Bottom;
-    if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
-        return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
+    let edge = edge_at(st, y);
+    if if edge == Edge::Bottom { y > ctx.h - STRIP } else { y < STRIP } {
+        let line = match edge {
+            Edge::Bottom => ctx.h - STRIP,
+            Edge::Top if st.music_shown() => bar::H,
+            Edge::Top => STRIP,
+        };
+        return above(st, ctx, rect(x, line, 0.0, 0.0), s, 4.0);
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
@@ -143,6 +167,7 @@ mod tests {
         let files = |f: &str| smooth_core::drops::offered(&[f.to_string()]);
         for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (800.0, 600.0), (420.0, 800.0)] {
             let (mut ctx, mut st) = screen(w, h);
+            st.cfg.bar.music_top = false;
             let order = st.cfg.bar.order.clone();
             for (edge, at, offers, toast) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| {
                 let files = &files;
@@ -310,7 +335,7 @@ mod tests {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
         // One that may stand apart from the row has a test of its own.
-        st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::ShowDesktop).collect();
+        st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| !matches!(i, Island::ShowDesktop | Island::Music)).collect();
         for w in [1920.0, 1366.0, 1080.0, 800.0] {
             let mut ctx = screen(w, 900.0).0;
             let v = islands(&st, &sh, &mut ctx, None);
@@ -330,5 +355,21 @@ mod tests {
             let r = at(&st, ctx, x, 767.0, (200.0, 300.0));
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h);
         }
+    }
+    #[test]
+    fn the_music_hangs_in_the_middle_of_the_upper_edge_and_opens_downwards() {
+        let (ctx, mut st) = screen(1366.0, 768.0);
+        let closed = music(ctx, (260.0, bar::H));
+        for r in [closed, music(ctx, (400.0, 170.0)), music(ctx, (96.0, 4.0))] {
+            assert!(r.y == 0.0 && (r.cx() - ctx.w / 2.0).abs() <= 0.5, "{r:?}");
+        }
+        assert_eq!(to_the_edge(&st, ctx, &What::Island(Island::Music), closed), None);
+        // A tip and a menu do not cover the island, and the rest of the screen is as it was without music.
+        let (tip, low) = ((120.0, 30.0), rect(600.0, 720.0, 40.0, 40.0));
+        let was = (above(&st, ctx, low, tip, 8.0), at(&st, ctx, 700.0, 740.0, (200.0, 300.0)), at(&st, ctx, 700.0, 300.0, (200.0, 300.0)));
+        st.track = Some(crate::state::tests::song(true));
+        assert!(above(&st, ctx, closed, tip, 8.0).y >= closed.bottom());
+        assert!(at(&st, ctx, 700.0, 20.0, (200.0, 300.0)).y >= closed.bottom());
+        assert_eq!((above(&st, ctx, low, tip, 8.0), at(&st, ctx, 700.0, 740.0, (200.0, 300.0)), at(&st, ctx, 700.0, 300.0, (200.0, 300.0))), was);
     }
 }

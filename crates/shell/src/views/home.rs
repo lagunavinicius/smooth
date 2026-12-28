@@ -3,10 +3,12 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::color::Color;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use smooth_platform::media::{Cmd, Track};
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
@@ -144,68 +146,76 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
-    let tint = music_color(st);
-    let open = player_target(st, &t.app);
+    let tint = music_color(st, &c);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
-    match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
-        None => {
-            ui.p.fill(cover, 13.0, c.track);
-            ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
-        }
-    }
-    if let Some(act) = &open {
-        let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
-        s.detail = t.title.clone();
-    }
+    cover(ui, t, a.cut_left(92.0), 13.0);
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    another(ui, t, &mut top);
+    names(ui, t, top);
+    let mut keys = a.cut_bottom(32.0);
+    if t.duration > 0.0 {
+        seek(ui, t, rect(a.x, a.y + 3.0, a.w, 14.0));
+        let w = 56.0;
+        ui.text(&countdown(t.now() as i64), keys.cut_left(w), 11.5, 400, c.dim);
+        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+    }
+    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+/// The cover, which opens the player.
+pub(super) fn cover(ui: &mut Ui, t: &Track, r: Rect, round: f32) {
+    let (st, c) = (ui.st, ui.c);
+    match &st.cover {
+        Some(k) => ui.p.image(&k.1, r, round, 1.0),
+        None => {
+            ui.p.fill(r, round, c.track);
+            let k = (r.h * 0.48).round();
+            ui.picture(&IconRef::App(t.app.clone()), r.center(k, k));
+        }
+    }
+    if let Some(act) = player_target(st, &t.app) {
+        let s = ui.spot(r, tr("Open"), round, act);
+        s.detail = t.title.clone();
+    }
+}
+/// The button that goes on to the next player, if there are several, at the right end of `top`.
+pub(super) fn another(ui: &mut Ui, t: &Track, top: &mut Rect) {
     if t.sources > 1 {
         let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(Cmd::Other));
     }
+}
+/// Title and artist, which open the player as well.
+pub(super) fn names(ui: &mut Ui, t: &Track, top: Rect) {
+    let (st, c) = (ui.st, ui.c);
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
-    if let Some(act) = open {
+    if let Some(act) = player_target(st, &t.app) {
         let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
         let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
         let s = ui.spot(hit, tr("Open"), 8.0, act);
         s.detail = t.title.clone();
     }
-    let mut keys = a.cut_bottom(32.0);
-    let now = t.now();
-    if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = (now / t.duration) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
-        if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
-            s.role = Role::Slider;
-            s.glow = None;
-            s.value = v;
-        }
-        let w = 56.0;
-        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
-    }
-    use smooth_platform::media::Cmd;
-    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
 }
-
-pub(super) fn transport_keys(
-    ui: &mut Ui,
-    keys: Rect,
-    playing: bool,
-    prev: Option<smooth_platform::media::Cmd>,
-    toggle: Option<smooth_platform::media::Cmd>,
-    next: Option<smooth_platform::media::Cmd>,
-) {
+/// How far the song is, to be moved where the player allows it.
+pub(super) fn seek(ui: &mut Ui, t: &Track, line: Rect) {
+    let (tint, c) = (music_color(ui.st, &ui.c), ui.c);
+    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+    let v = (t.now() / t.duration) as f32;
+    ui.p.fill(bar, 2.0, c.track);
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+    if t.can_seek {
+        ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+        let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
+}
+pub(super) fn transport_keys(ui: &mut Ui, keys: Rect, playing: bool, prev: Option<Cmd>, toggle: Option<Cmd>, next: Option<Cmd>) {
     let c = ui.c;
     let m = keys.center(128.0, 32.0);
     let [p, k, n] = [0.0, 48.0, 96.0].map(|x| rect(m.x + x, m.y, 32.0, 32.0));
@@ -214,7 +224,7 @@ pub(super) fn transport_keys(
     }
     if let Some(cmd) = toggle {
         ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
-        let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
+        let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { Color::WHITE };
         ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
         ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
     }
