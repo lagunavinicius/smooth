@@ -81,6 +81,37 @@ fn releases() {
 }
 
 #[test]
+fn spotify_answers() {
+    let client = spotify::ClientId::parse("0123456789abcdef0123456789abcdef").unwrap();
+    let state = spotify::Secret::new("st4te");
+    let words = spotify::Words { done: "ok".into(), failed: "no".into() };
+    let mut strangers = 0;
+    feed(&["GET /callback?code=AQ%2Dx&state=st4te HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "GET /callback?error=access_denied&state=st4te HTTP/1.1\r\n\r\n"], |t| {
+        let h = spotify::heard(t.as_bytes(), &state);
+        assert!(t.contains("st4te") || t.contains('%') || matches!(h, spotify::Heard::Nothing | spotify::Heard::Stranger), "{t}");
+        strangers += matches!(h, spotify::Heard::Stranger) as u32;
+        assert!(!spotify::reply(&h, &words).contains("st4te"));
+    });
+    assert!(strangers > 100);
+    let song = r#"{"name":"One","uri":"spotify:track:7a3LWj5xSFhFRYmztS8wgK","is_local":false,"duration_ms":183999,"artists":[{"name":"A"},{"name":"B, C"}],"album":{"name":"Al","images":[{"url":"https://i.scdn.co/64","width":64}]}}"#;
+    feed(&[&format!(r#"{{"item":{song}}}"#), &format!(r#"{{"currently_playing":{song},"queue":[{song}]}}"#)], |t| {
+        let q = spotify::queue(t).unwrap_or_default();
+        for s in spotify::playing(t).ok().flatten().iter().chain(&q.now).chain(&q.next) {
+            let _ = (spotify::same_song("One", "A, B, C", s), spotify::same_song(&s.title, &s.artists.join(", "), s), spotify::same_song(t, t, s));
+        }
+    });
+    feed(&[r#"{"devices":[{"id":"a","is_active":true,"is_restricted":false,"name":"PC","type":"computer"}]}"#, "[true]"], |t| drop((spotify::devices(t), spotify::liked(t))));
+    feed(&[r#"{"access_token":"a","token_type":"Bearer","expires_in":3600,"refresh_token":"r","client":"0123456789abcdef0123456789abcdef","access":"a","refresh":"r","got":1,"until":2}"#], |t| {
+        for k in spotify::Tokens::read(t, &client, None, 1000).iter().chain(&spotify::Tokens::load(t.as_bytes(), &client)) {
+            let _ = (k.due(i64::MIN), k.due(0), k.due(i64::MAX), k.save());
+        }
+    });
+    feed(&[r#"{"error":{"status":429,"reason":"QUOTA_EXCEEDED"}}"#, r#"{"error":"invalid_grant"}"#, "7200"], |t| {
+        let _ = (spotify::trouble(spotify::Place::Tokens, 400, t, None), spotify::trouble(spotify::Place::Queue, 429, t, Some(t)));
+    });
+}
+
+#[test]
 fn plan_limits() {
     let look = |p: usage::Plan| {
         for w in &p.windows {
