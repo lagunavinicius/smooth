@@ -987,6 +987,9 @@ impl App {
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
+                } else {
+                    // The desktop is no window on the bar, so nobody else says that it is in front now.
+                    self.after(Tick::Look, 60);
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),

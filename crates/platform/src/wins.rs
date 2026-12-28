@@ -130,16 +130,8 @@ fn owner_of(h: HWND) -> Owner {
 impl Lister {
     /// Front to back.
     pub fn list(&self) -> Vec<Win> {
-        unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
-            unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
-            true.into()
-        }
-        let mut all: Vec<HWND> = Vec::with_capacity(256);
-        unsafe {
-            let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
-        }
         let mut owners = self.owners.borrow_mut();
-        let out: Vec<Win> = all
+        let out: Vec<Win> = all()
             .into_iter()
             .filter(|h| on_taskbar(*h))
             .filter_map(|h| {
@@ -192,6 +184,18 @@ pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
 /// The window itself, or the main one if it is a dialog of it.
 pub fn root_owner(h: isize) -> isize {
     unsafe { id(GetAncestor(hwnd(h), GA_ROOTOWNER)) }
+}
+/// Every top-level window, seen or not, front to back.
+pub fn all() -> Vec<HWND> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::with_capacity(256);
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
 }
 pub fn pid(h: HWND) -> u32 {
     let mut p = 0;
@@ -412,6 +416,17 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
 }
 
+/// Is `a` in front of `b`, or `b` gone? `all` are front to back.
+fn in_front(all: &[HWND], a: HWND, b: HWND) -> bool {
+    all.iter().find(|h| **h == a || **h == b) == Some(&a)
+}
+/// To show the desktop, Explorer minimises what it can and lays the desktop over the rest, such as a full-screen game.
+/// That stays visible and in its place, as far as Windows says. Otherwise the desktop is behind everything.
+fn behind_desktop(h: HWND) -> bool {
+    let desktop = unsafe { GetShellWindow() };
+    !desktop.is_invalid() && unsafe { IsWindowVisible(desktop) }.as_bool() && in_front(&all(), desktop, h)
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
@@ -436,7 +451,7 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
+        (is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor) && !behind_desktop(w)).then_some(m.0 as isize)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
@@ -452,7 +467,7 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
         if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() && GetWindowRect(w, &mut q).is_err() {
             return false;
         }
-        q.left < r && q.right > l && q.top < b && q.bottom > t
+        q.left < r && q.right > l && q.top < b && q.bottom > t && !behind_desktop(w)
     }
 }
 fn is_shell_overlay(class: &str, exe: &str) -> bool {
@@ -685,6 +700,19 @@ mod tests {
             assert!(icon(id(w)).is_some_and(|p| p.w > 0 && p.bgra.iter().any(|b| *b != 0)));
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
+        }
+    }
+    #[test]
+    fn what_lies_in_front_is_known() {
+        unsafe {
+            let new = || CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("order"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
+            let (a, b) = (new(), new());
+            for (front, back) in [(a, b), (b, a)] {
+                SetWindowPos(back, Some(front), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+                assert!(in_front(&all(), front, back) && !in_front(&all(), back, front));
+            }
+            DestroyWindow(b).unwrap();
+            DestroyWindow(a).unwrap();
         }
     }
     #[test]
