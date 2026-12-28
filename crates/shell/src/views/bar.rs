@@ -4,6 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
+use smooth_core::battery::{DeviceKind, Peripheral};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
@@ -78,7 +79,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::Batteries if !s.detail.is_empty() => Some(s.detail.clone()),
+            Island::Batteries | Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
     }
@@ -96,6 +98,10 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        Island::Batteries => {
+            let one = |d: &Peripheral| [d.name.as_str(), &device_level(d), battery_state(d)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+            st.device_batteries().iter().map(one).collect::<Vec<_>>().join(", ")
+        }
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
@@ -145,6 +151,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
+        Island::Batteries => w("Device batteries"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
@@ -237,11 +244,46 @@ pub fn volume_glyph(st: &State) -> char {
     }
 }
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
-    let i = (b.percent as usize + 5) / 10;
-    if b.plugged {
+    battery_level_glyph(b.percent, b.plugged)
+}
+fn battery_level_glyph(percent: u8, powered: bool) -> char {
+    let i = (percent as usize + 5) / 10;
+    if powered {
         g::CHARGING[i.min(10)]
     } else {
         g::BATTERY[i.min(10)]
+    }
+}
+
+pub(super) fn device_glyph(d: &Peripheral) -> char {
+    match d.kind {
+        DeviceKind::Mouse => g::MOUSE,
+        DeviceKind::Touchpad => g::TOUCHPAD,
+        DeviceKind::Headset => g::HEADPHONES,
+        DeviceKind::Keyboard => g::KEYBOARD,
+        DeviceKind::Gamepad => g::GAMEPAD,
+        DeviceKind::Phone => g::PHONE,
+        DeviceKind::Speaker => g::SPEAKER,
+        DeviceKind::Other => battery_level_glyph(d.percent.unwrap_or(0), false),
+    }
+}
+fn device_level(d: &Peripheral) -> String {
+    d.level_label().unwrap_or_else(|| d.detail.clone())
+}
+pub(super) fn battery_state(d: &Peripheral) -> &'static str {
+    match d {
+        _ if d.charging => tr("Charging"),
+        _ if !d.live => tr("Last known"),
+        _ => "",
+    }
+}
+pub(super) fn battery_color(d: &Peripheral, c: Palette) -> Color {
+    if !d.live {
+        c.dim
+    } else if d.percent.is_some_and(|p| p <= 15) && !d.charging {
+        c.bad
+    } else {
+        c.text
     }
 }
 
@@ -381,6 +423,26 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(4.0);
                 f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
+            }
+        }
+        Island::Batteries => {
+            let devices = st.device_batteries();
+            if devices.is_empty() {
+                f.icon(g::BATTERY[0], 17.0, c.dim);
+            }
+            for (i, d) in devices.iter().enumerate() {
+                f.gap(if i > 0 { 12.0 } else { 0.0 });
+                let col = battery_color(d, c);
+                f.icon(device_glyph(d), 17.0, col);
+                let level = device_level(d);
+                if !level.is_empty() {
+                    f.gap(4.0);
+                    f.text(&level, 13.0, 600, col);
+                }
+                if d.charging {
+                    f.gap(2.0);
+                    f.icon(g::BOLT, 11.0, c.accent);
+                }
             }
         }
         Island::Ai => {
@@ -837,6 +899,41 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_battery_island_includes_every_reading() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1280.0, h: 800.0 };
+        let mut devices = vec![Peripheral { name: "Headphones".into(), kind: DeviceKind::Headset, percent: Some(30), live: true, ..Default::default() }];
+        st.peripheral_batteries = Some(devices.clone());
+        let (one, _) = size(&st, &sh, ctx, Island::Batteries);
+        devices.push(Peripheral { name: "Mouse".into(), kind: DeviceKind::Mouse, percent: Some(93), ..Default::default() });
+        st.peripheral_batteries = Some(devices);
+        let label = detail(&st, Island::Batteries);
+        assert!(label.contains("Headphones") && label.contains("Mouse"));
+        assert!(size(&st, &sh, ctx, Island::Batteries).0 > one + 20.0);
+        assert_ne!(device_glyph(&st.device_batteries()[0]), device_glyph(&st.device_batteries()[1]));
+    }
+
+    #[test]
+    fn device_level_prefers_level_text_and_keeps_detail_fallback() {
+        use super::*;
+        let xinput = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(60), level: "Medium".into(), live: true, ..Default::default() };
+        let empty = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(5), level: "Empty".into(), live: true, ..Default::default() };
+        let detail_only = Peripheral { name: "Earbuds".into(), kind: DeviceKind::Headset, detail: "L 40%, R 80%".into(), live: true, ..Default::default() };
+        let numeric = Peripheral { name: "Mouse".into(), kind: DeviceKind::Mouse, percent: Some(93), live: true, ..Default::default() };
+        assert_eq!(device_level(&xinput), "Medium");
+        assert_eq!(device_level(&empty), "Empty");
+        assert_eq!(device_level(&detail_only), "L 40%, R 80%");
+        assert_eq!(device_level(&numeric), "93%");
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.peripheral_batteries = Some(vec![xinput, detail_only]);
+        assert_eq!(detail(&st, Island::Batteries), "Xbox · Medium, Earbuds · L 40%, R 80%");
+    }
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

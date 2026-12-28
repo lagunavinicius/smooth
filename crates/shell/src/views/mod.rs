@@ -45,6 +45,7 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const PERIPHERALS: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -90,6 +91,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Batteries) | What::Widget(I::Batteries) => PERIPHERALS,
         What::Widget(_) => VIEW,
         What::Island(I::Music) | What::Line => MEDIA | ICONS,
         What::Music => MEDIA | ICONS | APPS | VIEW,
