@@ -6,7 +6,7 @@ use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
-use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
+use smooth_compose::{Backdrop, Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
@@ -789,6 +789,22 @@ pub struct Surface {
     pub rect: Rect,
 }
 
+/// Labels and previews come and go with the pointer.
+fn fleeting(what: &What) -> bool {
+    matches!(what, What::Tip(_) | What::Windows(_))
+}
+/// What lies behind it. Each live backdrop that opens above the bar or closes again makes all of the bar flash, so what comes
+/// and goes has a plain one.
+fn behind(b: &Backdrop, what: &What) -> Backdrop {
+    match b {
+        Backdrop::Live if fleeting(what) => Backdrop::Solid,
+        b => b.clone(),
+    }
+}
+fn made_of(style: &GlassStyle, what: &What) -> GlassStyle {
+    GlassStyle { backdrop: behind(&style.backdrop, what), ..style.clone() }
+}
+
 impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
@@ -796,7 +812,7 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
-        glass.style(style, &cx.st.pal)?;
+        glass.style(&made_of(style, what), &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -805,6 +821,13 @@ impl Surface {
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+    }
+    /// Something else is about to be shown on this glass, which may be made of something else.
+    pub fn make_ready(&self, cx: &Cx, style: &GlassStyle, what: &What) -> Result<()> {
+        if fleeting(&self.what) != fleeting(what) {
+            self.glass.style(&made_of(style, what), &cx.st.pal)?;
+        }
+        Ok(())
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -857,7 +880,7 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        self.glass.style(&made_of(style, &self.what), &cx.st.pal)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
@@ -890,6 +913,12 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_what_comes_and_goes_is_plain() {
+        let live = |what: What| matches!(behind(&Backdrop::Live, &what), Backdrop::Live);
+        assert!(!live(What::Tip("Editor".into())) && !live(What::Windows("editor".into())));
+        assert!(live(What::Island(smooth_core::config::Island::Apps)) && live(What::Start) && live(What::Menu(crate::state::Menu::Bar)));
+    }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {
         for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
