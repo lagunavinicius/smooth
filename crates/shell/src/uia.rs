@@ -196,7 +196,7 @@ pub fn forget(win: isize) {
 }
 
 pub fn answer(h: HWND, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
-    let win = handle(h);
+    let win = win::lead(handle(h));
     if l.0 as i32 != UiaRootObjectId || !SNAPS.with_borrow(|s| s.contains_key(&win)) {
         return None;
     }

@@ -211,6 +211,8 @@ pub struct App {
     pub called: Option<isize>,
     /// Its player was closed under the pointer, which has to leave before it opens it again by resting there.
     pub shut: bool,
+    /// When a panel last opened by pointing.
+    pub softly: Instant,
     pub game: bool,
     visible: bool,
     /// The player whose sound moves the bars.
@@ -323,6 +325,7 @@ impl App {
             beneath: vec![],
             called: None,
             shut: false,
+            softly: Instant::now(),
             game: false,
             visible: true,
             listening: None,
@@ -530,7 +533,7 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if looked_at && playing {
+        } else if looked_at && self.st.song_runs() {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -570,7 +573,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if matches!(self.panel(), Some(What::Home | What::Music)) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.st.song_runs() && matches!(self.panel(), Some(What::Home | What::Music)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -625,7 +628,7 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Music => {
-                self.called = self.on_music();
+                self.called = self.on_music().filter(|id| self.called == Some(*id) || self.screen(*id).is_some_and(|s| s.music == Music::Line));
                 if self.called.is_some() {
                     // Whoever has just called it is still looking for something in it.
                     self.later(Tick::Tip, CALLED);
@@ -950,7 +953,7 @@ impl App {
                     self.grab = crate::input::Grab::None;
                     win::capture(None);
                 }
-                let had = st.music_shown();
+                let had = st.music_words();
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -963,9 +966,10 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
-                let has = st.music_shown();
+                let has = st.music_words();
+                // Another song makes the island wider or narrower, so a window may lie under it that did not before.
                 if had != has {
-                    if !has && self.panel() == Some(&What::Music) {
+                    if has.is_none() && self.panel() == Some(&What::Music) {
                         self.close(!self.soft);
                     }
                     self.follow();
@@ -1313,6 +1317,7 @@ impl App {
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        (self.called, self.shut) = (None, false);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
@@ -1393,7 +1398,7 @@ impl App {
 
     /// Hear of windows that move, but only while something of ours gets out of their way.
     fn follow(&self) {
-        wins::FOLLOW.store(self.st.cfg.bar.hide == Hide::Covered || self.st.music_shown(), Relaxed);
+        wins::follow_moves(self.st.cfg.bar.hide == Hide::Covered || self.st.music_shown());
     }
 
     pub fn refresh_apps(&mut self) {
@@ -1550,7 +1555,7 @@ impl App {
         self.aside();
     }
     /// The screen on which the pointer is on the island of the music, whatever that is there.
-    fn on_music(&self) -> Option<isize> {
+    pub fn on_music(&self) -> Option<isize> {
         let (win, ..) = self.hover.filter(|h| h.1 == Slot::Bar(Island::Music))?;
         self.screens.iter().find(|s| s.input == win).map(|s| s.m.id)
     }
@@ -1588,7 +1593,11 @@ impl App {
             let music = Music::of(MusicScene { playing: self.st.music_shown(), full, beneath: self.beneath.contains(&id), used: used || self.called == Some(id) });
             if (s.side, s.music) != (side, music) {
                 let from = self.along(&self.screens[n]);
+                let shrunk = music == Music::Line && s.music != music;
                 self.screens[n].step_aside(&self.st, self.motion, side, music, from);
+                if shrunk {
+                    self.music_shrunk(n);
+                }
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -1748,6 +1757,7 @@ impl App {
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
+        self.softly = Instant::now();
         self.dirty |= topic::VIEW;
     }
     /// Have ready what a panel is going to show.

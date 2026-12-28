@@ -11,7 +11,7 @@ use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
-use smooth_motion::Motion;
+use smooth_motion::{Motion, Spring};
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
@@ -168,6 +168,10 @@ pub struct Overlay {
     pub show: isize,
     pub input: isize,
     pub input_bounds: (i32, i32, i32, i32),
+    /// Takes the clicks on the island of the music, for `input`.
+    music_input: isize,
+    music_bounds: (i32, i32, i32, i32),
+    music_region: Vec<Patch>,
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
     /// The islands, and what opens above them.
@@ -199,7 +203,7 @@ pub struct Overlay {
     shot_flight: Option<ContainerVisual>,
     /// What is being dragged out of the stash.
     held: Option<Held>,
-    region: Vec<(i32, i32, i32, i32, i32)>,
+    region: Vec<Patch>,
     pub side: Side,
     pub music: Music,
     /// The pill is out without the others, so it takes the middle of the screen.
@@ -214,12 +218,13 @@ pub struct Overlay {
 impl Overlay {
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
-        Self::inside(gfx, st, m, show, input).inspect_err(|_| {
+        let made = win::second(input).and_then(|music_input| Self::inside(gfx, st, m, show, input, music_input).inspect_err(|_| win::destroy(music_input)));
+        made.inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })
     }
-    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
+    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize, music_input: isize) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
@@ -239,6 +244,9 @@ impl Overlay {
             show,
             input,
             input_bounds: (0, 0, 1, 1),
+            music_input,
+            music_bounds: (0, 0, 1, 1),
+            music_region: vec![],
             gfx: gfx.clone(),
             _target: target,
             bars,
@@ -655,31 +663,31 @@ impl Overlay {
     /// Take clicks exactly where there is glass.
     fn mask(&mut self, st: &State) {
         let k = self.scale;
-        let mut v: Vec<_> = vec![];
+        let mut v: Vec<(Option<Island>, Patch)> = vec![];
         if self.side != Side::Here && !self.kept_off {
             // A thread at the edge brings the bar back.
             let strip = (2.0 * k).round().max(2.0) as i32;
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
-            v.push((0, y, self.m.w, y + strip, 0));
+            v.push((None, (0, y, self.m.w, y + strip, 0)));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.shows(b.0)).filter_map(|b| layout::to_the_edge(st, self.ctx, &b.1.what, b.1.rect)).collect();
         for r in resting {
             let r = px(r, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
+            v.push((None, (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0)));
         }
-        for s in self.bar.iter().filter(|b| self.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
-            v.push(patch(s.rect, views::radius(&s.what, s.rect.h), k));
+        let islands = self.bar.iter().filter(|b| self.shows(b.0)).map(|b| (Some(b.0), &b.1));
+        for (i, s) in islands.chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten().map(|s| (None, s))) {
+            v.push((i, patch(s.rect, views::radius(&s.what, s.rect.h), k)));
         }
-        if v != self.region {
-            let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);
-            if bounds != self.input_bounds {
-                win::place(self.input, self.m.x + bounds.0, self.m.y + bounds.1, bounds.2, bounds.3);
-                self.input_bounds = bounds;
+        let (bar, music) = by_window(v);
+        take(&self.m, self.input, &mut self.region, &mut self.input_bounds, bar);
+        let (had, has) = (!self.music_region.is_empty(), !music.is_empty());
+        take(&self.m, self.music_input, &mut self.music_region, &mut self.music_bounds, music);
+        if had != has {
+            win::visible(self.music_input, has);
+            if has {
+                win::raise(self.music_input);
             }
-            win::region(self.input, (bounds.0, bounds.1), &v);
-            self.region = v;
-            let music = self.bar.iter().find(|b| b.0 == Island::Music && self.shows(b.0)).map(|b| px(b.1.rect, k).offset(self.m.x as f32, self.m.y as f32));
-            crate::drop::not_here(self.input, music);
         }
     }
 
@@ -795,7 +803,7 @@ impl Overlay {
                 }
                 // What grows from less swings further, so the place of the pointer stands out.
                 let near = (1.0 - f / 600.0).max(0.0);
-                c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
+                c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, arrival(motion, i, near), after, motion.content_out())
             } else {
                 // The furthest go first, the last one is where the pointer was.
                 let after = if i == Island::Music { Duration::ZERO } else { motion.wave((last - f) * 0.4) };
@@ -840,6 +848,7 @@ impl Overlay {
         win::visible(self.show, true);
         win::raise(self.show);
         win::raise(self.input);
+        win::raise(self.music_input);
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
@@ -986,6 +995,7 @@ impl Overlay {
         if self.out() {
             win::raise(self.show);
             win::raise(self.input);
+            win::raise(self.music_input);
         } else if !self.kept_off {
             win::raise(self.input);
         }
@@ -998,6 +1008,7 @@ impl Drop for Overlay {
         self.strip = None;
         crate::uia::forget(self.input);
         crate::drop::refuse(self.input);
+        win::destroy(self.music_input);
         win::destroy(self.input);
         win::destroy(self.show);
     }
@@ -1011,9 +1022,42 @@ fn shows((side, music): (Side, Music), i: Island) -> bool {
     }
 }
 
+/// `left, top, right, bottom, radius` in pixels of the screen.
+type Patch = (i32, i32, i32, i32, i32);
+/// What the two windows take: the one of the bar, and the one of the music. In one window the two edges of the screen
+/// would make it as large as the screen, and live wallpapers would take that for a program in full screen.
+fn by_window(all: Vec<(Option<Island>, Patch)>) -> (Vec<Patch>, Vec<Patch>) {
+    let (music, bar): (Vec<_>, Vec<_>) = all.into_iter().partition(|p| p.0 == Some(Island::Music));
+    let of = |v: Vec<(_, Patch)>| v.into_iter().map(|p| p.1).collect();
+    (of(bar), of(music))
+}
+/// Let a window take clicks there and nowhere else, and be no larger than that.
+fn take(m: &Monitor, win: isize, region: &mut Vec<Patch>, bounds: &mut (i32, i32, i32, i32), v: Vec<Patch>) {
+    if v == *region {
+        return;
+    }
+    let b = smooth_core::layout::input_bounds(&v, m.w, m.h);
+    if b != *bounds {
+        win::place(win, m.x + b.0, m.y + b.1, b.2, b.3);
+        *bounds = b;
+    }
+    win::region(win, (b.0, b.1), &v);
+    *region = v;
+}
+
+/// How an island comes over the edge; `near` as for `Motion::emerge`. The music is one with the edge: if it swung too
+/// far, what lies behind would show between the two.
+fn arrival(motion: Motion, i: Island, near: f32) -> Option<Spring> {
+    if i == Island::Music {
+        motion.retreat()
+    } else {
+        motion.emerge(near)
+    }
+}
+
 /// The part of the input window that belongs to glass at `r`, in pixels, with its corner radius. What hangs on the upper
 /// edge has no round corners there. Its soft ends are left to the program below: they are thin, and look like the frame.
-fn patch(r: Rect, radius: f32, k: f32) -> (i32, i32, i32, i32, i32) {
+fn patch(r: Rect, radius: f32, k: f32) -> Patch {
     let (p, q) = (px(r, k), (radius * k) as i32);
     let up = if r.y <= 0.0 { q } else { 0 };
     (p.x as i32, p.y as i32 - up, p.right() as i32, p.bottom() as i32, q)
@@ -1045,6 +1089,31 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn no_window_of_ours_is_as_large_as_the_screen() {
+        let size = |v: &[Patch]| smooth_core::layout::input_bounds(v, 1920, 1080);
+        // The bar is hidden, so its thread is at the lower edge, and the player is open at the upper one.
+        let (thread, player) = ((0, 1078, 1920, 1080, 0), (766, -36, 1154, 178, 36));
+        assert_eq!(size(&[thread, player]), (0, 0, 1920, 1080), "in one window they would be");
+        let (bar, music) = by_window(vec![(None, thread), (Some(Island::Music), player)]);
+        assert_eq!((size(&bar), size(&music)), ((0, 1078, 1920, 2), (766, 0, 388, 178)));
+        // The same with the bar in sight, and a panel over it.
+        let (bar, music) = by_window(vec![(Some(Island::Pill), (400, 1020, 1520, 1070, 20)), (Some(Island::Music), player), (None, (760, 420, 1160, 1010, 24))]);
+        assert_eq!((size(&bar), size(&music)), ((400, 420, 1120, 650), (766, 0, 388, 178)));
+        assert_eq!(by_window(vec![(None, thread)]).1, []);
+    }
+    #[test]
+    fn the_music_does_not_come_off_the_edge() {
+        use smooth_motion::{Speed, Style};
+        for style in [Style::Springy, Style::Calm] {
+            let motion = Motion { style, speed: Speed::Normal, reduced: false };
+            let over = |i| arrival(motion, i, 1.0).map_or(0.0, |s| s.overshoot());
+            assert_eq!(over(Island::Music), 0.0);
+            if style == Style::Springy {
+                assert!(over(Island::Pill) > 0.1, "the others may swing");
+            }
+        }
+    }
     #[test]
     fn clicks_beside_the_music_are_not_ours() {
         let (w, h) = views::music::LINE;

@@ -129,7 +129,7 @@ fn call_message() -> u32 {
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
-        let me = id(h);
+        let me = lead(id(h));
         let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
         let screen = |x: i32, y: i32| {
             let mut p = POINT { x, y };
@@ -139,7 +139,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         let [shell, explorer, call] = IDS.get();
         match m {
             WM_MOUSEMOVE => {
-                if WATCHED.replace(me) != me {
+                if WATCHED.replace(id(h)) != id(h) {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                     let _ = TrackMouseEvent(&mut t);
                 }
@@ -148,6 +148,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             // WM_MOUSELEAVE
             0x02A3 => {
+                if gone_over(id(h), WATCHED.get()) {
+                    return LRESULT(0);
+                }
                 WATCHED.set(0);
                 push(Ev::Leave(me));
             }
@@ -283,6 +286,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// The window that events of this one are reported for: the other one, if it was made with `second`, else itself.
+pub fn lead(h: isize) -> isize {
+    match unsafe { GetWindowLongPtrW(hwnd(h), GWLP_USERDATA) } {
+        0 => h,
+        lead => lead,
+    }
+}
+/// The pointer has left a window, but only for the other one of the same screen, which has already heard of it.
+fn gone_over(from: isize, to: isize) -> bool {
+    to != from && lead(to) == lead(from)
+}
+
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
 
@@ -330,17 +345,34 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
-        for h in [show, input] {
-            // They cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one,
-            // turns on "do not disturb" by itself, and notifications arrive without a sound.
-            let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
-            let on = BOOL(1);
-            use windows::Win32::Graphics::Dwm::*;
-            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
-            // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
-            let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
-        }
+        mark(show);
+        mark(input);
         Ok((id(show), id(input)))
+    }
+}
+/// They lie above everything, but are not a program in full screen. Without this mark Windows takes them for one,
+/// turns on "do not disturb" by itself, and notifications arrive without a sound.
+fn mark(h: HWND) {
+    use windows::Win32::Graphics::Dwm::*;
+    unsafe {
+        let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let on = BOOL(1);
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
+        let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+    }
+}
+/// A second window that takes clicks, for something at the other edge of the screen: one around both would be as large as
+/// the screen. What happens to it is reported for `input`, which keeps the keyboard. It is not shown yet.
+pub fn second(input: isize) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+        let h = CreateWindowExW(style, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, 0, 0, 1, 1, None, None, Some(hi.into()), None)?;
+        SetWindowLongPtrW(h, GWLP_USERDATA, input);
+        SetWindowRgn(h, Some(CreateRectRgn(0, 0, 0, 0)), false);
+        mark(h);
+        Ok(id(h))
     }
 }
 /// Move and resize a window without activating or redrawing it.
@@ -391,7 +423,9 @@ pub fn capture(h: Option<isize>) {
     unsafe {
         match h {
             Some(h) => {
-                SetCapture(hwnd(h));
+                // The window the pointer is in keeps it, or that would seem to have left it.
+                let under = WATCHED.get();
+                SetCapture(hwnd(if lead(under) == h { under } else { h }));
             }
             None => {
                 let _ = ReleaseCapture();
@@ -500,6 +534,21 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn two_windows_of_a_screen_report_as_one() {
+        register().unwrap();
+        let (show, input) = pair(-9000, -9000, 10, 10).unwrap();
+        let (other, music) = (pair(-9000, -9000, 10, 10).unwrap(), second(input).unwrap());
+        assert_eq!([input, music, show].map(lead), [input, input, show]);
+        unsafe { SendMessageW(hwnd(music), WM_LBUTTONDOWN, None, Some(LPARAM(0))) };
+        assert!(matches!(next(), Some(Ev::Press(h, Button::Left, 0, 0)) if h == input));
+        // From one to the other the pointer stays on the screen; to another screen, or away, it does not.
+        assert!(gone_over(music, input) && gone_over(input, music));
+        assert!(!gone_over(music, music) && !gone_over(music, other.1) && !gone_over(music, 0));
+        for h in [show, input, music, other.0, other.1] {
+            destroy(h);
+        }
+    }
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);

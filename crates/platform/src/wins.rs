@@ -6,7 +6,7 @@ use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -529,7 +529,7 @@ pub enum Change {
     List,
     /// Another process took the foreground.
     Foreground,
-    /// The window in front moved or changed size; only with `FOLLOW`.
+    /// The window in front moved or changed size; only after `follow_moves`.
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
@@ -537,8 +537,18 @@ pub enum Change {
     Bubble(isize),
 }
 
-/// Report `Change::Moved` as well.
-pub static FOLLOW: AtomicBool = AtomicBool::new(false);
+static FOLLOW: AtomicBool = AtomicBool::new(false);
+/// The thread of `watch`, once it can be spoken to.
+static WATCHER: AtomicU32 = AtomicU32::new(0);
+/// Report `Change::Moved` as well, or no longer, from now on.
+pub fn follow_moves(on: bool) {
+    if FOLLOW.swap(on, SeqCst) != on {
+        let thread = WATCHER.load(SeqCst);
+        if thread != 0 {
+            let _ = unsafe { PostThreadMessageW(thread, WM_APP, WPARAM(0), LPARAM(0)) };
+        }
+    }
+}
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
 const MOVES: Duration = Duration::from_millis(50);
 
@@ -601,7 +611,7 @@ pub fn watch(post: Post<Change>) {
             if let Some(old) = FOLLOWED.take() {
                 let _ = UnhookWinEvent(old);
             }
-            if FOLLOW.load(Relaxed) {
+            if FOLLOW.load(SeqCst) {
                 let thread = GetWindowThreadProcessId(h, None);
                 if thread != 0 {
                     let e = EVENT_OBJECT_LOCATIONCHANGE;
@@ -621,9 +631,15 @@ pub fn watch(post: Post<Change>) {
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
-        follow(GetForegroundWindow());
         let mut m = MSG::default();
+        // This makes the queue. Whoever changes `FOLLOW` before the thread is known is heard by the `follow` after it.
+        let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
+        WATCHER.store(GetCurrentThreadId(), SeqCst);
+        follow(GetForegroundWindow());
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.hwnd.is_invalid() && m.message == WM_APP {
+                follow(GetForegroundWindow());
+            }
             DispatchMessageW(&m);
         }
     });

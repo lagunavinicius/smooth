@@ -32,6 +32,10 @@ Each monitor has a pair of windows covering all of it:
 - the **showing** window has no redirection bitmap, holds the tree of visuals and lets every click through;
 - the **input** window is invisible and has a region cut to the islands and panels, so clicks elsewhere reach whatever is below.
 
+The input window is only as large as what is in its region, because live wallpapers take one that covers the screen for a program in full screen.
+So the island of the music, at the other edge, has a second one (`win::second`), which is hidden without music. What happens to it is
+reported for the first, which also keeps the keyboard, so nothing else has to know that there are two.
+
 One pair per screen, however many islands there are, is what makes a pill able to grow into a panel without any window being
 resized. With *Floating panels* enabled, the same pair draws the panel separately and leaves the islands in place.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
@@ -211,10 +215,12 @@ leaves it alone (`Bar::music_apart`, `State::pill`). With the bar at the upper e
 
 - It is there as long as a player offers a song, on every screen that has a bar, and does not hide with the bar. In full screen it is gone.
 - Where a window reaches its place, tabs and title buttons are in the way, so it becomes a line of 74×4 units. A pure function decides
-  (`Music::of` in `shell/overlay.rs`). The line is part of the input window, so touching it is an ordinary mouse message; the island comes
+  (`Music::of` in `shell/overlay.rs`). The line takes clicks and moves like any island, so touching it is an ordinary mouse message; the island comes
   out after 160 ms and goes back 300 ms after the pointer left.
 - A click opens the player, resting on it does too. Opened by resting, it closes when the pointer leaves.
-- The input region is the body of the shape. The soft ends belong to the program below.
+- The input region is the body of the shape. The soft ends belong to the program below. Files cannot be dropped there.
+- It comes over the edge without swinging too far, or what lies behind would show between the two.
+- While there is music, Smooth also hears of moves of the window in front, as with *hide when covered* (`wins::follow_moves`).
 - The line shows no wave, so nothing listens to the sound for it. All other waves share one listener.
 
 ## Moving windows

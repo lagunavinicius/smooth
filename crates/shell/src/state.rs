@@ -653,6 +653,14 @@ impl State {
     pub fn music_shown(&self) -> bool {
         self.cfg.bar.music_apart() && self.track.is_some()
     }
+    /// What the island of the music says, if it is there. Its width depends on that.
+    pub fn music_words(&self) -> Option<(String, String)> {
+        self.track.as_ref().filter(|_| self.music_shown()).map(|t| (t.title.clone(), t.artist.clone()))
+    }
+    /// Does the time of a song move on? Streams have none.
+    pub fn song_runs(&self) -> bool {
+        self.track.as_ref().is_some_and(|t| t.playing && t.duration > 0.0)
+    }
     pub fn pill(&self) -> Pill {
         let track = self.track.as_ref().filter(|_| !self.cfg.bar.music_apart());
         let now = Instant::now();
@@ -733,6 +741,21 @@ impl State {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    #[test]
+    fn only_what_changes_on_the_island_counts() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        assert_eq!((st.music_words(), st.song_runs()), (None, false));
+        st.track = Some(os::media::Track { duration: 200.0, ..song(true) });
+        let (was, runs) = (st.music_words(), st.song_runs());
+        assert!(was.is_some() && runs);
+        let t = st.track.as_mut().unwrap();
+        (t.position, t.playing) = (90.0, false);
+        assert_eq!((st.music_words(), st.song_runs()), (was.clone(), false), "it only stands still");
+        st.track = Some(os::media::Track { title: "A much longer title than before".into(), ..song(true) });
+        assert!(st.music_words() != was && !st.song_runs(), "another song, and a stream without an end");
+        st.cfg.bar.music_top = false;
+        assert_eq!(st.music_words(), None);
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

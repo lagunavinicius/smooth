@@ -1,7 +1,6 @@
 //! Files and text dragged onto the bar from other programs.
 use crate::win::{push, Ev};
 use smooth_core::drops::{offered, Offer};
-use smooth_core::Rect;
 use smooth_platform::clipboard;
 use smooth_platform::util::hwnd;
 use std::cell::{Cell, RefCell};
@@ -43,9 +42,8 @@ fn text(d: &IDataObject) -> Option<String> {
 }
 
 impl Target {
-    fn effect(&self, at: &POINTL) -> DROPEFFECT {
-        let closed = CLOSED.with_borrow(|c| c.iter().any(|(w, r)| *w == self.win && r.contains(at.x as f32, at.y as f32)));
-        if self.good.get() && !closed {
+    fn effect(&self) -> DROPEFFECT {
+        if self.good.get() {
             DROPEFFECT_COPY
         } else {
             DROPEFFECT_NONE
@@ -57,9 +55,9 @@ impl IDropTarget_Impl for Target_Impl {
         unsafe {
             let ok = !crate::take::OURS.load(Relaxed) && d.as_ref().is_some_and(|d| [CF_HDROP, CF_UNICODETEXT].iter().any(|f| d.QueryGetData(&format(*f)).is_ok()));
             self.good.set(ok);
-            *out = self.effect(pt);
+            *out = self.effect();
             if let (Some(h), Some(d)) = (&self.helper, d.as_ref()) {
-                let _ = h.DragEnter(hwnd(self.win), d, &POINT { x: pt.x, y: pt.y }, self.effect(pt));
+                let _ = h.DragEnter(hwnd(self.win), d, &POINT { x: pt.x, y: pt.y }, self.effect());
             }
         }
         if self.good.get() {
@@ -70,9 +68,9 @@ impl IDropTarget_Impl for Target_Impl {
     }
     fn DragOver(&self, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
         unsafe {
-            *out = self.effect(pt);
+            *out = self.effect();
             if let Some(h) = &self.helper {
-                let _ = h.DragOver(&POINT { x: pt.x, y: pt.y }, self.effect(pt));
+                let _ = h.DragOver(&POINT { x: pt.x, y: pt.y }, self.effect());
             }
         }
         if self.good.get() {
@@ -94,11 +92,11 @@ impl IDropTarget_Impl for Target_Impl {
     }
     fn Drop(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
         OVER.set(None);
-        unsafe { *out = self.effect(pt) };
+        unsafe { *out = self.effect() };
         if let Some(d) = d.as_ref().filter(|_| self.good.get()) {
             if let Some(h) = &self.helper {
                 unsafe {
-                    let _ = h.Drop(d, &POINT { x: pt.x, y: pt.y }, self.effect(pt));
+                    let _ = h.Drop(d, &POINT { x: pt.x, y: pt.y }, self.effect());
                 }
             }
             let f = files(d);
@@ -112,15 +110,6 @@ impl IDropTarget_Impl for Target_Impl {
 thread_local! {
     /// What is over one of our windows.
     static OVER: RefCell<Option<IDataObject>> = const { RefCell::new(None) };
-    /// The part of each window that takes nothing, on the desktop.
-    static CLOSED: RefCell<Vec<(isize, Rect)>> = const { RefCell::new(vec![]) };
-}
-/// Files are not for the music, so whoever drags them there sees that it does not take them.
-pub fn not_here(win: isize, place: Option<Rect>) {
-    CLOSED.with_borrow_mut(|c| {
-        c.retain(|x| x.0 != win);
-        c.extend(place.map(|p| (win, p)));
-    });
 }
 /// What can be done with it, or `None` when it has left again. The other program has to answer, so nobody asks
 /// before it matters. Only the names; nothing is opened while it is still on its way.
@@ -193,18 +182,6 @@ mod tests {
             assert_eq!((asked.get(), e), (0, DROPEFFECT_COPY));
             assert!(offers().is_some());
             assert_eq!(asked.get(), 1);
-            t.DragLeave().unwrap();
-        }
-        // Over the island of the music it is not taken, and beside it is.
-        not_here(0, Some(smooth_core::rect(100.0, 0.0, 200.0, 40.0)));
-        for (x, y, takes) in [(200, 20, DROPEFFECT_NONE), (300, 20, DROPEFFECT_COPY), (200, 40, DROPEFFECT_COPY)] {
-            unsafe { t.DragEnter(&d, keys, POINTL { x, y }, &mut e).unwrap() };
-            assert_eq!(e, takes);
-        }
-        not_here(0, None);
-        unsafe {
-            t.DragOver(keys, POINTL { x: 200, y: 20 }, &mut e).unwrap();
-            assert_eq!(e, DROPEFFECT_COPY);
             t.DragLeave().unwrap();
         }
         // It is gone, and nothing of it is kept.

@@ -52,6 +52,8 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
+/// A click this soon after the player has opened by itself was meant for the island that was there.
+const MEANT: Duration = Duration::from_millis(400);
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -274,14 +276,19 @@ impl App {
 
     /// The line of the music becomes its island while the pointer is there.
     fn call_music(&mut self, n: usize) {
-        let over = matches!(self.hover, Some((_, Slot::Bar(Island::Music), _)));
-        self.shut &= over;
+        let over = self.on_music();
+        self.shut &= over.is_some();
         self.cancel(Tick::Music);
-        if over && self.called.is_none() && self.screens[n].music == Music::Line {
-            // Long enough for a pointer on its way to something else.
-            self.after(Tick::Music, 160);
-        } else if !over && self.called.is_some() {
-            self.after(Tick::Music, 300);
+        if let Some(ms) = calls(over.map(|id| (id, self.screens[n].music)), self.called) {
+            self.after(Tick::Music, ms);
+        }
+    }
+    /// A window has come under the island of the music on screen `n`, perhaps while the pointer was on it.
+    pub fn music_shrunk(&mut self, n: usize) {
+        if self.on_music() == Some(self.screens[n].m.id) {
+            // Resting there no longer means its player, but the line can be called.
+            self.cancel(Tick::Tip);
+            self.call_music(n);
         }
     }
 
@@ -316,8 +323,7 @@ impl App {
             self.after(Tick::Tip, 140);
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Toggle(What::Music), _))) {
             // Over a window `Tick::Music` comes first.
-            let there = matches!(hit, Some((w, ..)) if self.screens.iter().any(|s| s.input == w && s.music == Music::Whole));
-            if there && !self.shut {
+            if hit.and_then(|h| self.index(h.0)).is_some_and(|n| rests_open(self.screens[n].music, self.shut)) {
                 self.after(Tick::Tip, rest);
             }
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
@@ -348,6 +354,9 @@ impl App {
             }
         }
         if let (Act::Open(w @ What::Shot) | Act::Toggle(w @ What::Music), None) = (&s.act, &self.shown.panel) {
+            if *w == What::Music && !rests_open(self.screens[n].music, self.shut) {
+                return;
+            }
             return self.open_soft(w.clone(), mon, r);
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
@@ -377,12 +386,12 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
-        let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+        let early = button == Button::Left && meant_for_island(slot, self.soft.then(|| self.softly.elapsed()));
+        let Some((spot, r)) = place.filter(|_| !early).and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else if self.soft && self.panel() == Some(&What::Music) && button == Button::Left {
-                // It has opened under a pointer that was about to click.
                 self.keep_open(h);
             } else {
                 self.set_field(self.home_field());
@@ -1382,9 +1391,54 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     }
 }
 
+/// How long the pointer has to be there, or away, before the island of the music is called or let go. `over`: the screen
+/// where it is on it, and what is there; `called`: the screen where it was called.
+fn calls(over: Option<(isize, Music)>, called: Option<isize>) -> Option<u64> {
+    match over {
+        Some((id, _)) if called == Some(id) => None,
+        // Long enough for a pointer on its way to something else.
+        Some((_, Music::Line)) => Some(160),
+        _ => called.map(|_| 300),
+    }
+}
+/// Has the player opened under a pointer that was about to click the island? `soft`: how long ago it opened by itself.
+fn meant_for_island(slot: Slot, soft: Option<Duration>) -> bool {
+    slot == Slot::Bar(Island::Music) && soft.is_some_and(|t| t < MEANT)
+}
+/// Does resting on the music open its player?
+fn rests_open(music: Music, shut: bool) -> bool {
+    music == Music::Whole && !shut
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_of_the_music_is_called_screen_by_screen() {
+        let (a, b) = (1, 2);
+        assert_eq!(calls(Some((a, Music::Line)), None), Some(160));
+        assert_eq!(calls(Some((b, Music::Line)), Some(a)), Some(160), "called on another screen");
+        assert_eq!(calls(Some((a, Music::Whole)), Some(a)), None, "it stays while the pointer is there");
+        assert_eq!(calls(Some((b, Music::Whole)), Some(a)), Some(300));
+        assert_eq!((calls(None, Some(a)), calls(None, None), calls(Some((a, Music::Whole)), None)), (Some(300), None, None));
+    }
+
+    #[test]
+    fn a_click_right_after_the_player_opens_presses_nothing_in_it() {
+        let (music, ms) = (Slot::Bar(Island::Music), |n| Some(Duration::from_millis(n)));
+        assert!(meant_for_island(music, ms(0)) && meant_for_island(music, ms(300)));
+        assert!(!meant_for_island(music, ms(600)), "by then it has been seen");
+        assert!(!meant_for_island(music, None), "it was opened by a click");
+        assert!(!meant_for_island(Slot::Bar(Island::Pill), ms(0)));
+    }
+
+    #[test]
+    fn resting_opens_the_player_only_out_of_its_island() {
+        assert!(rests_open(Music::Whole, false));
+        // A window has come under it meanwhile, or Esc has just closed it.
+        assert!(!rests_open(Music::Line, false) && !rests_open(Music::Whole, true) && !rests_open(Music::Gone, false));
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {

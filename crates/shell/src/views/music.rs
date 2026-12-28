@@ -54,7 +54,12 @@ fn player(ui: &mut Ui, t: &Track, r: Rect) {
     let c = ui.c;
     let mut a = r;
     let mut top = a.cut_top(COVER);
-    home::cover(ui, t, top.cut_left(COVER), 14.0);
+    let cover = top.cut_left(COVER);
+    home::cover(ui, t, cover, 14.0);
+    if ui.st.cover.is_some() {
+        // A dark cover would melt into the black, as in the closed island.
+        ui.p.stroke(cover, 14.0, 1.0, c.track);
+    }
     top.cut_left(14.0);
     // Below the house. The glyph, not the button around it, ends where the time and the last key do.
     home::another(ui, t, &mut rect(top.x, top.bottom() - 28.0, top.w + 8.0, 28.0));

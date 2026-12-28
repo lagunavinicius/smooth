@@ -182,5 +182,7 @@ mod tests {
         assert_eq!(b, (400, 420, 1120, 660));
         assert!(b.2 < 1920 && b.3 < 1080);
         assert_eq!(input_bounds(&[(-40, 1030, 2000, 1120, 18)], 1920, 1080), (0, 1030, 1920, 50));
+        // Parts at both edges make it as large as the screen, so each edge has a window of its own.
+        assert_eq!(input_bounds(&[(0, 1078, 1920, 1080, 0), (766, 0, 1154, 178, 36)], 1920, 1080), (0, 0, 1920, 1080));
     }
 }
