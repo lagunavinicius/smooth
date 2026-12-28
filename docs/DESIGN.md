@@ -144,6 +144,10 @@ lie on top without the keyboard. So whoever starts something says so (`App::expe
 not come forward, is brought to the front by us. If the keyboard has moved on in the meantime, nothing happens. If no window comes, the keyboard
 goes back to where it was before Start.
 
+What asks for administrator rights from the background gets no prompt at once: `consent.exe` waits in a minimised window that flashes on the taskbar.
+So whoever starts something as administrator names our window as the one that asks, if it has the keyboard, and a prompt that waits all the same
+counts as the new window. One that waited before does not, but the pill says so for as long as it waits, though not over a full screen. It is opened with the command the taskbar sends, `SC_RESTORE`.
+
 ## What was copied
 
 `core/stash.rs` keeps the list, `shell/clips.rs` does everything with it. Pictures are saved the way they were copied, each in a folder
@@ -200,6 +204,7 @@ reaches it), whether the pointer called it back, whether something of it is open
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away.
+- “Show desktop” does not always minimise what is full screen. It can lay the desktop over it, and what is behind the desktop covers nothing.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
   unseen while the mouse turns the view.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
@@ -238,7 +243,9 @@ The live picture is moved, not registered again, or it would blink with every st
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
-passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends. The layout of those requests is
+passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends.
+Now and then Explorer puts its own window in front, above all shortly after we start, and icons sent then never reach us. So whenever ours
+has to be put back in front, the programs that have no icon here are asked once more for theirs, with the message that says there is a new taskbar. The layout of those requests is
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 

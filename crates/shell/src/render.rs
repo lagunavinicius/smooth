@@ -163,6 +163,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Island(Island::Pill)
         }
+        "pill-prompt" => {
+            st.prompt = Some(1);
+            What::Island(Island::Pill)
+        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)

@@ -130,16 +130,8 @@ fn owner_of(h: HWND) -> Owner {
 impl Lister {
     /// Front to back.
     pub fn list(&self) -> Vec<Win> {
-        unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
-            unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
-            true.into()
-        }
-        let mut all: Vec<HWND> = Vec::with_capacity(256);
-        unsafe {
-            let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
-        }
         let mut owners = self.owners.borrow_mut();
-        let out: Vec<Win> = all
+        let out: Vec<Win> = all()
             .into_iter()
             .filter(|h| on_taskbar(*h))
             .filter_map(|h| {
@@ -193,6 +185,18 @@ pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
 pub fn root_owner(h: isize) -> isize {
     unsafe { id(GetAncestor(hwnd(h), GA_ROOTOWNER)) }
 }
+/// Every top-level window, seen or not, front to back.
+pub fn all() -> Vec<HWND> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::with_capacity(256);
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
+}
 pub fn pid(h: HWND) -> u32 {
     let mut p = 0;
     unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
@@ -201,9 +205,25 @@ pub fn pid(h: HWND) -> u32 {
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
+/// Asked for from the background, an administrator prompt does not come up by itself. consent.exe waits in a minimised
+/// window that flashes on the taskbar, and shows the prompt once somebody restores that. consent.exe belongs to the
+/// system, so an ordinary program may not even ask for its path. Whoever has another path only took the name.
+fn is_prompt(class: &str, exe: impl FnOnce() -> Option<String>) -> bool {
+    let real = |p: String| std::env::var("SystemRoot").is_ok_and(|r| p.eq_ignore_ascii_case(&format!(r"{r}\System32\consent.exe")));
+    class == "$$$Secure UAP Dummy Window Class For Interim Dialog" && exe().is_none_or(real)
+}
+/// Is it an administrator prompt that waits to be opened?
+pub fn waiting_prompt(h: isize) -> bool {
+    let w = hwnd(h);
+    unsafe { IsIconic(w).as_bool() && is_prompt(&class(w), || process_path(pid(w))) }
+}
 pub fn activate(h: isize) {
     unsafe {
         let w = hwnd(h);
+        if waiting_prompt(h) {
+            // What the taskbar sends it. It takes nothing else from an ordinary program.
+            let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+        }
         // Windows refuses this for programs that run as administrator, but lets us switch to them,
         // which brings them back as well.
         if IsIconic(w).as_bool() && !ShowWindowAsync(w, SW_RESTORE).as_bool() {
@@ -396,6 +416,17 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
 }
 
+/// Is `a` in front of `b`, or `b` gone? `all` are front to back.
+fn in_front(all: &[HWND], a: HWND, b: HWND) -> bool {
+    all.iter().find(|h| **h == a || **h == b) == Some(&a)
+}
+/// To show the desktop, Explorer minimises what it can and lays the desktop over the rest, such as a full-screen game.
+/// That stays visible and in its place, as far as Windows says. Otherwise the desktop is behind everything.
+fn behind_desktop(h: HWND) -> bool {
+    let desktop = unsafe { GetShellWindow() };
+    !desktop.is_invalid() && unsafe { IsWindowVisible(desktop) }.as_bool() && in_front(&all(), desktop, h)
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
@@ -420,7 +451,7 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
+        (is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor) && !behind_desktop(w)).then_some(m.0 as isize)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
@@ -436,7 +467,7 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
         if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() && GetWindowRect(w, &mut q).is_err() {
             return false;
         }
-        q.left < r && q.right > l && q.top < b && q.bottom > t
+        q.left < r && q.right > l && q.top < b && q.bottom > t && !behind_desktop(w)
     }
 }
 fn is_shell_overlay(class: &str, exe: &str) -> bool {
@@ -686,6 +717,28 @@ mod tests {
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
         }
+    }
+    #[test]
+    fn what_lies_in_front_is_known() {
+        unsafe {
+            let new = || CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("order"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
+            let (a, b) = (new(), new());
+            for (front, back) in [(a, b), (b, a)] {
+                SetWindowPos(back, Some(front), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+                assert!(in_front(&all(), front, back) && !in_front(&all(), back, front));
+            }
+            DestroyWindow(b).unwrap();
+            DestroyWindow(a).unwrap();
+        }
+    }
+    #[test]
+    fn a_prompt_that_waits_is_told_from_other_windows() {
+        let interim = "$$$Secure UAP Dummy Window Class For Interim Dialog";
+        let of = |class: &str, exe: Option<&str>| is_prompt(class, || exe.map(Into::into));
+        assert!(of(interim, None), "Windows does not say whose it is");
+        assert!(of(interim, Some(&format!(r"{}\system32\consent.exe", std::env::var("SystemRoot").unwrap()))), "Smooth runs as administrator");
+        assert!(!of(interim, Some(r"C:\Users\me\consent.exe")), "somebody pretends");
+        assert!(!of("Credential Dialog Xaml Host", None), "Windows asks for a password there");
     }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {

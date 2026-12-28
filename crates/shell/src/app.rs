@@ -226,6 +226,9 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
+    /// are on another virtual desktop.
+    pub recent: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -335,6 +338,7 @@ impl App {
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
+            recent: vec![],
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -872,7 +876,7 @@ impl App {
     }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
-        let known = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
+        let known = self.st.wins.iter().filter(|w| !w.minimized || wins::waiting_prompt(w.hwnd)).map(|w| w.hwnd).collect();
         let holder = wins::foreground();
         self.passing = Some(Passing { holder, before: self.before, known });
         // Started from the bar, the keyboard is with another program, where somebody may go on typing.
@@ -926,10 +930,14 @@ impl App {
     }
     /// Another window came to the front.
     fn activated(&mut self) {
-        let h = wins::root_owner(wins::foreground());
+        let front = wins::foreground();
+        let h = wins::root_owner(front);
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
         }
+        // A window can belong to another one and still have a place of its own in the list.
+        let own = self.st.wins.iter().any(|w| w.hwnd == front);
+        smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
@@ -1026,6 +1034,9 @@ impl App {
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
+                } else {
+                    // The desktop is no window on the bar, so nobody else says that it is in front now.
+                    self.after(Tick::Look, 60);
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
@@ -1483,14 +1494,20 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        let prompt = list.iter().map(|w| w.hwnd).find(|h| wins::waiting_prompt(*h));
+        if st.prompt != prompt {
+            st.prompt = prompt;
+            self.dirty |= topic::PILL;
+        }
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.recent.retain(|h| wins::exists(*h));
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
         }
         if let Some(p) = &self.passing {
-            if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
+            if let Some(h) = started(&self.st.wins, &p.known, wins::waiting_prompt) {
                 self.pass_to(h);
             }
         }
@@ -1617,7 +1634,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code || st.prompt.is_some())
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2352,6 +2369,12 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
 
+/// The window that came of starting something, if it is there yet. A prompt for permission is minimised and counts, but
+/// not one that waited before: it belongs to something else, and nobody should say yes to that by accident.
+fn started(wins: &[wins::Win], known: &[isize], waiting_prompt: impl Fn(isize) -> bool) -> Option<isize> {
+    wins.iter().find(|w| !known.contains(&w.hwnd) && (!w.minimized || waiting_prompt(w.hwnd))).map(|w| w.hwnd)
+}
+
 /// Start the interface and stay in it until the end.
 pub fn start(run: Run) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
@@ -2389,6 +2412,17 @@ mod tests {
         // Disabling the setting exits game mode immediately even while native Start is open.
         assert!(!step_aside_game(false, true, true, true, false));
         assert!(!step_aside_game(false, true, true, false, true));
+    }
+    #[test]
+    fn a_start_can_end_in_a_prompt_but_not_in_somebody_elses() {
+        let win = |hwnd, minimized| wins::Win { hwnd, title: "x".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 1 };
+        let prompt = |h| h >= 10;
+        let list = [win(1, false), win(2, true), win(10, true)];
+        assert_eq!(started(&list, &[1], prompt), Some(10));
+        assert_eq!(started(&list, &[1, 10], prompt), None, "it waited before");
+        assert_eq!(started(&list[..2], &[1], prompt), None, "an ordinary window that is minimised");
+        let list = [win(3, false), win(1, false), win(10, true)];
+        assert_eq!(started(&list, &[1], prompt), Some(3), "what was started is there");
     }
     #[test]
     fn stale_levels_after_pause_are_ignored() {
