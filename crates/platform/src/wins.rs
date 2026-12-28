@@ -201,9 +201,25 @@ pub fn pid(h: HWND) -> u32 {
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
+/// Asked for from the background, an administrator prompt does not come up by itself. consent.exe waits in a minimised
+/// window that flashes on the taskbar, and shows the prompt once somebody restores that. consent.exe belongs to the
+/// system, so an ordinary program may not even ask for its path. Whoever has another path only took the name.
+fn is_prompt(class: &str, exe: impl FnOnce() -> Option<String>) -> bool {
+    let real = |p: String| std::env::var("SystemRoot").is_ok_and(|r| p.eq_ignore_ascii_case(&format!(r"{r}\System32\consent.exe")));
+    class == "$$$Secure UAP Dummy Window Class For Interim Dialog" && exe().is_none_or(real)
+}
+/// Is it an administrator prompt that waits to be opened?
+pub fn waiting_prompt(h: isize) -> bool {
+    let w = hwnd(h);
+    unsafe { IsIconic(w).as_bool() && is_prompt(&class(w), || process_path(pid(w))) }
+}
 pub fn activate(h: isize) {
     unsafe {
         let w = hwnd(h);
+        if waiting_prompt(h) {
+            // What the taskbar sends it. It takes nothing else from an ordinary program.
+            let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+        }
         // Windows refuses this for programs that run as administrator, but lets us switch to them,
         // which brings them back as well.
         if IsIconic(w).as_bool() && !ShowWindowAsync(w, SW_RESTORE).as_bool() {
@@ -670,6 +686,15 @@ mod tests {
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
         }
+    }
+    #[test]
+    fn a_prompt_that_waits_is_told_from_other_windows() {
+        let interim = "$$$Secure UAP Dummy Window Class For Interim Dialog";
+        let of = |class: &str, exe: Option<&str>| is_prompt(class, || exe.map(Into::into));
+        assert!(of(interim, None), "Windows does not say whose it is");
+        assert!(of(interim, Some(&format!(r"{}\system32\consent.exe", std::env::var("SystemRoot").unwrap()))), "Smooth runs as administrator");
+        assert!(!of(interim, Some(r"C:\Users\me\consent.exe")), "somebody pretends");
+        assert!(!of("Credential Dialog Xaml Host", None), "Windows asks for a password there");
     }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {

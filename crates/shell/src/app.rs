@@ -848,7 +848,7 @@ impl App {
     }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
-        let known = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
+        let known = self.st.wins.iter().filter(|w| !w.minimized || wins::waiting_prompt(w.hwnd)).map(|w| w.hwnd).collect();
         let holder = wins::foreground();
         self.passing = Some(Passing { holder, before: self.before, known });
         // Started from the bar, the keyboard is with another program, where somebody may go on typing.
@@ -1439,7 +1439,7 @@ impl App {
             self.close(!self.soft);
         }
         if let Some(p) = &self.passing {
-            if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
+            if let Some(h) = started(&self.st.wins, &p.known, wins::waiting_prompt) {
                 self.pass_to(h);
             }
         }
@@ -2263,6 +2263,12 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
 
+/// The window that came of starting something, if it is there yet. A prompt for permission is minimised and counts, but
+/// not one that waited before: it belongs to something else, and nobody should say yes to that by accident.
+fn started(wins: &[wins::Win], known: &[isize], waiting_prompt: impl Fn(isize) -> bool) -> Option<isize> {
+    wins.iter().find(|w| !known.contains(&w.hwnd) && (!w.minimized || waiting_prompt(w.hwnd))).map(|w| w.hwnd)
+}
+
 /// Start the interface and stay in it until the end.
 pub fn start(run: Run) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
@@ -2300,6 +2306,17 @@ mod tests {
         // Disabling the setting exits game mode immediately even while native Start is open.
         assert!(!step_aside_game(false, true, true, true, false));
         assert!(!step_aside_game(false, true, true, false, true));
+    }
+    #[test]
+    fn a_start_can_end_in_a_prompt_but_not_in_somebody_elses() {
+        let win = |hwnd, minimized| wins::Win { hwnd, title: "x".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 1 };
+        let prompt = |h| h >= 10;
+        let list = [win(1, false), win(2, true), win(10, true)];
+        assert_eq!(started(&list, &[1], prompt), Some(10));
+        assert_eq!(started(&list, &[1, 10], prompt), None, "it waited before");
+        assert_eq!(started(&list[..2], &[1], prompt), None, "an ordinary window that is minimised");
+        let list = [win(3, false), win(1, false), win(10, true)];
+        assert_eq!(started(&list, &[1], prompt), Some(3), "what was started is there");
     }
     #[test]
     fn stale_levels_after_pause_are_ignored() {

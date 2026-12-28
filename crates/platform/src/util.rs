@@ -273,7 +273,10 @@ pub fn open(target: &str) -> bool {
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     unsafe {
-        let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
+        // Windows asks for permission at once only on behalf of the window in front. For anybody else the
+        // prompt waits on the taskbar, which is not there. That window may only be named if it is ours.
+        let owner = Some(GetForegroundWindow()).filter(|h| admin && crate::wins::pid(*h) == GetCurrentProcessId());
+        let r = ShellExecuteW(owner, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
     }
 }

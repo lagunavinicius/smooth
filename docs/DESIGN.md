@@ -135,6 +135,10 @@ lie on top without the keyboard. So whoever starts something says so (`App::expe
 not come forward, is brought to the front by us. If the keyboard has moved on in the meantime, nothing happens. If no window comes, the keyboard
 goes back to where it was before Start.
 
+What asks for administrator rights from the background gets no prompt at once: `consent.exe` waits in a minimised window that flashes on the taskbar.
+So whoever starts something as administrator names our window as the one that asks, if it has the keyboard, and a prompt that waits all the same
+counts as the new window. One that waited before does not. It is opened with the command the taskbar sends, `SC_RESTORE`.
+
 ## What was copied
 
 `core/stash.rs` keeps the list, `shell/clips.rs` does everything with it. Pictures are saved the way they were copied, each in a folder
