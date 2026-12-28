@@ -134,6 +134,8 @@ but takes that right back at the next key, and the release of Enter is one. A br
 lie on top without the keyboard. So whoever starts something says so (`App::expect`), and the first window that is new, or that flashes because it may
 not come forward, is brought to the front by us. If the keyboard has moved on in the meantime, nothing happens. If no window comes, the keyboard
 goes back to where it was before Start.
+A menu has the keyboard for the arrow keys. It gives it back when it closes, unless a panel is open next to it or the entry brings a window or a panel
+(`brings_nothing` in `shell/acts.rs`).
 
 ## What was copied
 
