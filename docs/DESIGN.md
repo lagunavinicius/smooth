@@ -218,7 +218,9 @@ The live picture is moved, not registered again, or it would blink with every st
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
-passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends. The layout of those requests is
+passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends.
+Now and then Explorer puts its own window in front, above all shortly after we start, and icons sent then never reach us. So whenever ours
+has to be put back in front, the programs that have no icon here are asked once more for theirs, with the message that says there is a new taskbar. The layout of those requests is
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
