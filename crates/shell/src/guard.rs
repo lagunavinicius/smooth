@@ -3,7 +3,7 @@
 use smooth_platform::{taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::*;
@@ -26,35 +26,45 @@ pub fn detach(pid: u32) {
     spawn("--watch", pid);
 }
 
-/// The guard itself.
-pub fn watch(pid: u32) {
-    let code = unsafe {
-        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return taskbar::restore();
-        };
+/// Wait for a process, however long it takes: what it ended with, and how long it was there. `None` if it had gone before
+/// anybody could look.
+fn outlive(pid: u32) -> Option<(u32, Duration)> {
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let p = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         // Holds almost nothing in memory while it waits.
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        let started = util::now();
+        // Not the time of day: somebody may set the clock.
+        let started = Instant::now();
         WaitForSingleObject(p, INFINITE);
         let mut code = 0;
         let _ = GetExitCodeProcess(p, &mut code);
         let _ = CloseHandle(p);
-        (code, util::now() - started)
-    };
+        Some((code, started.elapsed()))
+    }
+}
+/// Come back after a crash, but not in circles, and not when somebody ended it on purpose.
+fn comes_back(end: Option<(u32, Duration)>) -> bool {
+    end.is_some_and(|(code, lived)| (code == PANIC || code >= 0xC000_0000) && lived > Duration::from_secs(60))
+}
+
+/// The guard itself.
+pub fn watch(pid: u32) {
+    let end = outlive(pid);
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
         taskbar::restore();
     }
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);
-    taskbar::settle();
-    // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
-    let (code, lived) = code;
-    if (code == PANIC || code >= 0xC000_0000) && lived > 60 {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = Command::new(exe).spawn();
+    if !running() {
+        taskbar::settle();
+        // If it cannot be started, the taskbar is still ours to look after.
+        if comes_back(end) && std::env::current_exe().is_ok_and(|exe| Command::new(exe).spawn().is_ok()) {
+            return;
         }
-        return;
     }
     // Explorer itself may be down, or just starting. Wait until there is a taskbar to give back,
     // unless another copy has taken over.
@@ -63,10 +73,15 @@ pub fn watch(pid: u32) {
             break;
         }
         std::thread::sleep(second);
+        if running() {
+            break;
+        }
         taskbar::restore();
         if !taskbar::hidden() {
             std::thread::sleep(second * 2);
-            taskbar::settle();
+            if !running() {
+                taskbar::settle();
+            }
         }
     }
 }
@@ -98,5 +113,44 @@ pub fn ended(pid: u32, time: Duration) -> bool {
         let gone = WaitForSingleObject(p, time.as_millis() as u32) == WAIT_OBJECT_0;
         let _ = CloseHandle(p);
         gone
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn cmd(what: &str) -> std::process::Child {
+        Command::new("cmd").args(["/c", what]).creation_flags(CREATE_NO_WINDOW.0).spawn().unwrap()
+    }
+    #[test]
+    fn comes_back_after_a_crash_but_not_in_circles() {
+        let (soon, late) = (Duration::from_secs(60), Duration::from_secs(61));
+        for crash in [PANIC, 0xC000_0005, 0xC000_0409] {
+            assert!(comes_back(Some((crash, late))));
+            assert!(!comes_back(Some((crash, soon))), "it would crash again and again");
+        }
+        // Ended by the user, an update, Task Manager, or an error it has spoken about.
+        for on_purpose in [0, 1] {
+            assert!(!comes_back(Some((on_purpose, late))));
+        }
+        assert!(!comes_back(None), "nobody knows how it ended");
+    }
+    #[test]
+    fn learns_how_the_other_one_ended() {
+        for (what, code) in [("exit 0", 0), ("exit 101", PANIC)] {
+            let mut p = cmd(what);
+            assert_eq!(outlive(p.id()).unwrap().0, code);
+            p.wait().unwrap();
+        }
+        // As `taskkill /F` and Task Manager do it.
+        let mut p = cmd("pause");
+        p.kill().unwrap();
+        assert_eq!(outlive(p.id()).unwrap().0, 1);
+        p.wait().unwrap();
+    }
+    #[test]
+    fn does_not_wait_for_somebody_who_has_gone() {
+        assert!(outlive(0).is_none());
+        assert!(outlive(u32::MAX - 3).is_none());
     }
 }
