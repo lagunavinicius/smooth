@@ -4,6 +4,9 @@ use serde_json::Value;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+mod words;
+pub use words::{sung_at, Sung, SungWord, Word};
+
 // More than any song has. What is longer is cut, so that a broken answer cannot fill the memory.
 const RECORDINGS: usize = 50;
 const SOURCE: usize = 64 * 1024;
@@ -22,6 +25,8 @@ pub struct Line {
     pub at: f64,
     /// Empty while nobody sings.
     pub text: String,
+    /// The times of its words, which join up to `text`. Empty if nobody has said.
+    pub words: Vec<Word>,
 }
 /// One recording of a song.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +75,7 @@ pub fn parse(lrc: &str) -> Vec<Line> {
             rest = after.trim_start();
         }
         let text = words(rest);
-        out.extend(times.into_iter().take(LINES - out.len()).map(|at| Line { at, text: text.clone() }));
+        out.extend(times.into_iter().take(LINES - out.len()).map(|at| Line { at, text: text.clone(), words: vec![] }));
     }
     // A positive offset means the words come sooner.
     out.iter_mut().for_each(|l| l.at = (l.at - offset).max(0.0));
@@ -123,6 +128,7 @@ pub fn songs(json: &str) -> Vec<Song> {
         if lines.len() < 2 || lines.iter().all(|l| l.text.is_empty()) {
             lines = vec![];
         }
+        lines = words::better(lines, x["lyricsfile"].as_str().unwrap_or(""));
         let mut plain = vec![];
         if lines.is_empty() {
             plain = head(x["plainLyrics"].as_str().unwrap_or("")).trim().lines().take(LINES).map(words).collect();
@@ -134,7 +140,8 @@ pub fn songs(json: &str) -> Vec<Song> {
     v.as_array().into_iter().flatten().take(RECORDINGS).filter_map(song).collect()
 }
 /// The recording that is as long as what is playing. In another one the words would come at the wrong time.
-/// Of those, one with timed lines comes before one with plain words, and that before one without any.
+/// Of those, one with timed lines comes before one with plain words, and that before one without any. Between two
+/// that are as far off, to the second, the one that also times the words wins.
 pub fn pick(songs: &[Song], duration: f64) -> Option<&Song> {
     let off = |s: &Song| (s.duration - duration).abs();
     let rank = |s: &Song| {
@@ -146,7 +153,11 @@ pub fn pick(songs: &[Song], duration: f64) -> Option<&Song> {
             2
         }
     };
-    songs.iter().filter(|s| duration > 0.0 && off(s) <= 3.0).min_by(|a, b| rank(a).cmp(&rank(b)).then(off(a).total_cmp(&off(b))))
+    let untimed = |s: &Song| s.lines.iter().all(|l| l.words.is_empty());
+    songs
+        .iter()
+        .filter(|s| duration > 0.0 && off(s) <= 3.0)
+        .min_by(|a, b| rank(a).cmp(&rank(b)).then(off(a).round().total_cmp(&off(b).round())).then(untimed(a).cmp(&untimed(b))).then(off(a).total_cmp(&off(b))))
 }
 /// The line at `t`, unless the first one is still to come.
 pub fn line_at(lines: &[Line], t: f64) -> Option<usize> {
@@ -190,7 +201,7 @@ mod tests {
     fn reads_lines_in_order() {
         let l = parse("[ar:Somebody]\n[00:12.50] First\n[01:02.00][00:30:25] Again \n[00:20.00]\nno time\n[99] [00:61.0] odd\n[00:01.5");
         let want = [(12.5, "First"), (20.0, ""), (30.25, "Again"), (62.0, "Again")];
-        assert_eq!(l, want.map(|(at, text)| Line { at, text: text.into() }));
+        assert_eq!(l, want.map(|(at, text)| Line { at, text: text.into(), words: vec![] }));
         assert_eq!(parse("[offset:500]\n[00:02.00]a\n[00:00.10]b").iter().map(|l| l.at).collect::<Vec<_>>(), [0.0, 1.5]);
         assert_eq!([0.0, 12.5, 29.0, 500.0].map(|t| line_at(&l, t)), [None, Some(0), Some(1), Some(3)]);
     }
@@ -242,7 +253,7 @@ mod tests {
         for odd in ["", "[", "[]", "words", "[00:aa]a", "[-1:00.00]a", "[00:-1]a", "[00:nan]a", "[99999999999:00]a", "[600:00]a", "[offset:99999999999]"] {
             assert_eq!(parse(odd), [], "{odd}");
         }
-        assert_eq!(parse("\u{feff}[00:01.00]a\r\n[00:01.00]a")[..], [Line { at: 1.0, text: "a".into() }]);
+        assert_eq!(parse("\u{feff}[00:01.00]a\r\n[00:01.00]a")[..], [Line { at: 1.0, text: "a".into(), words: vec![] }]);
         assert_eq!(parse("[offset:2000000000]\n[00:05.00]a")[0].at, 5.0);
         assert_eq!(parse("[offset:-500]\n[00:05.00]a")[0].at, 5.5);
         let long = parse(&format!("[00:01.00]{}", "é".repeat(SOURCE)));
