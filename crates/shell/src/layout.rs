@@ -89,6 +89,11 @@ pub fn edge_at(st: &State, y: f32) -> Edge {
         st.cfg.bar.edge
     }
 }
+/// The middle of the Start button while nothing is open.
+pub fn start(st: &State, sh: &Shared, mut ctx: Ctx) -> Option<(f32, f32)> {
+    let (_, r) = islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Apps)?;
+    Some((r.x + 5.0 + bar::SLOT / 2.0, r.cy()))
+}
 
 /// The part between the middle of an island and the edge of the screen. It belongs to the island
 /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
@@ -344,6 +349,24 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    #[test]
+    fn long_menus_fit_small_screens() {
+        use crate::state::Menu;
+        let sh = shared();
+        // The second one is a notebook of 1366×768 at 150 %.
+        for (w, h) in [(1920.0, 1080.0), (911.0, 512.0), (800.0, 600.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            for (edge, what) in [Edge::Top, Edge::Bottom].into_iter().flat_map(|e| [Menu::System, Menu::Language].map(|m| (e, What::Menu(m)))) {
+                st.cfg.bar.edge = edge;
+                let apps = islands(&st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Apps).unwrap().1;
+                let (x, y) = start(&st, &sh, ctx).unwrap();
+                assert!(rect(apps.x, apps.y, bar::SLOT + 10.0, apps.h).contains(x, y));
+                let r = at(&st, ctx, x, y, crate::views::size(&st, &sh, ctx, &what));
+                assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "{what:?} {r:?} on {w}x{h}");
+                assert!(r.y >= apps.bottom() || r.bottom() <= apps.y, "{what:?} {r:?} covers {apps:?}");
+            }
         }
     }
     #[test]

@@ -14,6 +14,8 @@ struct Item {
     act: Act,
     bad: bool,
 }
+/// Windows Terminal, where it is installed.
+const TERMINAL: &str = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
@@ -113,6 +115,33 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
         }
+        Menu::System => {
+            // In full, so that nothing of the same name elsewhere is started, and not from the environment, which programs can change.
+            let windows = smooth_platform::util::windows_dir();
+            let tool = |name| Act::Url(format!(r"{windows}\System32\{name}"));
+            let terminal = if st.app(TERMINAL).is_some() { TERMINAL.into() } else { format!(r"{windows}\System32\WindowsPowerShell\v1.0\powershell.exe") };
+            vec![
+                i(g::APPS, tr("Installed apps"), Act::Url("ms-settings:appsfeatures".into())),
+                i(g::BOLT, tr("Power settings"), Act::Url("ms-settings:powersleep".into())),
+                i(g::FILE, tr("Event Viewer"), tool("eventvwr.msc")),
+                i(g::INFO, tr("System"), Act::Url("ms-settings:about".into())),
+                i(g::CPU, tr("Device Manager"), tool("devmgmt.msc")),
+                i(g::NETWORK, tr("Network settings"), Act::Url("ms-settings:network".into())),
+                i(g::DISK, tr("Disk Management"), tool("diskmgmt.msc")),
+                i(g::SCREEN, tr("Computer Management"), tool("compmgmt.msc")),
+                i(g::CODE, tr("Terminal"), Act::Launch(terminal.clone())),
+                i(g::SHIELD, tr("Terminal (Admin)"), Act::Admin(terminal)),
+                None,
+                i(g::SPEED, tr("Task Manager"), tool("taskmgr.exe")),
+                i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
+                i(g::FOLDER, tr("File Explorer"), Act::Url(format!(r"{windows}\explorer.exe"))),
+                i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
+                i(g::WINDOW, tr("Run"), Act::RunDialog),
+                None,
+                i(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
+                i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
+            ]
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
@@ -159,23 +188,33 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
+/// Long menus get lower rows where the screen is small, down to what can still be read and hit.
+fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
+    let count = items.iter().flatten().count().max(1) as f32;
+    let room = ctx.h - crate::layout::STRIP - 26.0 - (items.len() as f32 - count) * GAP;
+    (room / count).floor().clamp(20.0, ROW)
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    let row = row_height(ctx, &v);
+    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
-    for i in items(ui.st, ui.ctx.monitor, m) {
+    let items = items(ui.st, ui.ctx.monitor, m);
+    let row = row_height(ui.ctx, &items);
+    for i in items {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
             continue;
         };
-        let r = a.cut_top(ROW);
+        let r = a.cut_top(row);
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
@@ -189,5 +228,34 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_tools_of_windows_start_by_their_full_path() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let full = |p: &str| p.contains(r":\") && std::path::Path::new(p).is_file();
+        for terminal in [false, true] {
+            if terminal {
+                st.apps = vec![smooth_platform::apps::App { id: TERMINAL.into(), ..Default::default() }];
+            }
+            let v: Vec<Item> = items(&st, 0, &Menu::System).into_iter().flatten().collect();
+            for i in &v {
+                match &i.act {
+                    Act::Url(u) => assert!(u.starts_with("ms-settings:") || full(u), "{u}"),
+                    Act::Launch(id) | Act::Admin(id) => assert!(if terminal { id == TERMINAL } else { full(id) }, "{id}"),
+                    _ => {}
+                }
+            }
+            // Rights are asked for only where it says so.
+            let admin: Vec<_> = v.iter().filter(|i| matches!(i.act, Act::Admin(_))).map(|i| i.label.as_str()).collect();
+            assert_eq!(admin, [tr("Terminal (Admin)")]);
+            // What a right-click on Start offered before.
+            assert!(v.iter().any(|i| matches!(i.act, Act::Open(What::Menu(Menu::Power)))));
+        }
     }
 }

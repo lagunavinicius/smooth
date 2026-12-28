@@ -1880,18 +1880,24 @@ impl App {
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
-        let mine = wins::foreground();
-        if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
-            // The window that was in front may be the one that was just closed.
-            let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
-            if let Some(w) = next {
-                wins::activate(w);
-            }
+        if back {
+            self.hand_back();
         }
         self.before = 0;
         if self.game {
             if let Some(screen) = self.screen(p.monitor) {
                 screen.vanish(true);
+            }
+        }
+    }
+    /// Return the keyboard to whoever had it, if it is still with us.
+    fn hand_back(&mut self) {
+        let (mine, before) = (wins::foreground(), std::mem::take(&mut self.before));
+        if before != 0 && self.screens.iter().any(|s| s.input == mine) {
+            // The window that was in front may be the one that was just closed.
+            let next = Some(before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
+            if let Some(w) = next {
+                wins::activate(w);
             }
         }
     }
@@ -1903,6 +1909,13 @@ impl App {
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
+        }
+    }
+    /// Close the menu without choosing anything from it. A panel below it keeps the keyboard.
+    pub fn leave_menu(&mut self) {
+        self.close_menu();
+        if self.shown.panel.is_none() {
+            self.hand_back();
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {

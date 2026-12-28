@@ -26,6 +26,12 @@ pub struct At {
 }
 
 impl App {
+    pub fn run_dialog(&mut self) {
+        self.close(false);
+        util::thread("run", || {
+            taskbar::run_dialog();
+        });
+    }
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
@@ -356,6 +362,7 @@ impl App {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
+            Act::RunDialog => self.run_dialog(),
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
