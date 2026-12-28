@@ -1,0 +1,335 @@
+//! How an island stands: out as usual, as a small summary at the edge of the screen, or as nothing but a curve there.
+use crate::config::{Edge, Hide, Island};
+use crate::layout::Placed;
+use crate::Rect;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
+
+/// The curve of a detail: a flat part in the middle, a soft end on both sides, and how high it is.
+pub const FLAT: f32 = 40.0;
+pub const END: f32 = 17.0;
+pub const HIGH: f32 = 4.0;
+const LONG: f32 = FLAT + 2.0 * END;
+
+/// What the user wants to see of an island while nobody needs it. Nothing chosen is not the same as `Full`: then it
+/// hides with the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rest {
+    Full,
+    Summary,
+    Detail,
+}
+impl Rest {
+    pub const ALL: &'static [Rest] = &[Rest::Full, Rest::Summary, Rest::Detail];
+    /// What is chosen for an island.
+    pub fn of(chosen: &BTreeMap<Island, Rest>, i: Island) -> Option<Rest> {
+        chosen.get(&i).map(|r| if *r == Rest::Summary && !has_summary(i) { Rest::Full } else { *r })
+    }
+}
+/// These are nothing but buttons and icons, so there is nothing to sum up.
+pub fn has_summary(i: Island) -> bool {
+    !matches!(i, Island::Tray | Island::Wallpaper | Island::ShowDesktop)
+}
+
+/// Reads what is set for each island. A wrong entry, or one for an island this version does not have, loses only itself.
+pub fn each<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<BTreeMap<Island, T>, D::Error> {
+    let all = BTreeMap::<String, toml::Value>::deserialize(d)?;
+    Ok(all.into_iter().filter_map(|(k, v)| Some((toml::Value::String(k).try_into().ok()?, v.try_into().ok()?))).collect())
+}
+
+/// Whom an island follows as long as nothing is chosen for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Follows {
+    /// It is one of the row and leaves with the bar.
+    Bar(Hide),
+    /// It stands on its own, or is the one with the music, and gives way only to a window.
+    Itself,
+}
+
+/// What decides how an island stands.
+#[derive(Clone, Copy, Debug)]
+pub struct Scene {
+    pub rest: Option<Rest>,
+    pub follows: Follows,
+    /// It is at the top or the bottom of the screen. Only there is something to join a summary or a detail to.
+    pub edge: bool,
+    /// A window lies under it.
+    pub covered: bool,
+    /// The pointer is on it, on its curve, or has called the bar it is in.
+    pub pointed: bool,
+    /// A panel of it is open.
+    pub open: bool,
+    /// Something it has to tell now. What does not matter in full screen is left out before.
+    pub news: bool,
+    /// It is out now.
+    pub out: bool,
+    /// The pointer is on the row, or has only just left it.
+    pub near: bool,
+    /// Something on this screen is full screen.
+    pub full: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    Out,
+    Summary,
+    Detail,
+    Away,
+}
+impl Stand {
+    pub fn of(s: Scene) -> Stand {
+        // Start and the volume can be called over a video too.
+        if s.full && !s.open && !s.news {
+            return Stand::Away;
+        }
+        // One that goes back makes the row shorter. While the pointer is there, that would pull the next one away from
+        // under it, so they all wait and go together.
+        if s.pointed || s.open || s.news || s.out && s.near {
+            return Stand::Out;
+        }
+        match (s.rest, s.follows) {
+            (Some(Rest::Full), _) => Stand::Out,
+            (Some(Rest::Summary), _) if s.edge && !s.covered => Stand::Summary,
+            // A summary would lie on the tabs of a browser; the curve leaves them free.
+            (Some(_), _) if s.edge => Stand::Detail,
+            // In the middle of the screen it is as if nothing were chosen.
+            (_, Follows::Bar(Hide::Always)) => Stand::Away,
+            (_, Follows::Bar(Hide::Covered)) if s.covered => Stand::Away,
+            (_, Follows::Itself) if s.covered && s.edge => Stand::Detail,
+            (_, Follows::Itself) if s.covered => Stand::Away,
+            _ => Stand::Out,
+        }
+    }
+}
+
+/// How much of the edge is kept free of windows, for what is chosen for the islands of the row. `full` is the strip of a
+/// whole bar.
+pub fn strip(row: impl IntoIterator<Item = Option<Rest>>, full: f32) -> f32 {
+    let needs = |r| match r {
+        None | Some(Rest::Full) => full,
+        Some(Rest::Summary) => 27.0,
+        Some(Rest::Detail) => 0.0,
+    };
+    row.into_iter().map(needs).fold(0.0, f32::max)
+}
+
+/// Neighbours that are all details. They share one curve and come out together: nobody could tell which part of
+/// so short a curve is whose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run<K> {
+    pub islands: Vec<K>,
+    /// The part of the row they take when they are out.
+    pub x: f32,
+    pub w: f32,
+}
+
+/// The runs of a row. `how` tells how an island stands without the pointer, or a run would be gone as soon as it is
+/// pointed at. An island in the corner is in the list, but further away than `gap`, and so nobody's neighbour.
+pub fn runs<K: Copy>(row: &[Placed<K>], gap: f32, how: impl Fn(K) -> Stand) -> Vec<Run<K>> {
+    let mut out: Vec<Run<K>> = vec![];
+    for p in row.iter().filter(|p| how(p.kind) == Stand::Detail) {
+        match out.last_mut().filter(|r| p.x - r.x - r.w < gap + 1.0) {
+            Some(r) => {
+                r.islands.push(p.kind);
+                r.w = p.x + p.w - r.x;
+            }
+            None => out.push(Run { islands: vec![p.kind], x: p.x, w: p.w }),
+        }
+    }
+    out
+}
+
+impl<K> Run<K> {
+    /// Where the curve begins: in the middle of the run, but whole, on a screen of that width.
+    pub fn curve(&self, width: f32) -> f32 {
+        (self.x + (self.w - LONG) / 2.0).clamp(0.0, (width - LONG).max(0.0))
+    }
+    /// Whether the pointer at the edge of the screen is on it. Once it is out the islands count too, but the curve
+    /// still does: it can be longer than an island, which would otherwise go back and forth above its end.
+    pub fn pointed(&self, x: f32, out: bool, width: f32) -> bool {
+        let curve = self.curve(width);
+        (curve..curve + LONG).contains(&x) || out && (self.x..self.x + self.w).contains(&x)
+    }
+}
+
+/// Whether the pointer can leave `screen` for another one somewhere between `from` and `to` of this edge. It does not
+/// stop there, so whatever waits for it to rest would never see it. All in pixels of the desktop.
+pub fn shared(screen: Rect, edge: Edge, from: f32, to: f32, screens: &[Rect]) -> bool {
+    // The first row of pixels outside.
+    let y = if edge == Edge::Bottom { screen.bottom() } else { screen.y - 1.0 };
+    screens.iter().any(|s| s.y <= y && y < s.bottom() && s.x < to && from < s.right())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rect;
+
+    #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Kept {
+        #[serde(deserialize_with = "each")]
+        rest: BTreeMap<Island, Rest>,
+    }
+    #[test]
+    fn a_wrong_entry_loses_only_itself() {
+        let c: Kept = toml::from_str("[rest]\npill = \"detail\"\ncpu = \"tiny\"\nmemory = 3\njukebox = \"detail\"\nscreen-time = \"summary\"\nai = \"full\"\n").unwrap();
+        assert_eq!(c.rest, BTreeMap::from([(Island::Pill, Rest::Detail), (Island::ScreenTime, Rest::Summary), (Island::Ai, Rest::Full)]));
+        assert_eq!(toml::from_str::<Kept>(&toml::to_string_pretty(&c).unwrap()).unwrap(), c);
+        assert_eq!(toml::from_str::<Kept>("").unwrap(), Kept::default());
+        assert!(toml::from_str::<Kept>("rest = 3").is_err(), "the section drops the key then");
+    }
+    #[test]
+    fn what_cannot_be_summed_up_is_full() {
+        for &i in Island::ALL {
+            let of = |r| Rest::of(&BTreeMap::from([(i, r)]), i);
+            let button = [Island::Tray, Island::Wallpaper, Island::ShowDesktop].contains(&i);
+            assert_eq!(of(Rest::Summary), Some(if button { Rest::Full } else { Rest::Summary }), "{i:?}");
+            assert_eq!((of(Rest::Full), of(Rest::Detail)), (Some(Rest::Full), Some(Rest::Detail)));
+            assert_eq!(Rest::of(&BTreeMap::new(), i), None);
+        }
+    }
+
+    const FOLLOWS: [Follows; 4] = [Follows::Bar(Hide::Never), Follows::Bar(Hide::Covered), Follows::Bar(Hide::Always), Follows::Itself];
+    fn scenes() -> Vec<Scene> {
+        let mut v = vec![];
+        for rest in [None, Some(Rest::Full), Some(Rest::Summary), Some(Rest::Detail)] {
+            for follows in FOLLOWS {
+                for n in 0..256 {
+                    let b = |i: u32| n >> i & 1 == 1;
+                    v.push(Scene { rest, follows, edge: b(0), covered: b(1), pointed: b(2), open: b(3), news: b(4), out: b(5), near: b(6), full: b(7) });
+                }
+            }
+        }
+        v
+    }
+    fn needed(s: &Scene) -> bool {
+        s.pointed || s.open || s.news || s.out && s.near
+    }
+    #[test]
+    fn what_is_needed_is_out_and_full_screen_takes_the_rest() {
+        for s in scenes() {
+            if s.full {
+                assert_eq!(Stand::of(s), if s.open || s.news { Stand::Out } else { Stand::Away }, "{s:?}");
+            } else if needed(&s) {
+                assert_eq!(Stand::of(s), Stand::Out, "{s:?}");
+            }
+        }
+    }
+    #[test]
+    fn what_came_out_waits_for_the_pointer_to_leave_the_row() {
+        let s = Scene { rest: Some(Rest::Detail), follows: Follows::Bar(Hide::Never), edge: true, covered: false, pointed: false, open: false, news: false, out: false, near: false, full: false };
+        assert_eq!(Stand::of(Scene { near: true, ..s }), Stand::Detail, "the pointer on another one does not call it");
+        assert_eq!(Stand::of(Scene { near: true, out: true, ..s }), Stand::Out, "its news are over, or the pointer has moved on");
+        assert_eq!(Stand::of(Scene { out: true, ..s }), Stand::Detail);
+    }
+    #[test]
+    fn a_choice_wins_over_the_bar_but_only_at_the_edge() {
+        for s in scenes().into_iter().filter(|s| !s.full && !needed(s)) {
+            let unset = Stand::of(Scene { rest: None, ..s });
+            let wanted = match s.rest {
+                Some(Rest::Full) => Stand::Out,
+                Some(Rest::Summary) if s.edge && s.covered => Stand::Detail,
+                Some(Rest::Summary) if s.edge => Stand::Summary,
+                Some(Rest::Detail) if s.edge => Stand::Detail,
+                _ => unset,
+            };
+            assert_eq!(Stand::of(s), wanted, "{s:?}");
+            assert!(s.edge || matches!(wanted, Stand::Out | Stand::Away), "{s:?}");
+        }
+    }
+    #[test]
+    fn without_a_choice_the_row_leaves_with_the_bar_and_the_others_when_covered() {
+        for s in scenes().into_iter().filter(|s| s.rest.is_none() && !s.full && !needed(s)) {
+            let wanted = match (s.follows, s.covered, s.edge) {
+                (Follows::Bar(Hide::Never), ..) | (Follows::Bar(Hide::Covered) | Follows::Itself, false, _) => Stand::Out,
+                (Follows::Bar(_), ..) | (Follows::Itself, true, false) => Stand::Away,
+                (Follows::Itself, true, true) => Stand::Detail,
+            };
+            assert_eq!(Stand::of(s), wanted, "{s:?}");
+        }
+    }
+    #[test]
+    fn the_strip_is_as_high_as_the_row_needs() {
+        use Rest::*;
+        assert_eq!(strip([Some(Detail), None, Some(Summary)], 58.0), 58.0);
+        assert_eq!(strip([Some(Summary), Some(Full)], 58.0), 58.0);
+        assert_eq!(strip([Some(Detail), Some(Summary), Some(Detail)], 58.0), 27.0);
+        assert_eq!(strip([Some(Detail), Some(Detail)], 58.0), 0.0);
+        assert_eq!(strip([], 58.0), 0.0);
+    }
+
+    fn row(stands: &str) -> Vec<Placed<(usize, char)>> {
+        stands.chars().enumerate().map(|(i, c)| Placed { kind: (i, c), x: 100.0 + i as f32 * 108.0, w: 100.0 }).collect()
+    }
+    fn found(row: &[Placed<(usize, char)>]) -> Vec<Run<(usize, char)>> {
+        runs(row, 8.0, |k| match k.1 {
+            'd' => Stand::Detail,
+            's' => Stand::Summary,
+            'a' => Stand::Away,
+            _ => Stand::Out,
+        })
+    }
+    #[test]
+    fn neighbouring_details_share_a_curve() {
+        let of = |s: &str| found(&row(s)).iter().map(|r| r.islands.iter().map(|k| k.0).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(of("ddoddsd"), [vec![0, 1], vec![3, 4], vec![6]]);
+        assert_eq!(of("dad"), [[0], [2]]);
+        assert_eq!(of("ddd"), [[0, 1, 2]]);
+        assert!(of("ossa").is_empty() && of("").is_empty());
+        let r = &found(&row("oddo"))[0];
+        assert_eq!((r.x, r.w), (208.0, 208.0));
+        assert_eq!(r.curve(1920.0) + 37.0, 312.0, "in the middle of both");
+    }
+    #[test]
+    fn the_one_in_the_corner_has_no_neighbours() {
+        let mut v = row("dd");
+        v.push(Placed { kind: (2, 'd'), x: 1872.0, w: 40.0 });
+        let r = found(&v);
+        assert_eq!((r.len(), r[0].islands.len(), r[1].islands[0].0), (2, 2, 2));
+        assert_eq!(r[1].curve(1920.0), 1846.0, "all of the curve is on the screen");
+        let left = Run { islands: vec![0], x: 8.0, w: 40.0 };
+        assert_eq!((left.curve(1920.0), left.curve(50.0)), (0.0, 0.0));
+    }
+    #[test]
+    fn what_calls_a_run_also_holds_it() {
+        for w in [40.0, 74.0, 96.0, 640.0] {
+            let r = Run { islands: vec![0], x: 500.0, w };
+            let from = 500.0 + w / 2.0 - 37.0;
+            for x in 400..1300 {
+                let x = x as f32;
+                let (curve, island) = ((from..from + 74.0).contains(&x), (500.0..500.0 + w).contains(&x));
+                assert_eq!((r.pointed(x, false, 1920.0), r.pointed(x, true, 1920.0)), (curve, curve || island), "{x} {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_screen_right_behind_the_edge_shares_it() {
+        use Edge::{Bottom, Top};
+        let main = rect(0.0, 0.0, 1920.0, 1080.0);
+        let on = |other: Rect, edge, from, to| shared(main, edge, from, to, &[main, other]);
+        // Side by side, whatever their heights, and corner to corner.
+        for other in [rect(1920.0, 0.0, 2560.0, 1440.0), rect(-1080.0, -400.0, 1080.0, 1920.0), rect(1920.0, 1080.0, 800.0, 600.0)] {
+            for edge in [Bottom, Top] {
+                assert!(!on(other, edge, 0.0, 1920.0), "{other:?}");
+            }
+        }
+        // One above the other. The part of the upper one that reaches further is an outer edge.
+        let above = rect(0.0, -1440.0, 2560.0, 1440.0);
+        let from_above = |edge, from| shared(above, edge, from, from + 74.0, &[main, above]);
+        assert!(on(above, Top, 900.0, 974.0) && !on(above, Bottom, 900.0, 974.0));
+        assert!(from_above(Bottom, 900.0) && from_above(Bottom, 1900.0) && !from_above(Bottom, 1920.0) && !from_above(Top, 900.0));
+        // Below and to the left: they share 0–400.
+        let below = rect(-1520.0, 1080.0, 1920.0, 1200.0);
+        assert!(on(below, Bottom, 0.0, 74.0) && on(below, Bottom, 399.0, 473.0) && !on(below, Bottom, 400.0, 474.0));
+        // With a gap between them the pointer stops.
+        assert!(!on(rect(0.0, 1081.0, 1920.0, 1080.0), Bottom, 0.0, 1920.0) && !on(rect(0.0, -1081.0, 1920.0, 1080.0), Top, 0.0, 1920.0));
+        // Alone, there is nowhere to go.
+        assert!(!shared(main, Bottom, 0.0, 1920.0, &[main]) && !shared(main, Top, 0.0, 1920.0, &[main]));
+        // Any one of several.
+        assert!(shared(main, Bottom, 1000.0, 1074.0, &[main, rect(0.0, 1080.0, 960.0, 600.0), rect(960.0, 1080.0, 960.0, 600.0)]));
+    }
+}
