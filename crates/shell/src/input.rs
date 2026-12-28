@@ -14,7 +14,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -800,7 +800,7 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
-            VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if menu => return self.leave_menu(),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -1044,6 +1044,21 @@ impl App {
         };
         match k {
             Key::Win => toggle(self, What::Start, true),
+            Key::SystemMenu => {
+                let (here, menu) = (self.here(), What::Menu(Menu::System));
+                if answer(self.shown.menu.as_ref().map(|p| (&p.what, p.monitor)), &menu, here, false) == Answer::Close {
+                    return self.leave_menu();
+                }
+                // Not where the button is now: an open panel has pushed it aside, and is about to go.
+                let start = self.screen(here).and_then(|s| crate::layout::start(&self.st, &self.gfx.shared, s.ctx));
+                let Some((x, y)) = start else { return };
+                // The keyboard goes back to the same window as before.
+                let before = self.before;
+                self.close(false);
+                self.before = before;
+                self.open_menu(menu, here, x, y);
+                crate::uia::announce(self, tr("System tools"));
+            }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
@@ -1110,12 +1125,7 @@ impl App {
             VK_I => "ms-settings:",
             VK_P => "DisplaySwitch.exe",
             VK_E => "explorer.exe",
-            VK_R => {
-                self.close(false);
-                return util::thread("run", || {
-                    taskbar::run_dialog();
-                });
-            }
+            VK_R => return self.run_dialog(),
             VK_D | VK_M => return self.show_desktop(),
             _ => return,
         };

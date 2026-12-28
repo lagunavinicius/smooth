@@ -74,6 +74,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | Keys | |
 |---|---|
 | <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search |
+| <kbd>Win</kbd>+<kbd>X</kbd> or right-click Start | the tools of Windows: Terminal, Task Manager, power and more |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |

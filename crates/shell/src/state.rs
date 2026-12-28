@@ -69,6 +69,8 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// The tools of Windows, as behind Win+X.
+    System,
     Power,
     /// The languages to choose from.
     Language,
@@ -229,6 +231,8 @@ pub enum Act {
     TrayMenu(usize),
     Wallpaper(String),
     ScreenDay(i64),
+    /// The window that runs a command.
+    RunDialog,
     Url(String),
     Reveal(String),
     Copy(String),

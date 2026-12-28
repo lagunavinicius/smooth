@@ -43,6 +43,12 @@ pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join(smooth_core::APP)
 }
+/// Where Windows itself is.
+pub fn windows_dir() -> String {
+    let mut b = [0u16; 260];
+    unsafe { windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW(Some(&mut b)) };
+    text(&b)
+}
 /// Where the user keeps what was downloaded.
 pub fn downloads() -> PathBuf {
     let p = unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).map(take).unwrap_or_default() };
