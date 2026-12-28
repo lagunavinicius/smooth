@@ -1238,8 +1238,13 @@ impl App {
             },
             reduced: !sys.animations,
         };
+        let was_dark = self.st.pal.dark;
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
         self.st.black = Palette::new(true, accent, cfg.look.tint);
+        if was_dark != dark && !self.st.tray.is_empty() {
+            self.rebuild_tray_bitmaps();
+            self.dirty |= topic::TRAY;
+        }
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -2009,17 +2014,24 @@ impl App {
         }
     }
 
+    fn rebuild_tray_bitmaps(&self) {
+        let dark = self.st.pal.dark;
+        let mut icons = self.st.icons.borrow_mut();
+        icons.retain(|k, _| !k.starts_with("tray:"));
+        for (i, t) in self.st.tray.iter().enumerate() {
+            let b = t.image.as_ref().map(|p| {
+                let p = os::image::adapt_tray_contrast(p, dark);
+                Bitmap::new(p.w, p.h, p.bgra)
+            });
+            icons.insert(format!("tray:{i}"), b);
+        }
+    }
+
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(v) => {
-                let mut icons = self.st.icons.borrow_mut();
-                icons.retain(|k, _| !k.starts_with("tray:"));
-                for (i, t) in v.iter().enumerate() {
-                    let b = t.image.as_ref().map(|p| Bitmap::new(p.w, p.h, p.bgra.clone()));
-                    icons.insert(format!("tray:{i}"), b);
-                }
-                drop(icons);
                 self.st.tray = v;
+                self.rebuild_tray_bitmaps();
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Balloon { hwnd, title, body } => {
