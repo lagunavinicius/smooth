@@ -43,6 +43,30 @@ pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join(smooth_core::APP)
 }
+/// Where the user keeps what was downloaded.
+pub fn downloads() -> PathBuf {
+    let p = unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).map(take).unwrap_or_default() };
+    if p.is_empty() {
+        PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join("Downloads")
+    } else {
+        p.into()
+    }
+}
+
+/// A path for Windows itself. Beyond some 250 letters it needs another form, as in the standard library.
+pub fn wide(p: &std::path::Path) -> HSTRING {
+    let s = std::path::absolute(p).unwrap_or(p.into()).into_os_string();
+    let plain = s.to_string_lossy();
+    if plain.encode_utf16().count() < 248 || plain.starts_with(r"\\?\") {
+        return HSTRING::from(p.as_os_str());
+    }
+    let mut long = std::ffi::OsString::from(if plain.starts_with(r"\\") { r"\\?\UNC" } else { r"\\?\" });
+    match plain.strip_prefix('\\').filter(|p| p.starts_with('\\')) {
+        Some(share) => long.push(share),
+        None => long.push(&s),
+    }
+    HSTRING::from(long.as_os_str())
+}
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)

@@ -2,7 +2,7 @@
 //! a screenshot in the pill.
 use crate::app::{file, App, Tick};
 use crate::icons::BIG;
-use crate::jobs::Copied;
+use crate::jobs::{self, Copied};
 use crate::overlay::Slot;
 use crate::state::*;
 use crate::surface::Place;
@@ -12,14 +12,19 @@ use crate::views::{clips, topic};
 use crate::win;
 use smooth_compose::Bitmap;
 use smooth_core::config::Island;
+use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{plural, tr};
 use smooth_core::rect;
 use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
+use smooth_platform::convert::{Failed, Why};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, wins};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use windows::core::HRESULT;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// On its way to where the user was writing.
@@ -59,6 +64,42 @@ const AGAIN: Duration = Duration::from_secs(5);
 const SNIPPING: &str = "Microsoft.ScreenSketch_";
 /// How many large pictures stay in memory while the list is open.
 const LARGE: usize = 12;
+
+/// What there is to say about new files, and those there are none of. Nothing if it was called off.
+fn outcome(files: &[String], failed: &[Failed]) -> Option<(String, String)> {
+    let small: Vec<String> = failed.iter().filter(|f| matches!(f.why, Why::Small)).map(|f| f.name.clone()).collect();
+    let bad: Vec<_> = failed.iter().filter(|f| !matches!(f.why, Why::Small | Why::Stopped)).collect();
+    let why = |f: &Failed| {
+        let why = match &f.why {
+            Why::Several => tr("It has several pictures").into(),
+            Why::Large => tr("The picture is too large").into(),
+            Why::Error(e) => e.raw_os_error().map(|n| HRESULT::from_win32(n as u32).message()).unwrap_or_default(),
+            Why::Small | Why::Stopped => String::new(),
+        };
+        // Windows has no words for some errors.
+        if why.is_empty() {
+            f.name.clone()
+        } else {
+            format!("{}: {why}", f.name)
+        }
+    };
+    let left = match bad[..] {
+        [] if small.is_empty() => None,
+        [] => Some(format!("{}: {}", clips::names(&small), tr("Already small"))),
+        [f] => Some(why(f)),
+        [f, ..] => Some(format!("{} ({})", plural(bad.len() as u64, "picture could not be converted", "pictures could not be converted"), why(f))),
+    };
+    if !files.is_empty() {
+        return Some((clips::names(files), left.unwrap_or_else(|| tr("Ready in the stash").into())));
+    }
+    if failed.iter().any(|f| matches!(f.why, Why::Stopped)) {
+        return None;
+    }
+    if bad.is_empty() && !small.is_empty() {
+        return Some((clips::names(&small), tr("Already small").into()));
+    }
+    Some((tr("That did not work").into(), left.unwrap_or_default()))
+}
 
 impl App {
     /// Something was copied somewhere.
@@ -132,6 +173,37 @@ impl App {
         if !open && n > 0 || n > LARGE {
             icons.retain(|k, _| !k.starts_with(BIG) || shot.as_ref() == Some(k));
         }
+    }
+
+    // New files from dropped ones.
+
+    pub fn make(&mut self, offer: Offer, files: Vec<String>) {
+        let id = self.st.making.iter().map(|m| m.id + 1).max().unwrap_or(0);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.st.making.push(Making { id, offer, from: clips::names(&files), stop: stop.clone() });
+        self.dirty |= topic::PILL;
+        jobs::make(&self.link, id, offer, files, stop);
+    }
+    pub fn stop_making(&mut self, id: u64) {
+        if let Some(m) = self.st.making.iter().find(|m| m.id == id) {
+            m.stop.store(true, Relaxed);
+            self.dirty |= topic::PILL;
+        }
+    }
+    /// They are there, except for what `failed` tells about.
+    pub fn made(&mut self, id: u64, files: Vec<String>, failed: Vec<Failed>) {
+        self.st.making.retain(|m| m.id != id);
+        self.dirty |= topic::PILL;
+        if let Some((title, text)) = outcome(&files, &failed) {
+            self.say(&title, &text);
+        }
+        if files.is_empty() {
+            return;
+        }
+        if let Some(t) = &mut self.st.toast {
+            t.to = To::Stash;
+        }
+        self.keep(StashKind::Files(files));
     }
 
     // The list.
@@ -490,5 +562,32 @@ impl App {
             }
         }
         self.aside();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Error;
+
+    #[test]
+    fn what_did_not_work_is_told_with_its_reason() {
+        let f = |name: &str, why| Failed { name: name.into(), why };
+        let s = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        let made = |n: &str| vec![format!(r"C:\{n}")];
+        assert_eq!(outcome(&made("a.zip"), &[]), s("a.zip", "Ready in the stash"));
+        assert_eq!(outcome(&[], &[f("a.gif", Why::Several)]), s("That did not work", "a.gif: It has several pictures"));
+        assert_eq!(outcome(&made("b.png"), &[f("a.bmp", Why::Large), f("c.gif", Why::Several)]), s("b.png", "2 pictures could not be converted (a.bmp: The picture is too large)"));
+        // Access denied, in the words of Windows, and an error it has none for.
+        assert!(outcome(&[], &[f("a.txt", Why::Error(Error::from_raw_os_error(5)))]).unwrap().1.len() > "a.txt: ".len());
+        assert_eq!(outcome(&[], &[f("a.txt", Why::Error(Error::other("x")))]), s("That did not work", "a.txt"));
+        // Nothing went wrong with these.
+        assert_eq!(outcome(&[], &[f("a.png", Why::Small), f("b.png", Why::Small)]), s("a.png +1", "Already small"));
+        assert_eq!(outcome(&made("c.png"), &[f("a.png", Why::Small)]), s("c.png", "a.png: Already small"));
+        // Nobody has to be told that they called it off, but what was finished before is there.
+        assert_eq!(outcome(&[], &[f("a.png", Why::Stopped)]), None);
+        assert_eq!(outcome(&made("c.png"), &[f("a.png", Why::Stopped)]), s("c.png", "Ready in the stash"));
+        // The thread did not even start.
+        assert_eq!(outcome(&[], &[]), s("That did not work", ""));
     }
 }

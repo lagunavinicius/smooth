@@ -56,7 +56,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Drop | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
@@ -597,7 +597,7 @@ impl Overlay {
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
+        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0)).filter_map(|b| layout::to_the_edge(st, self.ctx, &b.1.what, b.1.rect)).collect();
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
@@ -614,18 +614,6 @@ impl Overlay {
             }
             win::region(self.input, (bounds.0, bounds.1), &v);
             self.region = v;
-        }
-    }
-
-    /// The part between the middle of an island and the edge of the screen. It belongs to the island
-    /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
-    /// desktop has all of its corner.
-    fn to_the_edge(&self, st: &State, i: Island, r: Rect) -> Rect {
-        let corner = i == Island::ShowDesktop && r.right() > self.ctx.w - layout::MARGIN - 1.0;
-        let r = if corner { rect(r.x, r.y, self.ctx.w - r.x, r.h) } else { r };
-        match st.cfg.bar.edge {
-            Edge::Bottom => rect(r.x, r.cy(), r.w, self.ctx.h - r.cy()),
-            Edge::Top => rect(r.x, 0.0, r.w, r.cy()),
         }
     }
 
@@ -677,8 +665,9 @@ impl Overlay {
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
             let below = || {
-                let What::Island(i) = f.what else { return None };
-                self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
+                // Below a panel there is nothing, but it is still over it.
+                let y_in = if f.what == What::Drop { y - f.rect.y } else { f.rect.h / 2.0 };
+                layout::to_the_edge(st, self.ctx, &f.what, f.rect)?.contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), y_in))
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
             Some((s, f.page.hit(lx, ly)))
@@ -991,7 +980,7 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Drop, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));

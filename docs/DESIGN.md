@@ -154,6 +154,15 @@ mouse from ours, or the bar would stand still for as long. Only copying is offer
 The picture on the pointer is ours: Windows draws one only over programs that ask for it, and none on the way there. It leans back from the way it
 goes, and a screenshot that nobody took flies back into the pill.
 
+Files that come the other way, onto the pill, are offered more than the stash (`core/drops.rs`, `views/drop.rs`): one archive, and for pictures
+another format or a smaller size. The stash lies where the pill was and is also what happens beside the offers, so dropping without looking does what
+it always did. `platform/convert.rs` does the work on a thread of its own and never touches a file that is there: it writes to a new `….part` next to
+the original, and moves that to the first free name when it is complete, which fails if somebody else was faster. Where nothing can be written or
+would not last, in temporary folders, the result goes to Downloads. While a file is unfinished, `unfinished` in the data folder says so, with its
+number on the disk. The next start removes those a crash has left, but only if the name still leads to that very file and nobody has it open.
+Pictures lose their EXIF data on purpose, because it can say where they were taken; they are turned upright first. `core/zip.rs` writes the
+archives, because the `tar` of Windows crashes on names in Japanese.
+
 ## Taskbar
 
 1. `hide` writes the current state of the taskbar to `taskbar.txt`, then sets it to hide itself and hides its windows. While the file
@@ -274,6 +283,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
+| `unfinished` | where files are that are being made from dropped ones |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
@@ -286,7 +296,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

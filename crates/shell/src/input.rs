@@ -4,11 +4,12 @@ use crate::app::{App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
-use crate::ui::Role;
+use crate::ui::{Role, Spot};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
+use smooth_core::drops::Offer;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -288,7 +289,8 @@ impl App {
                     self.cancel(Tick::Unhover);
                     self.after(Tick::Tip, 60);
                 }
-                _ if over_it => self.cancel(Tick::Unhover),
+                // The mouse only moves by itself once the files are gone.
+                _ if over_it && self.panel() != Some(&What::Drop) => self.cancel(Tick::Unhover),
                 _ => self.after(Tick::Unhover, 260),
             }
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
@@ -1238,18 +1240,52 @@ impl App {
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
-                    (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
-                        self.open_soft(What::Home, m, r);
+                        match crate::drop::offers() {
+                            Some(o) if !o.is_empty() => {
+                                (self.st.offers, self.st.reach) = (o, r.w);
+                                self.open_soft(What::Drop, m, r);
+                            }
+                            Some(_) => self.show_stash(m, r),
+                            None => {}
+                        }
                     }
+                }
+                let over = self.offer_at(n, x, y);
+                if self.st.over != over {
+                    self.st.over = over;
+                    self.dirty |= topic::VIEW;
                 }
                 self.cancel(Tick::Unhover);
             }
             None => self.after(Tick::Unhover, 350),
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    /// Everything beside the offers is as good as the first of them.
+    fn offer_at(&self, n: usize, x: f32, y: f32) -> Offer {
+        let hit = self.screens[n].hit(&self.st, x, y).filter(|_| self.panel() == Some(&What::Drop));
+        match hit.and_then(|(slot, place)| self.screens[n].spot(slot, place?)) {
+            Some((Spot { act: Act::Offer(o), .. }, _)) => *o,
+            _ => Offer::default(),
+        }
+    }
+    fn show_stash(&mut self, monitor: isize, from: Rect) {
+        (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
+        self.open_soft(What::Home, monitor, from);
+    }
+    pub fn dropped(&mut self, h: isize, (sx, sy): (i32, i32), files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        let offer = self.index(h).map_or(Offer::default(), |n| {
+            let (x, y) = self.screens[n].desktop_point(sx, sy);
+            self.offer_at(n, x, y)
+        });
+        if let Some(p) = self.shown.panel.clone().filter(|p| p.what == What::Drop) {
+            if offer != Offer::Keep && !files.is_empty() {
+                self.close(false);
+                return self.make(offer, files);
+            }
+            self.show_stash(p.monitor, p.from);
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

@@ -4,6 +4,7 @@ use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
+use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
@@ -17,6 +18,7 @@ use smooth_platform::image::Pixels;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,6 +33,8 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
+    /// What can be done with the files that are being dragged over the pill.
+    Drop,
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -184,6 +188,12 @@ pub enum Act {
     StashCopy(u64),
     StashPin(u64),
     StashDelete(u64),
+    /// Where files can be let go. A click does nothing.
+    Offer(Offer),
+    /// Home with what was copied.
+    Stash,
+    /// Make no files of what was dropped after all.
+    StopMaking(u64),
     StashClear,
     Sort(Sort),
     /// Draw on a picture.
@@ -281,6 +291,7 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    Stash,
 }
 
 /// What is known about new versions.
@@ -329,6 +340,17 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// New files on their way, made from dropped ones.
+#[derive(Clone, Debug)]
+pub struct Making {
+    pub id: u64,
+    pub offer: Offer,
+    /// What they are made from, in words.
+    pub from: String,
+    /// Set to call it off.
+    pub stop: Arc<AtomicBool>,
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -338,6 +360,7 @@ pub enum Pill {
     Toast,
     Shot,
     Code,
+    Making,
     Timer,
     Media,
     /// When it starts, and its title.
@@ -395,6 +418,7 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
+    pub making: Vec<Making>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
@@ -426,6 +450,11 @@ pub struct State {
     pub sort: Sort,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
+    /// What can be done with the files being dragged, and which of it if they were let go now.
+    pub offers: Vec<Offer>,
+    pub over: Offer,
+    /// How wide the pill was when they reached it.
+    pub reach: f32,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
@@ -481,6 +510,7 @@ impl State {
             toast: None,
             code: None,
             shot: None,
+            making: vec![],
             volume_until: None,
             tray: vec![],
             weather: None,
@@ -507,6 +537,9 @@ impl State {
             clips: vec![],
             sort: Sort::All,
             selected: 0,
+            offers: vec![],
+            over: Offer::Keep,
+            reach: 0.0,
             screen_day: 0,
             wifi_ask: None,
             switch: vec![],
@@ -604,6 +637,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.at_work().is_some() {
+            Pill::Making
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
@@ -617,6 +652,10 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// The newest files being made, unless somebody has called them off.
+    pub fn at_work(&self) -> Option<&Making> {
+        self.making.iter().rfind(|m| !m.stop.load(Relaxed))
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

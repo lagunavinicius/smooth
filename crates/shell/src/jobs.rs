@@ -2,6 +2,7 @@
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
+use smooth_core::drops::Offer;
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
@@ -9,6 +10,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
+use smooth_platform::convert::{Failed, Job};
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
@@ -41,6 +43,8 @@ pub enum Msg {
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
     Icon(String, Option<Pixels>),
+    /// Which dropped files are done, the new ones, and what did not work.
+    Made(u64, Vec<String>, Vec<Failed>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
@@ -277,6 +281,44 @@ pub fn uninstall(link: &Link, a: os::apps::App) {
         };
         link.send(Msg::Uninstalled(a.id, a.name, done));
     });
+}
+/// What has become of dropped files. It is told in any case, or the pill would say for ever that they are being
+/// worked on.
+struct Making {
+    link: Link,
+    id: u64,
+    made: Vec<String>,
+    failed: Vec<Failed>,
+}
+impl Drop for Making {
+    fn drop(&mut self) {
+        self.link.send(Msg::Made(self.id, std::mem::take(&mut self.made), std::mem::take(&mut self.failed)));
+    }
+}
+/// Make new files from dropped ones.
+pub fn make(link: &Link, id: u64, offer: Offer, files: Vec<String>, stop: Arc<AtomicBool>) {
+    let mut m = Making { link: link.clone(), id, made: vec![], failed: vec![] };
+    thread("make", move || {
+        let m = &mut m;
+        let job = Job { spare: os::util::downloads(), notes: unfinished(), stop };
+        let mut add = |r| match r {
+            Ok(p) => m.made.push(p),
+            Err(e) => m.failed.push(e),
+        };
+        if offer == Offer::Zip {
+            add(job.zip(&files));
+        } else {
+            files.iter().for_each(|f| add(job.picture(f, offer)));
+        }
+    });
+}
+/// Where it is written down which new files are not finished.
+fn unfinished() -> PathBuf {
+    data_dir().join("unfinished")
+}
+/// Remove those that a crash has left behind.
+pub fn clear_up() {
+    thread("clear up", || os::convert::clear_up(&unfinished()));
 }
 pub fn describe(link: &Link, exe: String) {
     let link = link.clone();

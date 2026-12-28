@@ -119,6 +119,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Stash => Act::Stash,
                     },
                 )
             }
@@ -127,6 +128,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+            Pill::Making => (format!("{}: {}", st.at_work()?.from, tr("Working…")), Act::Toggle(What::Home)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
@@ -693,6 +695,23 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
             });
             f.gap(20.0);
+        }
+        Pill::Making => {
+            let Some(m) = st.at_work() else { return };
+            f.gap(18.0);
+            f.icon(super::drop::glyph(m.offer), 16.0, c.accent);
+            f.gap(12.0);
+            let sub = tr("Working…");
+            let w = f.sh.measure(&m.from, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).clamp(60.0, 210.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(&m.from, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+            });
+            f.gap(8.0);
+            f.add(30.0, |ui, r| {
+                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Cancel"), Act::StopMaking(m.id));
+            });
+            f.gap(8.0);
         }
         Pill::Code => {
             let Some(k) = &st.code else { return };

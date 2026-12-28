@@ -38,7 +38,7 @@ impl App {
             self.close_menu();
         }
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::Offer(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -171,6 +171,14 @@ impl App {
                 self.set_field(None);
                 self.st.tab = t;
                 self.dirty |= topic::VIEW;
+            }
+            Act::StopMaking(id) => self.stop_making(id),
+            Act::Stash => {
+                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Stash) {
+                    self.dismiss(0);
+                }
+                self.st.tab = Tab::Stash;
+                self.open(What::Home, Some(at.monitor), None);
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),

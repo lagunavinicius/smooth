@@ -8,6 +8,7 @@ use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
+use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
@@ -137,6 +138,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 _ => What::Clips,
             }
+        }
+        "drop" | "drop-zip" | "drop-files" | "drop-files-zip" | "drop-music" | "pill-making" | "pill-made" => {
+            let files = if name.contains("files") || name == "drop-music" { vec![r"C:\Notes\list.txt".to_string()] } else { vec![r"C:\Notes\harbour.webp".to_string(), r"C:\Notes\pier.png".into()] };
+            st.offers = offered(&files);
+            if name.ends_with("zip") {
+                st.over = Offer::Zip;
+            }
+            if !name.starts_with("pill") {
+                // As wide as the pill was.
+                if name == "drop-music" {
+                    st.reach = 340.0;
+                }
+                return Some(vec![What::Drop]);
+            }
+            (st.track, st.code) = (None, None);
+            let from = views::clips::names(&files);
+            if name == "pill-making" {
+                st.making.push(Making { id: 0, offer: Offer::Jpg, from, stop: Default::default() });
+            } else {
+                let mut note = st.notes.first()?.clone();
+                (note.app, note.aumid, note.face, note.title, note.body) = (smooth_core::APP.into(), String::new(), None, from, tr("Ready in the stash").into());
+                st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Stash });
+            }
+            What::Island(Island::Pill)
         }
         "about" => {
             st.update = new_version(true);

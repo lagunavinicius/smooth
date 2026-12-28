@@ -202,6 +202,15 @@ fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
 fn base(path: &str) -> &str {
     path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(path)
 }
+/// Files in a few words.
+pub fn names(f: &[String]) -> String {
+    let first = f.first().map(|f| base(f)).unwrap_or_default();
+    if f.len() > 1 {
+        format!("{first} +{}", f.len() - 1)
+    } else {
+        first.to_string()
+    }
+}
 /// What a copied thing is called.
 pub fn title(i: &StashItem) -> String {
     match &i.kind {
@@ -209,14 +218,7 @@ pub fn title(i: &StashItem) -> String {
             Some(l) => l.split_once("://").map_or(l, |x| x.1).trim_start_matches("www.").trim_end_matches('/').to_string(),
             None => i.line(),
         },
-        StashKind::Files(f) => {
-            let first = f.first().map(|f| base(f)).unwrap_or_default();
-            if f.len() > 1 {
-                format!("{first} +{}", f.len() - 1)
-            } else {
-                first.to_string()
-            }
-        }
+        StashKind::Files(f) => names(f),
         StashKind::Image(_) if i.shot() => tr("Screenshot").into(),
         StashKind::Image(_) => tr("Picture").into(),
         StashKind::Code { code, .. } => super::bar::spaced(code),

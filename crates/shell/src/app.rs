@@ -348,6 +348,7 @@ impl App {
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
+        jobs::clear_up();
         a.wallpaper();
         a.power();
         let now = Instant::now();
@@ -812,7 +813,7 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
-            Ev::Drop(h, files, text) => self.dropped(h, files, text),
+            Ev::Drop(h, at, files, text) => self.dropped(h, at, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
@@ -1048,6 +1049,7 @@ impl App {
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
+            Msg::Made(id, files, failed) => self.made(id, files, failed),
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
@@ -2219,12 +2221,26 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        self.st.making.iter().for_each(|m| m.stop.store(true, Relaxed));
         audio::stop_listening();
         keys::stop();
         tray::stop();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
+        }
+        self.wait_for_making();
+    }
+
+    /// Files that are not finished are removed by whoever writes them. The next start does it for those that need longer.
+    fn wait_for_making(&mut self) {
+        let end = Instant::now() + Duration::from_secs(1);
+        while !self.st.making.is_empty() {
+            match self.rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                Ok(Msg::Made(id, ..)) => self.st.making.retain(|m| m.id != id),
+                Ok(_) => {}
+                Err(_) => break,
+            }
         }
     }
 

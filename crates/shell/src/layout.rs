@@ -1,5 +1,5 @@
 //! Where the islands of one screen go.
-use crate::state::State;
+use crate::state::{State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
@@ -76,6 +76,21 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// The part between the middle of an island and the edge of the screen. It belongs to the island
+/// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
+/// desktop has all of its corner. What opens under dropped files keeps it, or they would leave as it opens.
+pub fn to_the_edge(st: &State, ctx: Ctx, what: &What, r: Rect) -> Option<Rect> {
+    if !matches!(what, What::Island(_) | What::Drop) {
+        return None;
+    }
+    let corner = *what == What::Island(Island::ShowDesktop) && r.right() > ctx.w - MARGIN - 1.0;
+    let r = if corner { rect(r.x, r.y, ctx.w - r.x, r.h) } else { r };
+    Some(match st.cfg.bar.edge {
+        Edge::Bottom => rect(r.x, r.cy(), r.w, ctx.h - r.cy()),
+        Edge::Top => rect(r.x, 0.0, r.w, r.cy()),
+    })
+}
+
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
@@ -117,6 +132,73 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn dropped_files_stay_over_what_opens_under_them() {
+        use crate::state::{To, Toast};
+        use crate::views;
+        use std::time::{Duration, Instant};
+        let sh = shared();
+        let long = "Northern Lights and Other Songs for a Very Long Winter";
+        let files = |f: &str| smooth_core::drops::offered(&[f.to_string()]);
+        for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (800.0, 600.0), (420.0, 800.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            let order = st.cfg.bar.order.clone();
+            for (edge, at, offers, toast) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| {
+                let files = &files;
+                [0, order.len() / 2, order.len()].into_iter().flat_map(move |at| ["a.txt", "a.png"].into_iter().flat_map(move |f| [false, true].map(|t| (e, at, files(f), t))))
+            }) {
+                st.cfg.bar.edge = edge;
+                st.cfg.bar.order = order.iter().copied().filter(|i| *i != Island::Pill).collect();
+                st.cfg.bar.order.insert(at.min(st.cfg.bar.order.len()), Island::Pill);
+                (st.offers, st.reach) = (offers, 0.0);
+                st.track = Some(smooth_platform::media::Track {
+                    title: long.into(),
+                    artist: long.into(),
+                    app: String::new(),
+                    cover: None,
+                    playing: true,
+                    position: 0.0,
+                    duration: 0.0,
+                    at: Instant::now(),
+                    can_next: true,
+                    can_prev: true,
+                    can_seek: false,
+                    shuffle: None,
+                    repeat: None,
+                    can_shuffle: false,
+                    can_repeat: false,
+                    sources: 1,
+                });
+                let note = smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: long.into(), body: long.into(), at: 0, face: None, link: None };
+                st.toast = toast.then(|| Toast { note, until: Instant::now() + Duration::from_secs(600), to: To::Sender });
+                let pill = |v: Vec<(Island, Rect)>| v.into_iter().find(|p| p.0 == Island::Pill).unwrap().1;
+                let rest = pill(islands(&st, &sh, &mut ctx, None));
+                // A row that is too long for the screen begins beside it.
+                let x = rest.x.max(MARGIN);
+                let rest = rect(x, rest.y, rest.right().min(w - MARGIN) - x, rest.h);
+                assert!(w < 1000.0 || rest.w > 240.0, "{rest:?}");
+                let mut covers = |st: &State| {
+                    let size = views::size(st, &sh, ctx, &What::Drop);
+                    let r = pill(islands(st, &sh, &mut ctx, Some((Island::Pill, size))));
+                    assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "{r:?}");
+                    let all = |a: Rect, b: Rect| a.x <= b.x && a.right() >= b.right() && a.y <= b.y && a.bottom() >= b.bottom();
+                    assert!(all(r, rest), "{r:?} {rest:?}");
+                    // Down to the edge of the screen too.
+                    let (r, rest) = (to_the_edge(st, ctx, &What::Drop, r).unwrap(), to_the_edge(st, ctx, &What::Island(Island::Pill), rest).unwrap());
+                    assert!(r.x <= rest.x && r.right() >= rest.right() && (r.y == 0.0 || r.bottom() == h), "{r:?} {rest:?}");
+                };
+                covers(&st);
+                // What made the pill so wide may be over while the files are there. Where there is little room,
+                // other islands come back then and move everything.
+                if w < 1000.0 {
+                    continue;
+                }
+                st.reach = rest.w;
+                (st.toast, st.track) = (None, None);
+                covers(&st);
+            }
+        }
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {

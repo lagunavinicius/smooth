@@ -1,4 +1,6 @@
 //! Pictures in and out of memory: icons, files, bitmaps.
+use crate::convert::Why;
+use smooth_core::drops::moves;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -75,6 +77,15 @@ impl Pixels {
 pub(crate) fn wic() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
+/// Memory for a picture. One that is too large is an error and not the end of the program.
+fn room(n: usize) -> Result<Vec<u8>> {
+    let mut v = vec![];
+    // WIC cannot copy more at once.
+    if n > u32::MAX as usize || v.try_reserve_exact(n).is_err() {
+        return Err(E_OUTOFMEMORY.into());
+    }
+    Ok(v)
+}
 fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<Pixels> {
     unsafe {
         let (mut w, mut h) = (0, 0);
@@ -92,17 +103,24 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
         }
         let c = f.CreateFormatConverter()?;
         c.Initialize(&src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let mut bgra = vec![0u8; w as usize * h as usize * 4];
+        let n = w as usize * h as usize * 4;
+        let mut bgra = room(n)?;
+        bgra.resize(n, 0u8);
         c.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
         Ok(Pixels { w, h, bgra })
     }
 }
 /// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
 pub fn load(path: &str, max: u32) -> Result<Pixels> {
+    let f = wic()?;
+    copy_out(&f, &largest(&open(&f, path)?)?.cast()?, max)
+}
+fn open(f: &IWICImagingFactory, path: &str) -> Result<IWICBitmapDecoder> {
+    unsafe { f.CreateDecoderFromFilename(&crate::util::wide(path.as_ref()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand) }
+}
+/// Icon files hold several sizes; take the biggest.
+fn largest(d: &IWICBitmapDecoder) -> Result<IWICBitmapFrameDecode> {
     unsafe {
-        let f = wic()?;
-        let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
-        // Icon files hold several sizes; take the biggest.
         let mut best: Option<(u32, IWICBitmapFrameDecode)> = None;
         for i in 0..d.GetFrameCount()?.min(16) {
             let fr = d.GetFrame(i)?;
@@ -112,8 +130,85 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
                 best = Some((w, fr));
             }
         }
-        let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
-        copy_out(&f, &fr.cast()?, max)
+        best.map(|b| b.1).ok_or(E_FAIL.into())
+    }
+}
+
+/// The most pixels a picture may have to be written again in full, 134 million. While it is turned it is there twice,
+/// at four bytes each, which is 1 GB.
+const LIMIT: u64 = 1 << 27;
+
+/// A picture file the way it should look, and what its colours mean. The longer side becomes `max` (0: as it is).
+pub(crate) fn upright(path: &str, max: u32) -> std::result::Result<(Pixels, Option<IWICColorContext>), Why> {
+    unsafe {
+        let f = wic()?;
+        let d = open(&f, path)?;
+        let kind = d.GetContainerFormat()?;
+        let icon = kind == GUID_ContainerFormatIco;
+        if !icon && (d.GetFrameCount()? > 1 || moves(&mut std::io::BufReader::new(std::fs::File::open(path)?))) {
+            return Err(Why::Several);
+        }
+        let fr = if icon { largest(&d)? } else { d.GetFrame(0)? };
+        let (mut w, mut h) = (0, 0);
+        fr.GetSize(&mut w, &mut h)?;
+        if max > 0 && w.max(h) <= max {
+            return Err(Why::Small);
+        }
+        if max == 0 && w as u64 * h as u64 > LIMIT {
+            return Err(Why::Large);
+        }
+        // The decoder for HEIC turns the picture itself.
+        let held = if kind == GUID_ContainerFormatHeif { 1 } else { orientation(&fr) };
+        // Only what is left of it is turned.
+        Ok((turn(copy_out(&f, &fr.cast()?, max)?, held)?, profile(&f, &fr)))
+    }
+}
+/// How a camera says it was held (EXIF, 1–8).
+fn orientation(fr: &IWICBitmapFrameDecode) -> u16 {
+    unsafe {
+        let mut v = Default::default();
+        let read = fr.GetMetadataQueryReader().and_then(|q| q.GetMetadataByName(w!("System.Photo.Orientation"), &mut v));
+        read.ok().and_then(|_| u16::try_from(&v).ok()).unwrap_or(1)
+    }
+}
+/// Undo what `orientation` found.
+fn turn(p: Pixels, orientation: u16) -> Result<Pixels> {
+    let (w, h) = (p.w as usize, p.h as usize);
+    // Where the first pixel of the new picture is in the old one, and the steps to the next column and row.
+    let (from, x, y) = match orientation {
+        2 => (w - 1, -1, w as isize),
+        3 => (w * h - 1, -1, -(w as isize)),
+        4 => (w * (h - 1), 1, -(w as isize)),
+        5 => (0, w as isize, 1),
+        6 => (w * (h - 1), -(w as isize), 1),
+        7 => (w * h - 1, -(w as isize), -1),
+        8 => (w - 1, w as isize, -1),
+        _ => return Ok(p),
+    };
+    let (nw, nh) = if orientation > 4 { (h, w) } else { (w, h) };
+    let old = p.bgra.as_chunks::<4>().0;
+    let mut bgra = room(p.bgra.len())?;
+    for r in 0..nh as isize {
+        for c in 0..nw as isize {
+            bgra.extend(old[(from as isize + r * y + c * x) as usize]);
+        }
+    }
+    Ok(Pixels { w: nw as u32, h: nh as u32, bgra })
+}
+/// What the colours mean. Without it those of a phone look dull. Only one for RGB fits what is written.
+fn profile(f: &IWICImagingFactory, fr: &IWICBitmapFrameDecode) -> Option<IWICColorContext> {
+    unsafe {
+        let mut n = 0;
+        fr.GetColorContexts(&mut [], &mut n).ok()?;
+        let mut all: Vec<_> = (0..n).map(|_| f.CreateColorContext().ok()).collect();
+        fr.GetColorContexts(&mut all, &mut n).ok()?;
+        all.into_iter().flatten().find(|c| {
+            // Asked without room for the answer it says how long that is, and calls it an error.
+            let mut len = 0;
+            let _ = c.GetProfileBytes(&mut [], &mut len);
+            let mut b = vec![0; len as usize];
+            c.GetType().is_ok_and(|t| t == WICColorContextProfile) && c.GetProfileBytes(&mut b, &mut len).is_ok() && b.get(16..20) == Some(b"RGB ")
+        })
     }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
@@ -126,23 +221,37 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
     }
 }
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
+    encode(&wic()?, path, p, true, None)
+}
+/// As PNG or as JPG, over the file that is there.
+pub(crate) fn encode(f: &IWICImagingFactory, path: &std::path::Path, p: &Pixels, png: bool, profile: Option<IWICColorContext>) -> Result<()> {
     unsafe {
-        let f = wic()?;
-        let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
-        let c = f.CreateFormatConverter()?;
-        c.Initialize(&bmp, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
         let s = f.CreateStream()?;
-        s.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
-        let e = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        s.InitializeFromFilename(&crate::util::wide(path), GENERIC_WRITE.0)?;
+        let e = f.CreateEncoder(if png { &GUID_ContainerFormatPng } else { &GUID_ContainerFormatJpeg }, std::ptr::null())?;
         e.Initialize(&s, WICBitmapEncoderNoCache)?;
         let mut fr = None;
         e.CreateNewFrame(&mut fr, std::ptr::null_mut())?;
         let fr = fr.ok_or(Error::from(E_FAIL))?;
         fr.Initialize(None)?;
         fr.SetSize(p.w, p.h)?;
-        let mut fmt = GUID_WICPixelFormat32bppBGRA;
+        if let Some(c) = profile {
+            let _ = fr.SetColorContexts(&[Some(c)]);
+        }
+        let mut fmt = if png { GUID_WICPixelFormat32bppBGRA } else { GUID_WICPixelFormat24bppBGR };
         fr.SetPixelFormat(&mut fmt)?;
-        fr.WriteSource(&c, std::ptr::null())?;
+        if png {
+            let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
+            let c = f.CreateFormatConverter()?;
+            c.Initialize(&bmp, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+            fr.WriteSource(&c, std::ptr::null())?;
+        } else {
+            // A JPG cannot be transparent: it lies on white paper.
+            for row in p.bgra.chunks(p.w as usize * 4) {
+                let row: Vec<u8> = row.as_chunks::<4>().0.iter().flat_map(|q| [0, 1, 2].map(|i| q[i].saturating_add(255 - q[3]))).collect();
+                fr.WritePixels(1, row.len() as u32, &row)?;
+            }
+        }
         fr.Commit()?;
         e.Commit()
     }
@@ -244,6 +353,38 @@ mod tests {
         let t = trim(p);
         assert_eq!((t.w, t.h), (16, 16));
         assert_eq!(t.bgra.as_chunks::<4>().0.iter().filter(|q| q[3] == 255).count(), 8 * 16);
+    }
+    #[test]
+    fn a_photo_is_turned_the_way_it_was_held() {
+        let of = |w: u32, s: &[u8]| Pixels { w, h: s.len() as u32 / w, bgra: s.iter().flat_map(|v| [*v; 4]).collect() };
+        // The same letter, stored in the eight ways a camera can be held.
+        let upright = of(2, b"abcdef");
+        for (o, w, s) in [(1, 2, b"abcdef"), (2, 2, b"badcfe"), (3, 2, b"fedcba"), (4, 2, b"efcdab"), (5, 3, b"acebdf"), (6, 3, b"bdface"), (7, 3, b"fdbeca"), (8, 3, b"ecafdb")] {
+            assert!(turn(of(w, s), o).unwrap() == upright, "{o}");
+        }
+        assert!(turn(upright.clone(), 77).unwrap() == upright);
+    }
+    #[test]
+    fn a_picture_without_room_for_it_is_an_error() {
+        // Ending the program over it would end the whole interface.
+        assert!(room(1 << 40).is_err() && room(usize::MAX / 2).is_err());
+        assert_eq!(room(8).unwrap().capacity(), 8);
+    }
+    #[test]
+    fn colours_keep_their_meaning() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let f = wic().unwrap();
+            let c = f.CreateColorContext().unwrap();
+            c.InitializeFromFilename(w!(r"C:\Windows\System32\spool\drivers\color\sRGB Color Space Profile.icm")).unwrap();
+            for png in [true, false] {
+                let at = std::env::temp_dir().join(format!("smooth-{}-{png}", std::process::id()));
+                encode(&f, &at, &Pixels { w: 2, h: 2, bgra: vec![255; 16] }, png, Some(c.clone())).unwrap();
+                let found = profile(&f, &largest(&open(&f, &at.to_string_lossy()).unwrap()).unwrap());
+                let _ = std::fs::remove_file(at);
+                assert!(found.is_some());
+            }
+        }
     }
     #[test]
     fn blur_keeps_brightness() {
