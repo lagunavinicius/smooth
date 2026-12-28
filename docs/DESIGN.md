@@ -52,7 +52,8 @@ Three backdrops: *live* (blurred windows behind, from the host backdrop brush), 
 cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
-blur between backdrop and tint that takes care of those (`Glass::over`).
+blur between backdrop and tint that takes care of those (`Glass::over`). And each live backdrop that opens above the bar or closes again makes all of the
+bar flash, so labels and previews, which come and go with the pointer, have a plain one.
 
 What grows out of the frame of the screen (`Glass::join`) is no glass but solid black, in both themes, without tint, rim or shadow. It widens in a
 soft curve where it meets the edge and is round on the other side. A line, an island and a panel are the same shape in different sizes:
@@ -143,6 +144,8 @@ but takes that right back at the next key, and the release of Enter is one. A br
 lie on top without the keyboard. So whoever starts something says so (`App::expect`), and the first window that is new, or that flashes because it may
 not come forward, is brought to the front by us. If the keyboard has moved on in the meantime, nothing happens. If no window comes, the keyboard
 goes back to where it was before Start.
+A menu has the keyboard for the arrow keys. It gives it back when it closes, unless a panel is open next to it or the entry brings a window or a panel
+(`brings_nothing` in `shell/acts.rs`).
 
 What asks for administrator rights from the background gets no prompt at once: `consent.exe` waits in a minimised window that flashes on the taskbar.
 So whoever starts something as administrator names our window as the one that asks, if it has the keyboard, and a prompt that waits all the same
@@ -156,7 +159,8 @@ picture, so the same one is never there twice. There is room for 60 pictures and
 
 Pasting is a short wait rather than an action. The thing goes on the clipboard, the window from before gets the keyboard back, and Ctrl+V is only
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
-sends the message. If the window does not come, or runs as administrator, it stays with copying, and the pill says so.
+sends the message. If somebody presses Ctrl+V during the wait, that was it. If the window does not come, or runs as administrator, it stays with
+copying, and the pill says so.
 
 A picture counts as a screenshot if it comes from a program that takes them, or right after the keys for one. It then flies from
 the pointer to its place in the pill. While the editor of the Snipping Tool is in front, each stroke copies the picture again;
@@ -190,6 +194,8 @@ Whoever asks Explorer for something waits for its answer. That is what the threa
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
 The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
+Explorer does not always say so when it drops the strip, so the look every two seconds (see *Hiding*) compares the work area too, and asks for
+a new strip. It does so once Explorer has answered, and up to five times until a strip has held for a minute, because each time moves maximised windows.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 

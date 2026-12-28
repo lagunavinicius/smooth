@@ -7,6 +7,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Clip {
@@ -20,8 +21,11 @@ pub enum Clip {
 struct Open;
 impl Open {
     fn new(owner: isize) -> Option<Open> {
+        Open::within(owner, 8)
+    }
+    fn within(owner: isize, tries: u32) -> Option<Open> {
         // Another program may be holding it for a moment.
-        for _ in 0..8 {
+        for _ in 0..tries {
             if unsafe { OpenClipboard(Some(crate::util::hwnd(owner))) }.is_ok() {
                 return Some(Open);
             }
@@ -85,16 +89,25 @@ unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
 }
 
 pub fn read(owner: isize) -> Option<Clip> {
-    read_changed(owner, &mut 0)
+    let _open = Open::new(owner)?;
+    read_open()
+}
+
+/// A window for a thread to read with. Windows lets everyone in who names the same window, or none at
+/// all, and whoever closes the clipboard first closes it for the others too.
+pub fn reader() -> isize {
+    unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.map_or(0, crate::util::id)
 }
 
 /// Several notifications may refer to the same clipboard contents. Check while
 /// open, before copying or decoding a potentially large bitmap. Zero is unknown.
-pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
+/// Nobody tells twice, so this waits up to two seconds for its turn: not for the thread with the windows.
+/// What window `ours` has put there in the meantime is left alone.
+pub fn read_changed(reader: isize, ours: isize, last: &mut u32) -> Option<Clip> {
     unsafe {
-        let _open = Open::new(owner)?;
+        let _open = Open::within(reader, 400)?;
         let sequence = GetClipboardSequenceNumber();
-        if sequence != 0 && sequence == *last {
+        if sequence != 0 && sequence == *last || owner() == ours {
             return None;
         }
         let clip = read_open()?;
@@ -159,7 +172,7 @@ fn dib(b: &[u8]) -> Option<Pixels> {
         }
         let h = std::ptr::read_unaligned(b.as_ptr() as *const BITMAPINFOHEADER);
         let (w, rows) = (h.biWidth, h.biHeight.unsigned_abs());
-        if h.biSize < 40 || w <= 0 || rows == 0 || w > 20_000 || rows > 20_000 || !matches!(h.biBitCount, 8 | 16 | 24 | 32) {
+        if h.biSize < 40 || w <= 0 || rows == 0 || !crate::image::fits(w as u32, rows) || !matches!(h.biBitCount, 8 | 16 | 24 | 32) {
             return None;
         }
         let colors = if h.biBitCount <= 8 {
@@ -180,8 +193,9 @@ fn dib(b: &[u8]) -> Option<Pixels> {
         let dc = GetDC(None);
         let bmp = CreateDIBitmap(dc, Some(&h), CBM_INIT as u32, Some(b.as_ptr().add(start) as _), Some(b.as_ptr() as *const BITMAPINFO), DIB_RGB_COLORS);
         ReleaseDC(None, dc);
-        let mut p = crate::image::from_hbitmap(bmp)?;
+        let p = crate::image::from_hbitmap(bmp);
         let _ = DeleteObject(bmp.into());
+        let mut p = p?;
         p.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|q| q[3] = 255);
         Some(p)
     }

@@ -161,6 +161,34 @@ pub enum Slot {
     Bar(Island),
 }
 
+/// How often to ask again for the same strip. Explorer may have its reasons, and asking moves maximised windows.
+const STRIP_TRIES: u8 = 5;
+/// A strip that was there for so long without a break has held. If it was not, another program may be taking it away each time.
+const STRIP_HELD: Duration = Duration::from_secs(60);
+
+/// How often a lost strip was asked for, and since when it is there.
+#[derive(Default)]
+struct Tries {
+    asked: u8,
+    there: Option<Instant>,
+}
+impl Tries {
+    /// Whether to ask Explorer for the strip once more. It gets a few tries, and all of them again once the strip has held.
+    fn again(&mut self, lost: bool, now: Instant) -> bool {
+        if !lost {
+            let since = *self.there.get_or_insert(now);
+            if now.saturating_duration_since(since) >= STRIP_HELD {
+                self.asked = 0;
+            }
+            return false;
+        }
+        self.there = None;
+        let ask = self.asked < STRIP_TRIES;
+        self.asked += ask as u8;
+        ask
+    }
+}
+
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -186,6 +214,7 @@ pub struct Overlay {
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
     strip_at: Option<Instant>,
+    strip_tries: Tries,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -261,6 +290,7 @@ impl Overlay {
             thumbs_for: vec![],
             strip: None,
             strip_at: None,
+            strip_tries: Tries::default(),
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -331,22 +361,32 @@ impl Overlay {
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {
-            self.strip = None;
-            self.strip_at = None;
+            self.forget_strip();
             return;
         }
         let height = (layout::STRIP * self.scale).round() as i32;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
         self.strip_at = Some(Instant::now());
     }
-    /// Re-apply the reserved strip if Explorer dropped it from this screen's work area.
+    /// Reserve the strip again if Explorer dropped it from this screen's work area. As a new one, since the old one may still
+    /// be on Explorer's list without counting.
     pub fn check_strip(&mut self, st: &State) {
-        if self.strip.is_none() || self.strip_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        if self.strip.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        if smooth_platform::taskbar::waiting() {
+            // The second in which nothing is said about it starts with the answer.
+            self.strip_at = Some(now);
+        }
+        if self.strip_at.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(1)) {
             return;
         }
         let height = (layout::STRIP * self.scale).round() as i32;
         let top = st.cfg.bar.edge == Edge::Top;
-        if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
+        let Some(work) = smooth_platform::taskbar::work_area(self.m.id) else { return };
+        if self.strip_tries.again(smooth_platform::taskbar::strip_uncovered(work, &self.m, top, height), now) {
+            self.strip = None;
             self.reserve(st, true);
         }
     }
@@ -375,6 +415,7 @@ impl Overlay {
     pub fn forget_strip(&mut self) {
         self.strip = None;
         self.strip_at = None;
+        self.strip_tries = Tries::default();
     }
 
     /// Bring everything on this screen in line with the state.
@@ -501,6 +542,7 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
+                    s.make_ready(&cx, &self.style, &p.what)?;
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
@@ -624,6 +666,12 @@ impl Overlay {
         } else {
             self.thumbs_for = list;
             self.thumbs_at = Some(Instant::now());
+        }
+    }
+    /// After the screen was off: nothing may be left halfway.
+    pub fn settle(&self) {
+        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten()) {
+            let _ = s.glass.settle();
         }
     }
     /// Rebuild thumbnails only when their composition device has been lost.
@@ -1126,6 +1174,19 @@ mod tests {
         assert_eq!(patch(rect(100.0, 0.0, 260.0, 40.0), 20.0, 1.5), (150, -30, 540, 60, 30));
         // Below the edge everything is as it was.
         assert_eq!(patch(rect(10.0, 50.0, 100.0, 40.0), 20.0, 1.0), (10, 50, 110, 90, 20));
+    }
+    #[test]
+    fn a_lost_strip_is_asked_for_a_few_times_only() {
+        let (t0, look) = (Instant::now(), Duration::from_secs(2));
+        let mut tries = Tries::default();
+        assert!(!tries.again(false, t0));
+        assert_eq!((0..600).filter(|n| tries.again(true, t0 + look * *n)).count(), STRIP_TRIES as usize);
+        // It is back and stays, so the next loss is a new one.
+        assert_eq!((600..631).filter(|n| tries.again(false, t0 + look * *n)).count(), 0);
+        assert!(tries.again(true, t0 + look * 631));
+        // Somebody takes it away as often as it is given.
+        let mut tries = Tries::default();
+        assert_eq!((0..600).filter(|n| tries.again(n % 2 == 0, t0 + look * *n)).count(), STRIP_TRIES as usize);
     }
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {

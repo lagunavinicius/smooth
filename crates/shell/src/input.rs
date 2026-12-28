@@ -381,7 +381,7 @@ impl App {
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
-            self.close_menu();
+            self.leave_menu();
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
         }

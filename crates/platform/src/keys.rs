@@ -335,6 +335,14 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+/// Is the user pressing Ctrl+V right now, or Ctrl+Shift+V?
+pub fn pasting() -> bool {
+    pastes(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+}
+/// AltGr is Ctrl and Alt, and writes a character on many keyboards. With Win it is a shortcut of Windows.
+fn pastes(held: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
+    held(VK_CONTROL) && held(VK_V) && ![VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held)
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
@@ -397,7 +405,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
-/// Install the hook. Does nothing if it is already there.
+/// Install the hook. Does nothing if it is already there. If Windows refuses, the next call tries again.
 pub fn start(post: Post<Key>) {
     if THREAD.load(Relaxed) != 0 {
         return;
@@ -406,14 +414,12 @@ pub fn start(post: Post<Key>) {
     crate::util::thread("keys", move || unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
-        let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
+        let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) else { return };
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {}
-        if let Ok(h) = h {
-            let _ = UnhookWindowsHookEx(h);
-        }
+        let _ = UnhookWindowsHookEx(h);
         THREAD.store(0, Relaxed);
     });
     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
@@ -451,6 +457,16 @@ mod tests {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
         assert!(v.iter().all(|v| !v.swallow));
+    }
+    #[test]
+    fn knows_when_the_user_pastes() {
+        let held = |keys: &[VIRTUAL_KEY]| pastes(|k| keys.contains(&k));
+        assert!(held(&[VK_CONTROL, VK_V]));
+        assert!(held(&[VK_CONTROL, VK_SHIFT, VK_V]));
+        // Not on the way there, not a character written with AltGr, and not the mixer of Windows.
+        for keys in [&[VK_CONTROL][..], &[VK_V], &[VK_CONTROL, VK_MENU, VK_V], &[VK_CONTROL, VK_LWIN, VK_V]] {
+            assert!(!held(keys));
+        }
     }
     #[test]
     fn windows_shortcuts_stay_with_windows() {

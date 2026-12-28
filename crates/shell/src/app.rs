@@ -639,6 +639,10 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                // Explorer does not always say so when a strip is gone.
+                for s in &mut self.screens {
+                    s.check_strip(&self.st);
+                }
                 self.after(Tick::Look, 2000);
             }
             Tick::Music => {
@@ -823,6 +827,9 @@ impl App {
                 self.screen_time();
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
+                if on {
+                    self.after(Tick::Display, 1500);
+                }
             }
             Ev::Power => {
                 if self.power() {
@@ -1346,10 +1353,13 @@ impl App {
             }
             for s in &mut self.screens {
                 s.check_strip(&self.st);
+                s.settle();
             }
             return;
         }
         self.start_over();
+        // The screens may still be waking up.
+        self.after(Tick::Display, 2000);
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
@@ -1892,14 +1902,15 @@ impl App {
     }
     /// Return the keyboard to whoever had it, if it is still with us.
     fn hand_back(&mut self) {
-        let (mine, before) = (wins::foreground(), std::mem::take(&mut self.before));
-        if before != 0 && self.screens.iter().any(|s| s.input == mine) {
+        let mine = wins::foreground();
+        if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
             // The window that was in front may be the one that was just closed.
-            let next = Some(before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
+            let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
             if let Some(w) = next {
                 wins::activate(w);
             }
         }
+        self.before = 0;
     }
     pub fn forget_password(&mut self) {
         self.st.wifi_ask = None;
@@ -1911,10 +1922,11 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
-    /// Close the menu without choosing anything from it. A panel below it keeps the keyboard.
+    /// Close the menu when nothing comes after it that would have the keyboard.
     pub fn leave_menu(&mut self) {
         self.close_menu();
-        if self.shown.panel.is_none() {
+        // An open panel goes on using it. One that opened by itself never had it.
+        if self.shown.panel.is_none() || self.soft {
             self.hand_back();
         }
     }
@@ -1927,8 +1939,11 @@ impl App {
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
-                if wins::foreground() != h {
-                    self.before = wins::foreground();
+                let front = wins::foreground();
+                if front != h {
+                    if !self.screens.iter().any(|s| s.input == front) {
+                        self.before = front;
+                    }
                     win::focus(h);
                 }
             }

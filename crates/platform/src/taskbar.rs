@@ -4,7 +4,7 @@
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
 use crate::util::data_dir;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -102,7 +102,17 @@ fn ask(what: impl FnOnce() + Send + 'static) {
         crate::util::thread("taskbar", move || rx.into_iter().for_each(|job| job()));
         tx
     });
-    let _ = asker.send(Box::new(what));
+    OPEN.fetch_add(1, SeqCst);
+    let _ = asker.send(Box::new(|| {
+        what();
+        OPEN.fetch_sub(1, SeqCst);
+    }));
+}
+/// What was asked and is not answered yet.
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+/// Does Explorer still owe an answer? Then the screens do not show yet what was asked for.
+pub fn waiting() -> bool {
+    OPEN.load(SeqCst) > 0
 }
 /// Wait until all that was asked so far is done, but not for longer than that.
 pub fn finish(time: Duration) -> bool {
@@ -356,8 +366,14 @@ mod tests {
             let _ = done.send(2);
         });
         assert!(!finish(Duration::from_millis(30)), "it is still busy, and we go on");
+        assert!(waiting());
         drop(tx);
         assert!(finish(Duration::from_secs(5)));
         assert_eq!(order.iter().collect::<Vec<_>>(), [1, 2]);
+        let since = Instant::now();
+        while waiting() {
+            assert!(since.elapsed() < Duration::from_secs(5), "all has been answered");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
