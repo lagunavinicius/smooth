@@ -689,7 +689,7 @@ impl App {
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
-                if self.st.cfg.general.updates && !self.st.update.busy() {
+                if crate::update::ON && self.st.cfg.general.updates && !self.st.update.busy() {
                     crate::update::look(&self.link);
                     self.after(Tick::Update, LOOK);
                 }
@@ -2034,6 +2034,8 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
+            // What is new is only known from looking.
+            Some(News::Updated) if !crate::update::ON => self.say(&tr("Smooth is now {}").replace("{}", &own), ""),
             Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
             Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
@@ -2048,7 +2050,7 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        if !self.st.update.busy() {
+        if crate::update::ON && !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);

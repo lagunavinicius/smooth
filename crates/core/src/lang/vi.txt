@@ -376,6 +376,7 @@ Remember what I copy = Ghi nhớ những gì tôi sao chép
 Passwords from password managers are always skipped = Mật khẩu từ trình quản lý mật khẩu luôn bị bỏ qua
 What goes online = Những gì cần kết nối mạng
 GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Smooth hỏi GitHub về phiên bản mới, trừ khi bạn tắt. Phần còn lại chỉ hoạt động khi bạn bật: thời tiết (Open-Meteo), lịch từ địa chỉ bạn thêm, đóng góp công khai trên GitHub. Tìm kiếm web mở trong trình duyệt của bạn.
+Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Chỉ những gì bạn bật: thời tiết (Open-Meteo), lịch từ địa chỉ bạn thêm, đóng góp công khai trên GitHub. Tìm kiếm web mở trong trình duyệt của bạn.
 Your data = Dữ liệu của bạn
 Open folder = Mở thư mục
 Version = Phiên bản
