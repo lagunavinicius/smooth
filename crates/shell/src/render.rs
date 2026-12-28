@@ -89,6 +89,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "batteries-bar" => {
+            st.cfg.bar.order.insert(0, Island::Batteries);
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -621,7 +625,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery, ..Default::default() };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
@@ -637,6 +641,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
+    use smooth_core::battery::{DeviceKind, Peripheral};
+    st.peripheral_batteries = Some(vec![
+        Peripheral { name: "Headphones".into(), kind: DeviceKind::Headset, detail: "L 40%, R 80%".into(), live: true, ..Default::default() },
+        Peripheral { name: "Wireless mouse".into(), kind: DeviceKind::Mouse, percent: Some(12), live: true, ..Default::default() },
+        Peripheral { name: "Keyboard".into(), kind: DeviceKind::Keyboard, percent: Some(42), ..Default::default() },
+        Peripheral { name: "Controller".into(), kind: DeviceKind::Gamepad, percent: Some(86), live: true, charging: true, ..Default::default() },
+    ]);
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];

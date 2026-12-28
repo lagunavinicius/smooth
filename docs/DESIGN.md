@@ -217,6 +217,16 @@ passes it on unchanged, so Explorer stays up to date and takes over without a ga
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
+## Batteries of devices
+
+`platform/peripherals.rs` listens only while the bar is out and its island is on. Windows tells when a paired Bluetooth device connects or
+its level changes (`net::watch_devices`), and only then the levels are read again. Some drivers may change a level without saying so,
+so while there is one, it is also read every ten minutes. With no device and no BatteryHub there is no timer at all.
+
+Smooth sends nothing to a device behind a receiver of its own. Each maker has another language for it, none of them is documented for others,
+and the same bytes can change a setting on the next model. BatteryHub knows them. It is started only from the folder its installer
+wrote down, at most every five minutes, and has 20 seconds and one megabyte for its answer; after none it is left alone for an hour.
+
 ## Limits and faces
 
 Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
@@ -296,7 +306,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

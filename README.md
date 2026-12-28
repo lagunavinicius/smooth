@@ -62,6 +62,11 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
+**Device batteries** (*Settings → Bar → Islands*, off at first) shows the level of every connected Bluetooth device that tells
+Windows, and names them in a list on a click. Windows does not know the battery of a mouse or headset with a receiver of its
+own. For those Smooth reads what [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) says, if you
+have installed it.
+
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,

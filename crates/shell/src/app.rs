@@ -128,6 +128,7 @@ pub struct Services {
     pub notes: Option<Sender<notify::Cmd>>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
+    pub batteries: Sender<os::peripherals::Cmd>,
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
     pub loader: Loader,
@@ -169,6 +170,8 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
+    /// Whether the batteries of the devices are being watched.
+    batteries: bool,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -270,6 +273,7 @@ impl App {
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
+            batteries: os::peripherals::start(link.post(Msg::PeripheralBatteries)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
@@ -291,6 +295,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            batteries: false,
             agents_at: None,
             hover: None,
             pointer: None,
@@ -509,6 +514,11 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+        }
+        let batteries = wants_batteries(bar, &self.st.cfg.bar.order);
+        if batteries != self.batteries {
+            self.batteries = batteries;
+            let _ = self.to.batteries.send(os::peripherals::Cmd::Show(batteries));
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -962,6 +972,12 @@ impl App {
                 if st.net != n {
                     st.net = n;
                     self.dirty |= topic::NET;
+                }
+            }
+            Msg::PeripheralBatteries(v) => {
+                if st.peripheral_batteries.as_ref() != Some(&v) {
+                    st.peripheral_batteries = Some(v);
+                    self.dirty |= topic::PERIPHERALS;
                 }
             }
             Msg::Screens(v) => {
@@ -2279,9 +2295,21 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+/// The list opens from the island, so the island alone decides.
+fn wants_batteries(bar: bool, order: &[Island]) -> bool {
+    bar && order.contains(&Island::Batteries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_asks_for_batteries_that_nobody_sees() {
+        assert!(wants_batteries(true, &[Island::Pill, Island::Batteries]));
+        assert!(!wants_batteries(false, &[Island::Pill, Island::Batteries]));
+        assert!(!wants_batteries(true, &smooth_core::config::Bar::default().order));
+    }
 
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {

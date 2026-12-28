@@ -401,6 +401,7 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    pub peripheral_batteries: Option<Vec<smooth_core::battery::Peripheral>>,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
@@ -497,6 +498,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            peripheral_batteries: None,
             screens: vec![],
             mode: None,
             plans: vec![],
@@ -549,6 +551,10 @@ impl State {
             autostart: false,
         }
     }
+    pub fn device_batteries(&self) -> &[smooth_core::battery::Peripheral] {
+        self.peripheral_batteries.as_deref().unwrap_or_default()
+    }
+
     pub fn today(&self) -> Date {
         Date::of(self.now)
     }
