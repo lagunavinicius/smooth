@@ -358,6 +358,8 @@ pub enum Pill {
     Agents,
     Volume,
     Toast,
+    /// Windows waits for a yes before something runs as administrator.
+    Prompt,
     Shot,
     Code,
     Making,
@@ -420,6 +422,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub making: Vec<Making>,
     pub volume_until: Option<Instant>,
+    /// The window in which an administrator prompt waits to be opened.
+    pub prompt: Option<isize>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -512,6 +516,7 @@ impl State {
             shot: None,
             making: vec![],
             volume_until: None,
+            prompt: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -635,6 +640,8 @@ impl State {
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
+        } else if self.prompt.is_some() {
+            Pill::Prompt
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
         } else if self.at_work().is_some() {
@@ -736,6 +743,19 @@ mod tests {
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+    #[test]
+    fn a_prompt_waits_in_the_pill_and_lets_what_is_short_go_first() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let soon = Instant::now() + Duration::from_secs(60);
+        st.timer = Some(Timer { total: 60, ends: soon, paused: None, focus: false });
+        st.code = Some(Code { digits: "482913".into(), from: String::new(), copied: false, until: soon });
+        st.prompt = Some(5);
+        assert_eq!(st.pill(), Pill::Prompt);
+        st.volume_until = Some(soon);
+        assert_eq!(st.pill(), Pill::Volume);
+        (st.volume_until, st.prompt) = (None, None);
+        assert_eq!(st.pill(), Pill::Code, "answered");
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {

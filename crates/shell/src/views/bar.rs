@@ -127,6 +127,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
+            Pill::Prompt => (format!("{}. {}", tr("Windows is waiting for your permission"), tr("Click to open the prompt")), Act::Window(st.prompt?)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Making => (format!("{}: {}", st.at_work()?.from, tr("Working…")), Act::Toggle(What::Home)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
@@ -673,6 +674,18 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(12.0);
         }
+        Pill::Prompt => {
+            f.gap(16.0);
+            f.icon(g::SHIELD, 17.0, c.warn);
+            f.gap(12.0);
+            let (title, sub) = (tr("Windows is waiting for your permission"), tr("Click to open the prompt"));
+            let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+            });
+            f.gap(18.0);
+        }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
             f.gap(SHOT_GAP);
@@ -796,6 +809,13 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+    #[test]
+    fn a_click_on_the_pill_opens_the_prompt_that_waits() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let st = State { prompt: Some(5), ..State::new(Default::default(), look) };
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::Window(5)))));
     }
 
     #[test]

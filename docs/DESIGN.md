@@ -137,7 +137,7 @@ goes back to where it was before Start.
 
 What asks for administrator rights from the background gets no prompt at once: `consent.exe` waits in a minimised window that flashes on the taskbar.
 So whoever starts something as administrator names our window as the one that asks, if it has the keyboard, and a prompt that waits all the same
-counts as the new window. One that waited before does not. It is opened with the command the taskbar sends, `SC_RESTORE`.
+counts as the new window. One that waited before does not, but the pill says so for as long as it waits, though not over a full screen. It is opened with the command the taskbar sends, `SC_RESTORE`.
 
 ## What was copied
 
