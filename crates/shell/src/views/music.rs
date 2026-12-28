@@ -44,7 +44,7 @@ pub fn draw(ui: &mut Ui) {
     let Some(t) = &st.track else { return };
     let a = ui.p.area();
     player(ui, t, rect(PAD, 20.0, a.w - 2.0 * PAD, a.h - 34.0));
-    let house = rect(a.w - 16.0 - HOUSE, 12.0, HOUSE, HOUSE);
+    let house = rect(a.w - PAD - HOUSE, 20.0, HOUSE, HOUSE);
     ui.p.fill(house, HOUSE / 2.0, c.track);
     ui.p.icon(g::HOME, house, 13.0, c.text);
     ui.spot(house, tr("Home"), HOUSE / 2.0, Act::Open(What::Home));
@@ -56,9 +56,9 @@ fn player(ui: &mut Ui, t: &Track, r: Rect) {
     let mut top = a.cut_top(COVER);
     home::cover(ui, t, top.cut_left(COVER), 14.0);
     top.cut_left(14.0);
-    // In one column with the house, well below it.
-    home::another(ui, t, &mut rect(top.x, top.bottom() - 36.0, top.w + 10.0, 28.0));
-    home::names(ui, t, rect(top.x, top.cy() - 19.0, top.w - HOUSE, 40.0));
+    // Below the house. The glyph, not the button around it, ends where the time and the last key do.
+    home::another(ui, t, &mut rect(top.x, top.bottom() - 28.0, top.w + 8.0, 28.0));
+    home::names(ui, t, rect(top.x, top.cy() - 19.0, top.w - HOUSE - 8.0, 40.0));
     a.cut_top(14.0);
     if t.duration > 0.0 {
         let mut row = a.cut_top(SEEK);

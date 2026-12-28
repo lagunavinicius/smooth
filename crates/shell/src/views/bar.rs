@@ -274,7 +274,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st),
-        Island::Music => return media(f, st),
+        Island::Music => return media(f, st, &IN_ISLAND),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
@@ -562,17 +562,37 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+/// How much room music has: before the cover, the size and the corner radius of the cover, and after the wave.
+struct Room {
+    left: f32,
+    cover: f32,
+    round: f32,
+    right: f32,
+    /// A faint edge around the cover.
+    edge: bool,
+}
+const IN_PILL: Room = Room { left: 8.0, cover: 30.0, round: 9.0, right: 16.0, edge: false };
+/// On black the outline is much easier to see than on glass, so the cover keeps clear of it, of the round corner too.
+/// The wave ends in its shortest bar, which makes its room look larger than it is.
+const IN_ISLAND: Room = Room { left: 14.0, cover: 28.0, round: 10.0, right: 14.0, edge: true };
+
 /// What is playing, in the pill or in an island of its own.
-fn media(f: &mut Flow, st: &State) {
+fn media(f: &mut Flow, st: &State, room: &Room) {
     let c = f.c;
     let Some(t) = &st.track else { return };
     // The two lines, in the middle of whatever they are in.
     let up = (f.h - PILL_H) / 2.0 + 6.0;
-    f.gap(8.0);
-    f.add(30.0, |ui, r| {
-        let r = r.center(30.0, 30.0);
+    f.gap(room.left);
+    f.add(room.cover, |ui, r| {
+        let r = r.center(room.cover, room.cover);
         match &st.cover {
-            Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+            Some(k) => {
+                ui.p.image(&k.1, r, room.round, 1.0);
+                // A dark cover would melt into the black.
+                if room.edge {
+                    ui.p.stroke(r, room.round, 1.0, c.track);
+                }
+            }
             None => ui.picture(&IconRef::App(t.app.clone()), r),
         }
     });
@@ -594,7 +614,7 @@ fn media(f: &mut Flow, st: &State) {
     });
     f.gap(14.0);
     f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st, &c))));
-    f.gap(16.0);
+    f.gap(room.right);
 }
 
 fn pill(f: &mut Flow, st: &State) {
@@ -633,7 +653,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(18.0);
         }
-        Pill::Media => media(f, st),
+        Pill::Media => media(f, st, &IN_PILL),
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
             let left = t.left().as_secs_f32();
@@ -810,6 +830,23 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn the_cover_keeps_clear_of_the_outline_of_its_island() {
+        use super::*;
+        // The least room between a cover and the outline, around its lower left corner.
+        let least = |m: &Room, h: f32| {
+            let (round, below) = (crate::views::radius(&What::Island(Island::Music), h), (h - m.cover) / 2.0);
+            let turn = |i: u32| (i as f32).to_radians().sin_cos();
+            let points = (0..=90).map(|i| (m.left + m.round * (1.0 - turn(i).0), below + m.round * (1.0 - turn(i).1)));
+            points.map(|(x, y)| if x < round && y < round { round - (round - x).hypot(round - y) } else { x.min(y) }).fold(f32::MAX, f32::min)
+        };
+        let m = &IN_ISLAND;
+        assert!(least(m, H) >= (H - m.cover) / 2.0 - 0.01, "{}", least(m, H));
+        assert_eq!(m.left, m.right);
+        // With the measures of the pill it came closer there than anywhere else.
+        assert!(least(&IN_PILL, H) < 4.5);
     }
 
     #[test]

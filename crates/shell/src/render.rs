@@ -256,6 +256,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         t.artist.clear();
                         st.cover = None;
                     }
+                    // Covers that are hardest to tell from what is around them.
+                    "black" | "white" => {
+                        let v = if mode == "black" { 6 } else { 250 };
+                        let p = Pixels { w: 1, h: 1, bgra: vec![v, v, v, 255] };
+                        st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), None));
+                    }
                     "long" => {
                         t.title = "Northern Lights and Other Songs for a Very Long Winter by the Sea".into();
                         t.artist = "The Quiet Hours and the Orchestra of the Northern Coast".into();
@@ -263,7 +269,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     _ => return None,
                 }
                 match mode {
-                    "island" | "rest" | "bare" | "long" => What::Island(Island::Music),
+                    "island" | "rest" | "bare" | "long" | "black" | "white" => What::Island(Island::Music),
                     "line" => What::Line,
                     _ => What::Music,
                 }
