@@ -77,6 +77,12 @@ impl Pixels {
 pub(crate) fn wic() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
+/// The most pixels a picture may have in memory, 134 million. At four bytes each that is half a gigabyte, and while a
+/// picture is turned it is there twice. A file of a few bytes can claim to be any size.
+const LIMIT: u64 = 1 << 27;
+pub(crate) fn fits(w: u32, h: u32) -> bool {
+    w as u64 * h as u64 <= LIMIT
+}
 /// Memory for a picture. One that is too large is an error and not the end of the program.
 fn room(n: usize) -> Result<Vec<u8>> {
     let mut v = vec![];
@@ -100,6 +106,9 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
             let s = f.CreateBitmapScaler()?;
             s.Initialize(&src, w, h, WICBitmapInterpolationModeFant)?;
             src = s.cast()?;
+        }
+        if !fits(w, h) {
+            return Err(E_OUTOFMEMORY.into());
         }
         let c = f.CreateFormatConverter()?;
         c.Initialize(&src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
@@ -134,10 +143,6 @@ fn largest(d: &IWICBitmapDecoder) -> Result<IWICBitmapFrameDecode> {
     }
 }
 
-/// The most pixels a picture may have to be written again in full, 134 million. While it is turned it is there twice,
-/// at four bytes each, which is 1 GB.
-const LIMIT: u64 = 1 << 27;
-
 /// A picture file the way it should look, and what its colours mean. The longer side becomes `max` (0: as it is).
 pub(crate) fn upright(path: &str, max: u32) -> std::result::Result<(Pixels, Option<IWICColorContext>), Why> {
     unsafe {
@@ -154,7 +159,7 @@ pub(crate) fn upright(path: &str, max: u32) -> std::result::Result<(Pixels, Opti
         if max > 0 && w.max(h) <= max {
             return Err(Why::Small);
         }
-        if max == 0 && w as u64 * h as u64 > LIMIT {
+        if max == 0 && !fits(w, h) {
             return Err(Why::Large);
         }
         // The decoder for HEIC turns the picture itself.
@@ -369,6 +374,29 @@ mod tests {
         // Ending the program over it would end the whole interface.
         assert!(room(1 << 40).is_err() && room(usize::MAX / 2).is_err());
         assert_eq!(room(8).unwrap().capacity(), 8);
+    }
+    /// A picture of a few bytes that says it is this big, and has nothing in it.
+    fn claims(w: u32, h: u32) -> Vec<u8> {
+        let crc = |b: &[u8]| !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 }));
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let size = [w.to_be_bytes(), h.to_be_bytes()].concat();
+        for (name, data) in [(b"IHDR", [&size[..], &[8, 6, 0, 0, 0]].concat()), (b"IDAT", vec![0x78, 0x9c, 3, 0, 0, 0, 0, 1]), (b"IEND", vec![])] {
+            let body = [&name[..], &data[..]].concat();
+            out.extend((data.len() as u32).to_be_bytes());
+            out.extend(&body);
+            out.extend(crc(&body).to_be_bytes());
+        }
+        out
+    }
+    #[test]
+    fn a_small_file_cannot_ask_for_all_the_memory() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        assert_eq!(decode(&claims(300, 200), 0).map(|p| (p.w, p.h, p.bgra.len())).unwrap(), (300, 200, 240_000));
+        for (w, h) in [(12_000, 12_000), (34_000, 32_000)] {
+            assert!(decode(&claims(w, h), 0).is_err(), "{w}x{h}");
+        }
+        // Three large screens next to each other are nothing unusual.
+        assert!(fits(3 * 7680, 4320) && !fits(u32::MAX, u32::MAX));
     }
     #[test]
     fn colours_keep_their_meaning() {
