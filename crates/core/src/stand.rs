@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 pub const FLAT: f32 = 40.0;
 pub const END: f32 = 17.0;
 pub const HIGH: f32 = 4.0;
+/// How high a summary is.
+pub const BRIEF: f32 = 27.0;
 const LONG: f32 = FLAT + 2.0 * END;
 
 /// What the user wants to see of an island while nobody needs it. Nothing chosen is not the same as `Full`: then it
@@ -109,7 +111,7 @@ impl Stand {
 pub fn strip(row: impl IntoIterator<Item = Option<Rest>>, full: f32) -> f32 {
     let needs = |r| match r {
         None | Some(Rest::Full) => full,
-        Some(Rest::Summary) => 27.0,
+        Some(Rest::Summary) => BRIEF,
         Some(Rest::Detail) => 0.0,
     };
     row.into_iter().map(needs).fold(0.0, f32::max)

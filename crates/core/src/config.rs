@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::stand::Rest;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -200,6 +201,9 @@ pub struct Bar {
     /// Look for the words of the song on lrclib.net and show them beside the player of that island.
     pub lyrics: bool,
     pub hide: Hide,
+    /// What is seen of an island while nobody needs it. One that is not in here hides with the bar.
+    #[serde(deserialize_with = "crate::stand::each")]
+    pub rest: BTreeMap<Island, Rest>,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
@@ -248,6 +252,22 @@ impl Bar {
         } else {
             self.edge
         }
+    }
+    /// What is chosen for an island. `None`: it does as the bar does.
+    pub fn rest_of(&self, i: Island) -> Option<Rest> {
+        Rest::of(&self.rest, i)
+    }
+    /// Does an island shrink to something at the edge of the screen while nobody needs it?
+    pub fn hides(&self, i: Island) -> bool {
+        matches!(self.rest_of(i), Some(Rest::Summary | Rest::Detail))
+    }
+    /// Is there anything left in the row that comes and goes with the bar?
+    pub fn leaves(&self) -> bool {
+        self.order.iter().any(|i| self.rest_of(*i).is_none())
+    }
+    /// How much of the edge is kept free of windows, out of the `full` strip of a whole bar.
+    pub fn strip(&self, full: f32) -> f32 {
+        crate::stand::strip(self.order.iter().map(|i| self.rest_of(*i)), full)
     }
 }
 
@@ -376,6 +396,7 @@ impl Default for Bar {
             music_top: true,
             lyrics: false,
             hide: Hide::Never,
+            rest: BTreeMap::new(),
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -550,6 +571,29 @@ mod tests {
         // It is never one of the islands in the row, whatever somebody wrote into the file.
         let odd = Config::parse("[bar]\norder = [\"music\", \"status\", \"pill\", \"apps\"]");
         assert_eq!(odd.bar.order, [Island::Status, Island::Pill, Island::Apps]);
+    }
+
+    #[test]
+    fn each_island_rests_as_it_was_told() {
+        let c = Config::parse("[bar]\nmagnify = false\n");
+        assert!(c.bar.rest.is_empty() && c.bar.leaves() && c.bar.strip(58.0) == 58.0, "a file from before this choice");
+        // One wrong entry costs neither the others nor the rest of the section.
+        let mut c = Config::parse("[bar]\nmagnify = false\n[bar.rest]\npill = \"detail\"\ncpu = \"tiny\"\nmusic = \"full\"\ntray = \"summary\"\n");
+        assert!(!c.bar.magnify);
+        assert_eq!((c.bar.rest_of(Island::Pill), c.bar.rest_of(Island::Music), c.bar.rest_of(Island::Cpu)), (Some(Rest::Detail), Some(Rest::Full), None));
+        assert!(c.bar.hides(Island::Pill) && !c.bar.hides(Island::Music) && !c.bar.hides(Island::Cpu));
+        assert!(!c.bar.hides(Island::Tray), "nothing to sum up, so it stays as it is");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert!(c.bar.leaves());
+        for i in c.bar.order.clone() {
+            c.bar.rest.insert(i, Rest::Detail);
+        }
+        assert!(!c.bar.leaves() && c.bar.strip(58.0) == 0.0);
+        c.bar.rest.insert(Island::Status, Rest::Summary);
+        assert_eq!(c.bar.strip(58.0), crate::stand::BRIEF);
+        // The music hangs at the other edge.
+        c.bar.rest.remove(&Island::Music);
+        assert!(!c.bar.leaves() && c.bar.strip(58.0) == crate::stand::BRIEF);
     }
 
     #[test]
