@@ -60,6 +60,16 @@ pub fn by_use(windows: &[isize], recent: &[isize]) -> Vec<isize> {
     out
 }
 
+/// How far the first press of Alt+Tab goes from the window that was used last. That one is in use, unless it is the `desktop`,
+/// as after “Show desktop”: then it is the one to go back to.
+pub fn first_step(desktop: bool, back: bool) -> isize {
+    match () {
+        _ if back => -1,
+        _ if desktop => 0,
+        _ => 1,
+    }
+}
+
 /// Leave out of Alt+Tab what is not open any more. Returns which one is chosen now: the same as before, or the one after it if
 /// that is gone.
 pub fn still_open(list: &mut Vec<isize>, chosen: usize, open: impl Fn(isize) -> bool) -> usize {
@@ -287,6 +297,11 @@ mod tests {
             used(&mut recent, h);
         }
         assert_eq!(recent, [1, 2]);
+    }
+    #[test]
+    fn from_the_desktop_alt_tab_goes_to_the_window_used_last() {
+        assert_eq!((first_step(false, false), first_step(true, false)), (1, 0));
+        assert_eq!((first_step(false, true), first_step(true, true)), (-1, -1), "backwards the last one is the first in any case");
     }
     #[test]
     fn what_closes_during_alt_tab_leaves_no_empty_place() {

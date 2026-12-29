@@ -1135,6 +1135,7 @@ impl App {
                     self.st.drafts.remove(&Field::Filter);
                     // A quick press switches at once, without showing anything.
                     self.after(Tick::Switcher, 90);
+                    return self.choose(smooth_core::tasks::first_step(wins::at_desktop(), back));
                 }
                 self.choose(if back { -1 } else { 1 });
             }
