@@ -79,7 +79,8 @@ What hangs on the edge of the screen is no glass (`Glass::join`, `compose/seam.r
 It widens in a soft curve where it meets the edge and is round on the other side. A mark, an island and a panel are the same shape in
 different sizes: `compose/notch.rs` works the curves out from the height, once as expressions for the compositor and once in Rust for tests and
 `--render`. One sheet reaches from the tip of one soft end to that of the other, and four clips, one in the other, cut the corners out of it. They
-are paths of one unit that expressions scale and move. The line follows the shape and is open along the edge of the screen. There are two of these (`Solid`):
+are paths of one unit that expressions scale and move. Their edges and the line are smoothed (`CompositionBorderMode::Soft`), because Windows
+otherwise cuts in whole pixels; the cut on a shared side is not, or the two pieces would show a gap. The line follows the shape and is open along the edge of the screen. There are two of these (`Solid`):
 
 - *Black* is the island of the music, which is made to look like a part of the frame of the screen, in both themes. Its line is white, 40 % for the mark and
   22 % for all that is higher, or it would be lost on a dark wallpaper. What is painted on it uses the dark colours (`views::palette`).
