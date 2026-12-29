@@ -88,9 +88,10 @@ unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
     }
 }
 
-pub fn read(owner: isize) -> Option<Clip> {
+/// Only the text, for a field of ours. Whoever pastes means it, so secrets are read too, and a picture is not even looked at.
+pub fn read_text(owner: isize) -> Option<String> {
     let _open = Open::new(owner)?;
-    read_open()
+    unsafe { text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)) }
 }
 
 /// A window for a thread to read with. Windows lets everyone in who names the same window, or none at
@@ -99,6 +100,7 @@ pub fn reader() -> isize {
     unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.map_or(0, crate::util::id)
 }
 
+/// For keeping, so secrets are left out.
 /// Several notifications may refer to the same clipboard contents. Check while
 /// open, before copying or decoding a potentially large bitmap. Zero is unknown.
 /// Nobody tells twice, so this waits up to two seconds for its turn: not for the thread with the windows.
@@ -110,24 +112,33 @@ pub fn read_changed(reader: isize, ours: isize, last: &mut u32) -> Option<Clip> 
         if sequence != 0 && sequence == *last || owner() == ours {
             return None;
         }
+        if secret() {
+            return None;
+        }
         let clip = read_open()?;
         *last = GetClipboardSequenceNumber();
         Some(clip)
     }
 }
 
+fn has(format: u32) -> bool {
+    unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+fn secret() -> bool {
+    let named = |name| Some(unsafe { RegisterClipboardFormatW(name) }).filter(|f| has(*f));
+    named(w!("ExcludeClipboardContentFromMonitorProcessing")).is_some()
+        || named(w!("Clipboard Viewer Ignore")).is_some()
+        || named(w!("CanIncludeInClipboardHistory")).and_then(bytes).is_some_and(|b| b.first() == Some(&0))
+        // A page cannot mark anything as secret, but Chrome, Edge and the like leave its address.
+        || named(w!("Chromium internal source URL")).and_then(bytes).is_some_and(|b| from_passwords(&b))
+}
+/// Whether an address is a page of Google Password Manager.
+fn from_passwords(url: &[u8]) -> bool {
+    url.starts_with(b"https://passwords.google.com/")
+}
+
 fn read_open() -> Option<Clip> {
     unsafe {
-        let has = |f: u32| IsClipboardFormatAvailable(f).is_ok();
-        for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")] {
-            if has(RegisterClipboardFormatW(name)) {
-                return None;
-            }
-        }
-        let history = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
-        if has(history) && bytes(history).is_some_and(|b| b.first() == Some(&0)) {
-            return None;
-        }
         if has(CF_HDROP.0 as u32) {
             let d = HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0);
             return Some(Clip::Files(dropped(d))).filter(|c| *c != Clip::Files(vec![]));
@@ -219,17 +230,39 @@ fn put(format: u32, data: &[u8]) -> bool {
         let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else { return false };
         let p = GlobalLock(g) as *mut u8;
         if p.is_null() {
+            let _ = GlobalFree(Some(g));
             return false;
         }
         std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
         let _ = GlobalUnlock(g);
-        SetClipboardData(format, Some(HANDLE(g.0))).is_ok()
+        if SetClipboardData(format, Some(HANDLE(g.0))).is_ok() {
+            true
+        } else {
+            let _ = GlobalFree(Some(g));
+            false
+        }
     }
 }
 pub fn write(owner: isize, c: &Clip) -> bool {
+    write_as(owner, c, false)
+}
+/// The same for a login code or a password: it can be pasted, but Windows is asked not to keep it in its clipboard history
+/// or send it to other devices, and other programs that keep what is copied are asked to leave it out.
+pub fn write_secret(owner: isize, t: &str) -> bool {
+    write_as(owner, &Clip::Text(t.into()), true)
+}
+fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
     unsafe {
         let Some(_open) = Open::new(owner) else { return false };
         let _ = EmptyClipboard();
+        if secret {
+            for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                // Better not copied than kept where nobody expects it.
+                if !put(RegisterClipboardFormatW(name), &0u32.to_le_bytes()) {
+                    return false;
+                }
+            }
+        }
         match c {
             Clip::Text(t) => put(CF_UNICODETEXT.0 as u32, &t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<_>>()),
             Clip::Files(f) => {
@@ -253,6 +286,13 @@ pub fn write(owner: isize, c: &Clip) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pages_with_passwords_are_told_apart() {
+        assert!(from_passwords(b"https://passwords.google.com/entry/1?x=2\0"));
+        for other in ["https://www.google.com/search?q=passwords.google.com", "https://passwords.google.com.example.com/", "https://example.com/https://passwords.google.com/", ""] {
+            assert!(!from_passwords(other.as_bytes()), "{other}");
+        }
+    }
     #[test]
     fn transparent_pictures_lie_on_white() {
         // Clear, half red (premultiplied), solid blue, above a row of black.

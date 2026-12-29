@@ -3,10 +3,11 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{DiskShows, Island};
-use smooth_core::date::{countdown, minutes, Date};
+use smooth_core::config::{AtRest, DiskShows, GpuShows, Island, Symbol};
+use smooth_core::date::{minutes, Date};
 use smooth_core::i18n::{span, tr};
 use smooth_core::stand;
+use smooth_platform::stats::Gpu;
 
 fn high(st: &State, i: Island) -> f32 {
     if st.cfg.bar.black(i) {
@@ -20,26 +21,26 @@ const TITLE: f32 = 140.0;
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = high(st, i);
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, down: false };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
 
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c) = (ui.st, ui.ctx, ui.c);
-    button(ui, i);
+    whole_button(ui, i);
     let sh = ui.p.shared();
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: high(st, i) }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: high(st, i), down: false }, st, ctx, i);
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     f.gap(12.0);
     match i {
-        Island::Pill => pill(f, st),
+        Island::Pill => pill(f, st, ctx.monitor),
         Island::Music => song(f, st),
         Island::Status => {
-            if let Some(w) = &st.weather {
+            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
                 f.text(sky_glyph(w.sky, w.day), 12.0, 400, c.text);
                 f.gap(4.0);
                 f.text(&degrees(st, w.temp), 12.0, 600, c.text);
@@ -47,7 +48,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 12.5, 600, c.text);
         }
-        Island::Apps => match st.tasks_on(ctx.monitor).into_iter().find(|t| st.alert(t)) {
+        Island::Apps => match st.apps_on(ctx.monitor).into_iter().find(|t| st.alert(t)) {
             Some(t) => {
                 let id = t.id.clone();
                 f.add(18.0, |ui, r| ui.picture(&IconRef::App(id), r.center(18.0, 18.0)));
@@ -55,7 +56,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.0, c.warn));
             }
             None => {
-                let open = st.tasks_on(ctx.monitor).iter().filter(|t| !t.windows.is_empty()).count();
+                let open = st.apps_on(ctx.monitor).iter().filter(|t| !t.windows.is_empty()).count();
                 glyph(f, g::APPS, c.dim);
                 f.sized(&open.to_string(), "8", 12.0, 600, c.text);
             }
@@ -63,14 +64,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Memory => {
             let s = &st.stats;
             glyph(f, g::MEMORY, c.dim);
-            load(f, if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 });
+            load(f, part(s.mem_used, s.mem_total));
         }
         Island::Cpu => {
             glyph(f, g::CPU, c.dim);
             load(f, st.stats.cpu);
         }
+        Island::Gpu => {
+            glyph(f, g::CARD, c.dim);
+            match gpu(st) {
+                (Some(g), GpuShows::Memory) => load(f, part(g.used, g.total)),
+                (Some(Gpu { celsius: Some(t), .. }), GpuShows::Temperature) => f.sized(&temperature(st, *t), &temperature(st, 88.0), 12.0, 600, c.text),
+                (Some(g), _) => load(f, g.load),
+                (None, _) => f.text("–", 12.0, 600, c.dim),
+            }
+        }
         Island::Disk => {
-            let d = st.stats.disks.first().cloned().unwrap_or_default();
+            let d = disk(st).unwrap_or_default();
             glyph(f, g::DISK, c.dim);
             match st.cfg.bar.disk {
                 DiskShows::Free => f.text(&bytes(d.free), 12.0, 600, c.text),
@@ -82,28 +92,35 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let (arrow, v) = if s.up > s.down { ("↑", s.up) } else { ("↓", s.down) };
             f.text(arrow, 12.0, 600, c.accent);
             f.gap(4.0);
-            f.sized(&speed(v), "88.8 MB/s", 12.0, 400, c.text);
+            f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.0, 400, c.text);
         }
         Island::Batteries => {
             let all = st.device_batteries();
             // The one that has to be charged first. What is not connected now may have been charged since.
             match all.iter().filter(|d| d.percent.is_some()).min_by_key(|d| (!d.live, d.percent)).or(all.first()) {
                 Some(d) => {
-                    let col = battery_color(d, c);
-                    glyph(f, device_glyph(d), col);
+                    let col = peripheral_color(d, &c);
+                    glyph(f, peripheral_glyph(d), col);
                     f.text(&device_level(d), 12.0, 600, col);
                 }
                 None => f.icon(g::BATTERY[0], 14.0, c.dim),
             }
         }
-        Island::Ai => match on_bar(st).max_by(|a, b| a.1.used.total_cmp(&b.1.used)) {
-            Some((_, w)) => {
+        Island::Ai => match on_bar(st).flat_map(|x| x.1).max_by(|a, b| a.used.total_cmp(&b.used)) {
+            Some(w) => {
                 let (v, cfg) = (w.used / 100.0, &st.cfg.ai);
                 f.add(15.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 6.2, 2.4, cfg.shown(v), load_color(&c, v), load_track(&c, v)));
                 f.gap(6.0);
                 f.sized(&percent(cfg.shown(v)), "88%", 12.0, 600, c.text);
             }
-            None => f.icon(g::BOLT, 13.0, c.dim),
+            // Somebody may only pay by use.
+            None => match on_bar(st).find_map(|(p, _)| p.balance.as_ref()) {
+                Some(b) => {
+                    glyph(f, g::BOLT, c.dim);
+                    f.text(&b.text(), 12.0, 600, if b.amount > 0.0 { c.text } else { c.bad });
+                }
+                None => f.icon(g::BOLT, 13.0, c.dim),
+            },
         },
         Island::Github => {
             let day = Date::of(st.now);
@@ -115,7 +132,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.text(&span(st.screen.total(Date::of(st.now))), 12.0, 600, c.text);
         }
         // These have none, and never ask for one.
-        Island::Tray | Island::Wallpaper | Island::ShowDesktop => {}
+        Island::Tray | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
     }
     f.gap(12.0);
 }
@@ -151,10 +168,19 @@ fn song(f: &mut Flow, st: &State) {
     words(f, &t.title);
 }
 
-fn pill(f: &mut Flow, st: &State) {
+fn pill(f: &mut Flow, st: &State, monitor: isize) {
     let c = f.c;
-    match st.pill() {
-        Pill::Idle => f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+    match st.pill(monitor) {
+        Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
+            (AtRest::Weather, Some(w)) => {
+                f.text(sky_glyph(w.sky, w.day), 13.0, 400, c.text);
+                f.gap(5.0);
+                f.text(&degrees(st, w.temp), 12.0, 600, c.text);
+            }
+            (AtRest::Date | AtRest::Weather, _) => words(f, &resting(st)),
+            (AtRest::Words, _) if !st.cfg.pill.words.trim().is_empty() => words(f, &resting(st)),
+            _ => f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+        },
         Pill::Media => song(f, st),
         Pill::Agents => {
             let list = st.busy_agents();
@@ -165,7 +191,8 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
             glyph(f, if t.focus { g::FOCUS } else { g::TIMER }, if t.paused.is_some() { c.dim } else { c.accent });
-            f.sized(&countdown(t.left().as_secs_f32().ceil() as i64), &countdown(t.total), 12.5, 600, c.text);
+            let (time, _) = t.shown();
+            f.sized(&time, &t.widest(), 12.5, 600, c.text);
         }
         Pill::Next(start, _) => {
             let min = (start - st.now + 59) / 60;
@@ -180,6 +207,21 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Volume => {
             glyph(f, volume_glyph(st), c.text);
             f.sized(&percent(if st.sound.muted { 0.0 } else { st.sound.volume }), "100%", 12.0, 600, c.text);
+        }
+        Pill::Light => {
+            let Some((v, _)) = st.light else { return };
+            glyph(f, g::SUN, c.text);
+            f.sized(&percent(v), "100%", 12.0, 600, c.text);
+        }
+        Pill::Keyboard => {
+            let Some(l) = st.keyboard.layout() else { return };
+            glyph(f, g::KEYBOARD, c.dim);
+            words(f, &l.name);
+        }
+        Pill::Hint => {
+            let Some(Hint { glyph: sign, what, how, .. }) = &st.hint else { return };
+            glyph(f, *sign, c.dim);
+            words(f, if how.is_empty() { what } else { how });
         }
         // These come out by themselves. This is only for the moment in which they go back.
         Pill::Toast => f.icon(g::BELL, 14.0, c.text),

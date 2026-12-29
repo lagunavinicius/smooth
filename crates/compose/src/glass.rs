@@ -42,23 +42,37 @@ pub enum Backdrop {
 #[derive(Clone)]
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    pub shadow: CompositionNineGridBrush,
-    pub shadow_reach: f32,
+    /// None at all, if nobody wants one.
+    shadow: Option<CompositionNineGridBrush>,
+    shadow_reach: f32,
+    /// How far it falls, and which way.
+    shadow_drop: (f32, f32),
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
-        let inset = reach + corner;
-        let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
-        let layer = gfx.layer()?;
-        layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
-        layer.stretch()?;
-        let nine = gfx.compositor.CreateNineGridBrush()?;
-        nine.SetInsets(inset)?;
-        nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+    /// `round`: 1 for a shadow of round corners, 0 for one of square ones. `way`: where it falls, `(0, 1)` is down.
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), way: (f32, f32)) -> Result<GlassStyle> {
+        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());
+        let make = || -> Result<CompositionNineGridBrush> {
+            let inset = reach + corner;
+            let n = (inset * 2.0) as u32 + 2;
+            let px = shadow_pixels(n, reach, corner, strength);
+            let layer = gfx.layer()?;
+            layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
+            layer.stretch()?;
+            let nine = gfx.compositor.CreateNineGridBrush()?;
+            nine.SetInsets(inset)?;
+            nine.SetSource(layer.brush())?;
+            Ok(nine)
+        };
+        let shadow = if strength > 0.0 { Some(make()?) } else { None };
+        let drop = (reach * 0.18).round();
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+    }
+    /// The same for what lies at another edge of the screen, `way` as for `new`.
+    pub fn falling(&self, way: (f32, f32)) -> GlassStyle {
+        let drop = self.shadow_drop.0.abs().max(self.shadow_drop.1.abs());
+        GlassStyle { shadow_drop: (way.0 * drop, way.1 * drop), ..self.clone() }
     }
 }
 
@@ -104,6 +118,11 @@ impl Solid {
     /// The colour, and that of the line for what is as low as a mark and for what is higher.
     pub fn colors(self, p: &Palette) -> (Color, Color, Color) {
         match self {
+            // Nothing is black in a contrast theme that is not.
+            Solid::Black if p.edge.is_some() => {
+                let (fill, line) = p.mark();
+                (fill, line, line)
+            }
             Solid::Black => (Color::BLACK, Color::WHITE.alpha(0.40), Color::WHITE.alpha(0.22)),
             Solid::Mark => {
                 let (fill, line) = p.mark();
@@ -118,10 +137,44 @@ struct Mark {
     glass: Box<Glass>,
     /// 1 while there is only the glass, 0 while there is only the mark.
     fade: Fade,
+    /// Where it hangs, seen from the glass.
+    hangs: Cell<Hangs>,
+}
+/// What of a mark is different from the glass it stands for, which may lie a little off the edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Hangs {
+    /// The edge of the screen, and which one that is, as for `join`.
+    edge: f32,
+    up: f32,
+    /// How far its middle is from that of the glass, and how much wider it is, once both have come to rest.
+    aside: f32,
+    wider: f32,
+    /// How high it is then, and how much higher both are when they are as wide as each other.
+    high: f32,
+    over: f32,
+}
+impl Hangs {
+    fn new(glass: Rect, mark: Rect, up: f32, k: f32) -> Hangs {
+        let edge = if up > 0.0 { mark.y } else { mark.bottom() };
+        Hangs { edge, up, aside: mark.cx() - glass.cx(), wider: mark.w - glass.w, high: mark.h, over: FLAT * k }
+    }
+    /// The numbers of a mark that reaches from the edge to the other side of the glass: place, size and radius. Each is a sum of
+    /// those of the glass, so on the same spring the two stay together, wherever they are and however fast they move.
+    /// `speed`: that is how fast they change, not what they are.
+    fn of(self, [px, py, w, h, r]: [f32; 5], (ax, ay): (f32, f32), speed: bool) -> [f32; 5] {
+        let (edge, one, high) = if speed { (0.0, 0.0, 0.0) } else { (self.edge, 1.0, self.high) };
+        // Higher up than that it is too wide, but there nobody sees it.
+        let part = one - (h - high) / self.over;
+        let x = px + w * (0.5 - ax) + self.aside * part;
+        let far = if self.up > 0.0 { py + h * (1.0 - ay) } else { py - h * ay };
+        [x, edge, w + self.wider * part, (far - edge) * self.up, r]
+    }
 }
 
-/// How close to its mark glass has to be before that takes its place, in units of the interface.
-const CLOSE: f32 = 4.0;
+/// How close glass has to be to the edge before its mark takes its place, and how close to the height of that, in units of the
+/// interface. Any later, and it would be a line of its own beside the edge.
+const NEAR: f32 = 5.0;
+const FLAT: f32 = 12.0;
 /// How much a side is shared, in formulas.
 const LEFT: &str = "Clamp(j.sl, 0, 1)";
 const RIGHT: &str = "Clamp(j.sr, 0, 1)";
@@ -140,6 +193,8 @@ pub struct Glass {
     pub(crate) props: CompositionPropertySet,
     pub(crate) backdrop: SpriteVisual,
     pub(crate) tint: SpriteVisual,
+    /// Hardly a trace of white, and only while the glass is drawn anew.
+    veil: SpriteVisual,
     pub(crate) shadow: SpriteVisual,
     pub(crate) rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -150,7 +205,8 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    lifted: Cell<f32>,
+    bare: Cell<bool>,
+    lifted: Cell<(f32, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Its outline, and the line along it.
     outline: CompositionRoundedRectangleGeometry,
@@ -186,7 +242,7 @@ impl Glass {
         let outline = expr(h!("Vector2(g.w, g.h + Abs(g.up) * g.r)"))?;
         let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
-        let radius = expr(&HSTRING::from(format!("Vector2(Min(g.r, g.h / 2) + {}, Min(g.r, g.h / 2))", notch::soft_expr())))?;
+        let radius = expr(&HSTRING::from(format!("Vector2(Min(g.r, Min(g.w, g.h) / 2) + {}, Min(g.r, Min(g.w, g.h) / 2))", notch::soft_expr())))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.StartAnimation(h!("Offset"), &pos2)?;
@@ -198,8 +254,10 @@ impl Glass {
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-        let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for v in [&backdrop, &tint] {
+        let (backdrop, tint, veil) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        veil.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 1, R: 255, G: 255, B: 255 })?)?;
+        veil.SetOpacity(0.0)?;
+        for v in [&backdrop, &tint, &veil] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
@@ -213,7 +271,7 @@ impl Glass {
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0), Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
@@ -233,6 +291,7 @@ impl Glass {
             props,
             backdrop,
             tint,
+            veil,
             shadow,
             rim,
             content,
@@ -243,7 +302,8 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            lifted: Cell::new(0.0),
+            bare: Cell::new(false),
+            lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             joined: Cell::new(0.0),
             unit: Cell::new(1.0),
@@ -320,16 +380,24 @@ impl Glass {
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        line.SetStrokeBrush(&rim)?;
+        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
 
-        self.shadow.SetBrush(&s.shadow)?;
-        let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        match &s.shadow {
+            Some(shadow) => self.shadow.SetBrush(shadow)?,
+            None => self.shadow.SetBrush(None::<&CompositionBrush>)?,
+        }
+        let (r, (dx, dy)) = (s.shadow_reach, s.shadow_drop);
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {}, g.py - g.h * g.ay - {}, 0)", r - dx, r - dy)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
         if let Some(m) = &*self.mark.borrow() {
             m.glass.style(s, p)?;
+        }
+        if let Some(seam) = &*self.seam.borrow() {
+            seam.thick(self, if p.edge.is_some() { 2.0 } else { 1.0 })?;
         }
         match (&*self.seam.borrow(), self.solid.get()) {
             (Some(seam), Some(solid)) => self.harden(seam, solid.colors(p)),
@@ -387,7 +455,7 @@ impl Glass {
         there.StartAnimation(h!("Opacity"), &seam.expr(self, &format!("Min((1 - j.whole) * {FULL}, 1)"))?)?;
         self.whole.StartAnimation(h!("Opacity"), &seam.expr(self, &format!("Min(j.whole * {FULL}, 1)"))?)?;
         self.seam.replace(Some(seam));
-        self.mark.replace(Some(Mark { glass: Box::new(mark), fade: Fade::new(true) }));
+        self.mark.replace(Some(Mark { glass: Box::new(mark), fade: Fade::new(true), hangs: Cell::default() }));
         self.style(s, p)
     }
     fn measure(&self, k: f32) -> Result<()> {
@@ -408,15 +476,44 @@ impl Glass {
         let (Some(m), Some(seam)) = (&mut *mark, &*self.seam.borrow()) else { return Ok(()) };
         let now = Instant::now();
         if let Some(at) = at {
-            // Nobody sees it come from where it was last.
-            let spring = spring.filter(|_| m.fade.value(now) < 1.0);
+            m.hangs.set(Hangs::new(self.target().rect, at.rect, m.glass.up(), self.unit.get()));
+            if spring.is_some() && m.fade.value(now) >= 1.0 {
+                // Nobody sees it yet, so it can set out from where the glass is, and as fast.
+                self.lend(m, now)?;
+                m.glass.sides([false; 2], None)?;
+            }
             m.glass.move_to(at, spring)?;
+            m.glass.sides(shared, spring)?;
+        } else if spring.is_some() && !m.fade.target() {
+            // It grows with the glass as long as there is something of it.
+            m.glass.go_to(m.hangs.get().of(self.values.borrow().map(|v| v.target()), self.anchor.get(), false), spring)?;
             m.glass.sides(shared, spring)?;
         }
         if m.fade.target() == at.is_none() {
             return Ok(());
         }
-        seam.follow(m.fade.go(now, at.is_none(), self.within(now, CLOSE * self.unit.get()), if spring.is_some() { time } else { Duration::ZERO }))
+        let (wait, time) = if spring.is_some() { (self.lands(now, m.hangs.get()), time) } else { (Duration::ZERO, Duration::ZERO) };
+        seam.follow(m.fade.go(now, at.is_none(), wait, time))
+    }
+    /// Let the mark be where the glass is now, but hang on the edge.
+    fn lend(&self, m: &Mark, now: Instant) -> Result<()> {
+        let (hangs, anchor, mine) = (m.hangs.get(), self.anchor.get(), self.values.borrow());
+        let (at, speed) = (hangs.of(mine.map(|v| v.at(now).0), anchor, false), hangs.of(mine.map(|v| v.at(now).1), anchor, true));
+        for (i, a) in m.glass.values.borrow_mut().iter_mut().enumerate() {
+            drive(&self.gfx.compositor, &m.glass.props, NAMES[i], a, at[i], None, now)?;
+            a.catch(now, at[i], speed[i]);
+        }
+        Ok(())
+    }
+    /// How long until the glass is so low and so close to the edge that nobody sees its mark take over.
+    fn lands(&self, now: Instant, hangs: Hangs) -> Duration {
+        let v = self.values.borrow();
+        let k = self.unit.get();
+        // The side towards the edge moves with both.
+        let ay = self.anchor.get().1;
+        let part = if hangs.up > 0.0 { ay } else { 1.0 - ay };
+        let near = v[1].left(now, NEAR * k).max(if part > 0.0 { v[3].left(now, NEAR * k / part) } else { Duration::ZERO });
+        near.max(v[3].left(now, FLAT * k))
     }
     /// What is solid has no shine, no shadow and nothing behind it.
     fn harden(&self, seam: &Seam, (fill, low, high): (Color, Color, Color)) -> Result<()> {
@@ -424,6 +521,7 @@ impl Glass {
         self.backdrop.StartAnimation(h!("Offset"), &seam.expr(self, "Vector3(g.px - g.w * g.ax - j.wide, g.py - g.h * g.ay, 0)")?)?;
         self.backdrop.StartAnimation(h!("Size"), &seam.expr(self, "Vector2(g.w + 2 * j.wide, g.h)")?)?;
         self.tint.SetIsVisible(false)?;
+        self.veil.SetIsVisible(false)?;
         self.shadow.SetIsVisible(false)?;
         let brush = self.gfx.compositor.CreateColorBrush()?;
         brush.StartAnimation(h!("Color"), &self.ink(seam, high, low)?)?;
@@ -459,12 +557,12 @@ impl Glass {
         let (fill, line) = p.mark();
         seam.fill.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(fill))?)?;
         let stops = stroke(&self.rim)?.StrokeBrush()?.cast::<CompositionLinearGradientBrush>()?.ColorStops()?;
-        for (i, col) in [p.rim, p.rim.alpha(p.rim.a * 0.3)].into_iter().enumerate() {
+        for (i, col) in [p.rim.0, p.rim.1].into_iter().enumerate() {
             stops.GetAt(i as u32)?.StartAnimation(h!("Color"), &self.ink(seam, col, line)?)?;
         }
         self.trace(seam)?;
         // The shadow is that of all of it.
-        let (o, down) = (s.shadow_reach, (s.shadow_reach * 0.18).round());
+        let (o, down) = (s.shadow_reach, s.shadow_drop.1);
         self.shadow.StartAnimation(h!("Offset"), &expr(format!("Vector3(g.px - g.w * g.ax - {o} - {o} * {LEFT}, g.py - g.h * g.ay - {o} + {down}, 0)"))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {o} * (2 + {LEFT} + {RIGHT}), g.h + {o} * 2)"))?)?;
         // A mark lies on the ground, and what still belongs together throws none on each other.
@@ -490,8 +588,10 @@ impl Glass {
 
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+        self.go_to(self.numbers(s), spring)
+    }
+    fn go_to(&self, target: [f32; 5], spring: Option<Spring>) -> Result<()> {
         let now = Instant::now();
-        let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
         for (i, a) in vals.iter_mut().enumerate() {
             if a.target() == target[i] && (spring.is_some() || a.settled(now)) {
@@ -560,6 +660,29 @@ impl Glass {
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
     }
+    /// Have all of it drawn again for a moment. Windows keeps the blur it has until something in front of
+    /// it changes, even one that was made while other glass was open.
+    pub fn freshen(&self) -> Result<()> {
+        fade(&self.veil, Some(1.0), 0.0, Duration::from_millis(1500), Duration::ZERO)
+    }
+    /// Only what is in it can be seen, because it lies on glass that is there for several.
+    pub fn bare(&self, on: bool, time: Duration) -> Result<()> {
+        if self.bare.replace(on) == on {
+            return Ok(());
+        }
+        let parts: [Visual; 3] = [self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+        if self.seam.borrow().is_some() {
+            // There a formula says how much is to be seen of the shadow, and has to go on doing so.
+            self.shadow.SetIsVisible(!on)?;
+        } else {
+            fade(&self.shadow, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO)?;
+        }
+        parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+    }
+    /// It ends where windows begin, so it throws no shadow on them.
+    pub fn flat(&self) -> Result<()> {
+        self.shadow.SetIsVisible(false)
+    }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
         if self.pressed.replace(down) == down {
@@ -569,13 +692,17 @@ impl Glass {
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy() - self.joined.get() * r.h / 2.0, Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
-    /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
-    pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
-        let dy = if self.joined.get() == 0.0 { dy } else { 0.0 };
-        if self.lifted.replace(dy) == dy {
-            return Ok(());
+    /// Rise towards the pointer by so many pixels; none to lie down again. What hangs on the edge would come off it.
+    pub fn lift(&self, by: (f32, f32), on: Option<Spring>) -> Result<()> {
+        let by = if self.joined.get() == 0.0 { by } else { (0.0, 0.0) };
+        let was = self.lifted.replace(by);
+        if was.0 != by.0 {
+            go(&self.root, h!("Offset.X"), None, by.0, on, Duration::ZERO)?;
         }
-        go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
+        if was.1 != by.1 {
+            go(&self.root, h!("Offset.Y"), None, by.1, on, Duration::ZERO)?;
+        }
+        Ok(())
     }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
@@ -600,10 +727,21 @@ impl Glass {
         if time.is_zero() || !self.visible() {
             return self.hide();
         }
+        self.fade_out(time)?;
+        zoom(&self.root, None, 0.96, time)
+    }
+    /// Appear in place. On its way out it turns around where it is.
+    pub fn fade_in(&self, time: Duration) -> Result<()> {
+        let from = (!self.leaving()).then_some(0.0);
+        self.visible.set(true);
+        self.fade_until.set(None);
+        self.root.SetIsVisible(true)?;
+        fade(&self.root, from, 1.0, time, Duration::ZERO)
+    }
+    pub fn fade_out(&self, time: Duration) -> Result<()> {
         self.visible.set(false);
         self.fade_until.set(Some(Instant::now() + time));
-        fade(&self.root, None, 0.0, time, Duration::ZERO)?;
-        zoom(&self.root, None, 0.96, time)
+        fade(&self.root, None, 0.0, time, Duration::ZERO)
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
@@ -640,6 +778,13 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
 }
 
 pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
+    fade_by(ease, v, from, to, time, delay)
+}
+/// Stays in sight for most of the time, for what should be seen leaving.
+pub fn fade_late(v: &impl Interface, to: f32, time: Duration, delay: Duration) -> Result<()> {
+    fade_by(|c| c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.85, Y: 1.0 }), v, None, to, time, delay)
+}
+fn fade_by(ease: impl Fn(&Compositor) -> Result<CubicBezierEasingFunction>, v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
     let v: Visual = v.cast()?;
     if time.is_zero() {
         v.SetOpacity(to)?;
@@ -689,6 +834,10 @@ pub fn put(o: &impl Interface, name: &HSTRING, v: f32) -> Result<()> {
 /// Send one number of something to a value: on a spring that starts from where it is, as fast as it
 /// moves, or from `from`; without a spring at once. It sets out `after` a while.
 pub fn go(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, on: Option<Spring>, after: Duration) -> Result<()> {
+    go_at(o, name, from, to, on, after, None)
+}
+/// The same with a speed of its own to set out with.
+pub fn go_at(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, on: Option<Spring>, after: Duration, speed: Option<f32>) -> Result<()> {
     let o: CompositionObject = o.cast()?;
     let c = o.Compositor()?;
     // A spring without a way to go would not even start, and leave everything as it is.
@@ -701,6 +850,9 @@ pub fn go(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, on: Op
     a.SetFinalValue(&single(to)?)?;
     if let Some(f) = from {
         a.SetInitialValue(&single(f)?)?;
+    }
+    if let Some(v) = speed {
+        a.SetInitialVelocity(v)?;
     }
     if !after.is_zero() {
         a.SetDelayTime(span(after))?;
@@ -715,4 +867,45 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The numbers glass of that shape has, as `Glass::numbers` gives them.
+    fn numbers(r: Rect, radius: f32, (ax, ay): (f32, f32)) -> [f32; 5] {
+        [r.x + r.w * ax, r.y + r.h * ay, r.w, r.h, radius]
+    }
+    #[test]
+    fn a_mark_hangs_on_the_edge_all_the_way_and_ends_in_its_place() {
+        // The upper edge, the lower one, and one that lies between others on the same mark.
+        let down = (rect(100.0, 0.0, 74.0, 4.0), rect(109.0, 0.0, 57.0, 4.0), 1.0, 0.0);
+        let up = (rect(100.0, 696.0, 74.0, 4.0), rect(109.0, 696.0, 57.0, 4.0), -1.0, 700.0);
+        let shared = (rect(100.0, 696.0, 25.0, 4.0), rect(109.0, 696.0, 19.0, 4.0), -1.0, 700.0);
+        for (glass, mark, side, edge) in [down, up, shared] {
+            let anchor = (0.5, if side > 0.0 { 0.0 } else { 1.0 });
+            let h = Hangs::new(glass, mark, side, 1.0);
+            let [x, y, w, high, _] = h.of(numbers(glass, 2.0, anchor), anchor, false);
+            assert_eq!((x, y, w, high), (mark.cx(), edge, mark.w, mark.h), "at rest it is the mark");
+            // As far off the edge as an island is, and as large.
+            let island = rect(60.0, if side > 0.0 { 11.0 } else { 649.0 }, 160.0, 40.0);
+            let [_, y, _, high, radius] = h.of(numbers(island, 20.0, anchor), anchor, false);
+            assert_eq!((y, high, radius), (edge, 51.0, 20.0), "from the edge to its other side");
+            // Where it takes over, so much higher than it will be, it is as wide as the glass.
+            let low = rect(80.0, if side > 0.0 { 5.0 } else { 679.0 }, 100.0, mark.h + FLAT);
+            let [x, _, w, _, _] = h.of(numbers(low, 6.0, anchor), anchor, false);
+            assert!((x - low.cx()).abs() < 0.01 && (w - low.w).abs() < 0.01);
+        }
+    }
+    #[test]
+    fn the_speed_of_a_mark_is_that_of_its_numbers() {
+        let h = Hangs::new(rect(100.0, 0.0, 74.0, 4.0), rect(109.0, 0.0, 57.0, 4.0), 1.0, 1.25);
+        let (at, speed, anchor) = ([140.0, 9.0, 120.0, 30.0, 15.0], [-30.0, -90.0, -400.0, -300.0, -120.0], (0.5, 0.0));
+        let later: [f32; 5] = std::array::from_fn(|i| at[i] + speed[i] * 0.01);
+        let (a, b, v) = (h.of(at, anchor, false), h.of(later, anchor, false), h.of(speed, anchor, true));
+        for i in 0..5 {
+            assert!((a[i] + v[i] * 0.01 - b[i]).abs() < 0.001, "{i}");
+        }
+    }
 }

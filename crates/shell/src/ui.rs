@@ -8,6 +8,8 @@ use std::rc::Rc;
 
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
+    /// A graphics card, for which the font has no sign: see `Ui::sign`.
+    pub const CARD: char = '\u{F0000}';
     pub const SETTINGS: char = '\u{E713}';
     pub const SEARCH: char = '\u{E721}';
     pub const REFRESH: char = '\u{E72C}';
@@ -20,13 +22,13 @@ pub mod g {
     pub const POWER: char = '\u{E7E8}';
     pub const LOCK: char = '\u{E72E}';
     pub const MOON: char = '\u{E708}';
+    pub const HIBERNATE: char = '\u{E917}';
     pub const RESTART: char = '\u{E777}';
     pub const SIGN_OUT: char = '\u{F3B1}';
     pub const PLAY: char = '\u{F5B0}';
     pub const PAUSE: char = '\u{F8AE}';
     pub const NEXT: char = '\u{F8AD}';
     pub const MUSIC: char = '\u{EC4F}';
-    pub const TILES: char = '\u{ECA5}';
     pub const SHUFFLE: char = '\u{E8B1}';
     pub const REPEAT: char = '\u{E8EE}';
     pub const REPEAT_ONE: char = '\u{E8ED}';
@@ -53,6 +55,7 @@ pub mod g {
     pub const PASTE: char = '\u{E77F}';
     pub const CAMERA: char = '\u{E722}';
     pub const MIC: char = '\u{E720}';
+    pub const MIC_OFF: char = '\u{EC54}';
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';
@@ -60,7 +63,13 @@ pub mod g {
     pub const CPU: char = '\u{E950}';
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
+    pub const USB: char = '\u{E88E}';
     pub const NETWORK: char = '\u{E968}';
+    pub const HOTSPOT: char = '\u{E88A}';
+    pub const VPN: char = '\u{E705}';
+    pub const AIRPLANE: char = '\u{E709}';
+    pub const CONTRAST: char = '\u{E793}';
+    pub const SLIDERS: char = '\u{E9E9}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
@@ -71,6 +80,9 @@ pub mod g {
     pub const PERSON: char = '\u{E77B}';
     pub const BRUSH: char = '\u{E771}';
     pub const APPS: char = '\u{E71D}';
+    pub const TASK_VIEW: char = '\u{E7C4}';
+    pub const BAR: char = '\u{E90E}';
+    pub const ISLANDS: char = '\u{F246}';
     pub const INFO: char = '\u{E946}';
     pub const LINK: char = '\u{E71B}';
     pub const SHIELD: char = '\u{EA18}';
@@ -81,6 +93,7 @@ pub mod g {
     pub const SPEED: char = '\u{EC4A}';
     pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
+    pub const SEE: char = '\u{E7B3}';
     pub const HIDE: char = '\u{ED1A}';
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
@@ -93,11 +106,13 @@ pub mod g {
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
     pub const EDIT: char = '\u{E70F}';
+    pub const QR: char = '\u{ED14}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
     pub const ZIP: char = '\u{F012}';
     pub const SHRINK: char = '\u{E73F}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
+    pub const SAVER: [char; 11] = ['\u{E863}', '\u{E864}', '\u{E865}', '\u{E866}', '\u{E867}', '\u{E868}', '\u{E869}', '\u{E86A}', '\u{E86B}', '\u{EA94}', '\u{EA95}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
 
@@ -107,6 +122,8 @@ pub enum Role {
     Toggle(bool),
     Radio(bool),
     Slider,
+    /// Work that goes on by itself.
+    Progress,
     Field,
     /// A line of a song, and whether it is being sung.
     Line(bool),
@@ -152,9 +169,53 @@ pub struct Sprite {
     pub key: String,
     pub r: Rect,
     pub draw: Drawn,
+    /// On its upper right corner.
+    pub badge: Option<Badge>,
     /// Grows when the pointer comes near.
     pub magnify: bool,
 }
+/// What an app wants to say on its icon.
+#[derive(Clone)]
+pub enum Badge {
+    /// Painted by the program.
+    Picture(Rc<Bitmap>),
+    /// To be painted by us; empty for a plain dot.
+    Number(String),
+}
+impl PartialEq for Badge {
+    fn eq(&self, o: &Self) -> bool {
+        match (self, o) {
+            (Badge::Picture(a), Badge::Picture(b)) => Rc::ptr_eq(a, b),
+            (Badge::Number(a), Badge::Number(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Badge {
+    /// Where it goes on an icon: over the upper right corner and a little beyond, large enough to read a number, small
+    /// enough to leave the icon recognisable.
+    pub fn place(&self, icon: Rect) -> Rect {
+        let n = (icon.w * 0.62).round();
+        let (w, h) = match self {
+            Badge::Number(t) if t.is_empty() => (n * 0.65, n * 0.65),
+            Badge::Number(t) => (n * [1.0, 1.0, 1.25, 1.6][t.len().min(3)], n),
+            Badge::Picture(_) => (n, n),
+        };
+        rect((icon.right() + icon.w * 0.2 - w).round(), (icon.y - icon.w * 0.16).round(), w.round(), h.round())
+    }
+    pub fn draw(&self, p: &Painter, r: Rect) {
+        match self {
+            Badge::Picture(b) => p.image_fit(b, r, 1.0),
+            Badge::Number(t) => {
+                p.fill(r, r.h / 2.0, BADGE);
+                p.text(t, r, Ui::style(r.h * 0.68, 700, Color::WHITE, Align::Center));
+            }
+        }
+    }
+}
+/// The red that programs use for theirs, dark enough for white letters.
+const BADGE: Color = smooth_core::color::rgb(0xd92d3a);
+
 #[derive(Clone)]
 pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
@@ -163,6 +224,14 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// The same as four plain squares.
+    Squares,
+}
+impl Drawn {
+    /// Whether it is the sign of Start, which turns while that is open.
+    pub fn turns(&self) -> bool {
+        matches!(self, Drawn::Mark | Drawn::Squares)
+    }
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -170,7 +239,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
             _ => false,
         }
     }
@@ -180,10 +249,16 @@ impl PartialEq for Drawn {
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
+    /// Full cells, including the spaces between shortcuts and the end of the last row.
+    pub pin_cells: Vec<Rect>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
-    /// The scrolled part goes there by itself: this height of it is at the top.
+    /// The same for the list of the day.
+    pub day: Option<(Rect, f32)>,
+    /// `body` goes there by itself: this height of it is at the top.
     pub follow: Option<f32>,
+    /// Where the wheel turns the leaves of the calendar.
+    pub leaves: Option<Rect>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
@@ -192,6 +267,10 @@ pub struct Out {
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
+    /// A line that changes now and then, as the words of a song do: each gives way to the next.
+    pub verse: Option<(Rect, String, TextStyle)>,
+    /// What belongs in the middle of the scrolled part.
+    pub centre: Option<Rect>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }
@@ -244,7 +323,25 @@ impl<'a, 'p> Ui<'a, 'p> {
         h
     }
     pub fn card(&self, r: Rect) {
-        self.p.fill(r, 16.0, self.c.card);
+        self.plate(r, 16.0, self.c.card);
+    }
+    /// A shape with a faint fill: a card, a field, a key.
+    pub fn plate(&self, r: Rect, radius: f32, col: Color) {
+        plate(self.p, &self.c, r, radius, col);
+    }
+    /// The same for the one that is on.
+    pub fn chosen(&self, r: Rect, radius: f32, strength: f32) {
+        match self.c.edge {
+            Some(_) => self.p.stroke(r.inset(1.0, 1.0), radius - 1.0, 2.0, self.c.accent),
+            None => self.p.fill(r, radius, self.c.accent.alpha(strength)),
+        }
+    }
+    /// The same in the colour of a song, fading to the right.
+    pub fn wash(&self, r: Rect, radius: f32, tint: Color, to: f32) {
+        match self.c.edge {
+            Some(_) => self.plate(r, radius, self.c.card),
+            None => self.p.fill_gradient(r, radius, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(to))], true),
+        }
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
@@ -264,9 +361,26 @@ impl<'a, 'p> Ui<'a, 'p> {
         });
         self.out.spots.last_mut().unwrap()
     }
+    /// A sign, also one the font does not have.
+    pub fn sign(&self, glyph: char, r: Rect, size: f32, col: Color) {
+        if glyph != g::CARD {
+            return self.p.icon(glyph, r, size, col);
+        }
+        // A board with two fans, and its connector below.
+        let k = size / 15.0;
+        let (w, line) = (1.2 * k.max(0.8), |x, y, w, h| rect(r.cx() + x * k, r.cy() + y * k, w * k, h * k));
+        self.p.stroke(line(-7.5, -5.0, 15.0, 9.5), 1.8 * k, w, col);
+        for x in [-5.7, 0.7] {
+            self.p.stroke(line(x, -2.8, 5.0, 5.0), 2.5 * k, w, col);
+        }
+        self.p.fill(line(-5.0, 5.3, 6.5, 1.6), 0.5 * k, col);
+    }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);
-        self.spot(r, label, r.h / 2.0, act)
+        let s = self.spot(r, label, r.h / 2.0, act);
+        // Without words on it, it says them when pointed at.
+        s.tip = Some(label.into());
+        s
     }
     pub fn button(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
         let (bg, fg) = match kind {
@@ -275,7 +389,11 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
         let q = (r.h / 2.0).min(14.0);
-        self.p.fill(r, q, bg);
+        if kind == Kind::Normal {
+            self.plate(r, q, bg);
+        } else {
+            self.p.fill(r, q, bg);
+        }
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
@@ -296,15 +414,19 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     fn draw_toggle(&self, r: Rect, pad: f32, on: bool) {
         let t = rect(r.right() - pad - 42.0, r.cy() - 12.0, 42.0, 24.0);
-        self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
+        if on {
+            self.p.fill(t, 12.0, self.c.accent);
+        } else {
+            self.plate(t, 12.0, self.c.track);
+        }
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
     /// A thick slider with an icon inside.
-    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
+    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) -> &mut Spot {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
-        self.p.fill(r, q, self.c.track);
+        self.plate(r, q, self.c.track);
         let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
         self.p.fill(fill, q, self.c.accent);
         if let Some(gl) = glyph {
@@ -314,22 +436,28 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
+        s
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
-        self.p.fill(r, 12.0, self.c.well);
+        self.plate(r, 12.0, self.c.well);
+        let (back, ink) = if self.c.edge.is_some() { (self.c.accent, self.c.on_accent) } else { (self.c.raised, self.c.text) };
         let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+                self.p.fill(cell, 9.5, back);
             }
-            self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
+            self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { ink } else { self.c.dim });
             let s = self.spot(cell, label, 9.5, act.clone());
             s.role = Role::Radio(*on);
         }
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
+        let q = (r.h / 2.0).min(14.0);
+        self.plate(r, q, if on { self.c.raised } else { self.c.well });
+        if on && self.c.edge.is_some() {
+            self.chosen(r, q, 0.0);
+        }
         let mut a = r.inset(14.0, 0.0);
         if let Some(gl) = glyph {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);
@@ -338,16 +466,27 @@ impl<'a, 'p> Ui<'a, 'p> {
         let s = self.spot(r, placeholder, 14.0, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
+        // A plus adds what was typed, like Enter. An input method has to finish its word first.
+        if glyph == Some(g::ADD) && self.st.drafts.get(&f).is_some_and(|t| !t.text.trim().is_empty() && !t.composing()) {
+            let side = r.h - 8.0;
+            self.spot(rect(r.x + 23.0, r.cy(), 0.0, 0.0).center(side, side), placeholder, side / 2.0, Act::Submit(f));
+        }
         self.edit(a, f, placeholder, size);
     }
     /// The text of a field, its selection, inline IME composition and caret.
-    pub fn edit(&mut self, a: Rect, f: Field, placeholder: &str, size: f32) {
+    pub fn edit(&mut self, mut a: Rect, f: Field, placeholder: &str, size: f32) {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = self.st.masked(f);
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(if on { t.display_text() } else { t.text.clone() });
+        // Keep the folder title centred during edits, including selection and IME text.
+        if f == Field::FolderName {
+            let label = if shown.is_empty() { placeholder } else { &shown };
+            let pad = ((a.w - self.p.measure(label, size, 400)) / 2.0).max(0.0);
+            a.cut_left(pad);
+        }
         if shown.is_empty() {
             self.text(placeholder, a, size, 400, self.c.faint);
         }
@@ -388,13 +527,30 @@ impl<'a, 'p> Ui<'a, 'p> {
         if !self.p.sees(r) {
             return;
         }
-        match i {
-            IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
-            IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
-                Some(b) => self.p.image_fit(&b, r, 1.0),
-                None => letter(self.p, &self.c, &self.st.app_name(k), r),
-            },
+        let (k, b) = match i {
+            IconRef::Glyph(gl) => return self.p.icon(*gl, r, r.h * 0.56, self.c.text),
+            IconRef::App(k) => (k, self.st.app_icon(k)),
+            IconRef::File(k) => (k, self.st.icon(k)),
+        };
+        match b {
+            Some(b) => self.p.image_fit(&b, r, 1.0),
+            None => letter(self.p, &self.c, &self.st.app_name(k), r),
         }
+    }
+    /// The title of a notification, and the website it comes from. A website writes the title itself, but not its address, so
+    /// a long title never pushes that out.
+    pub fn headline(&self, title: &str, site: Option<&str>, r: Rect, size: f32) {
+        let Some(site) = site else { return self.text(title, r, size, 600, self.c.text) };
+        let wide = |s: &str| self.p.measure(s, 11.5, 400).ceil() + 2.0;
+        let w = wide(site).min(r.w * 0.5);
+        let mut site = site.to_string();
+        // The end of an address tells whose it is.
+        while wide(&site) > w && !site.contains(' ') && site.chars().count() > 2 {
+            site = format!("…{}", site.chars().skip(2).collect::<String>());
+        }
+        let t = (self.p.measure(title, size, 600).ceil() + 2.0).min(r.w - w - 8.0);
+        self.text(title, rect(r.x, r.y, t, r.h), size, 600, self.c.text);
+        self.text(&site, rect(r.x + t + 8.0, r.y + 1.0, w, r.h), 11.5, 400, self.c.dim);
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
     pub fn sender(&self, n: &smooth_platform::notify::Note, r: Rect) {
@@ -418,8 +574,19 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
 }
 
+/// In a contrast theme the outline shows the shape, and the fill is the background text is meant for.
+fn plate(p: &Painter, c: &Palette, r: Rect, radius: f32, col: Color) {
+    match c.edge {
+        Some(e) => {
+            p.fill(r, radius, c.solid);
+            p.stroke(r, radius, 1.0, e);
+        }
+        None => p.fill(r, radius, col),
+    }
+}
+
 pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
-    p.fill(r, r.h * 0.26, c.track);
+    plate(p, c, r, r.h * 0.26, c.track);
     let l: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
@@ -429,12 +596,16 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
-        Drawn::Mark => {
+        // Four drops around a point, or four squares.
+        Drawn::Mark | Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let s = r.h * 0.285;
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+                let (round, colour) = match d {
+                    Drawn::Squares => (0.0, c.text),
+                    _ => (s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) }),
+                };
+                p.fill(q, round, colour);
             }
         }
     }
@@ -449,13 +620,89 @@ pub fn bytes(n: u64) -> String {
         n if n >= 1e6 => (n / 1048576.0, "MB"),
         _ => (n / 1024.0, "KB"),
     };
-    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { tenths(v) };
+    format!("{s} {}", smooth_core::i18n::tr(u))
+}
+/// With a digit after the point, unless that is a zero: `1.5`, but `80`.
+pub fn tenths(v: f64) -> String {
+    let s = format!("{v:.1}");
+    match s.strip_suffix(".0") {
+        Some(whole) => whole.into(),
+        None if smooth_core::i18n::decimal_comma() => s.replace('.', ","),
+        None => s,
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use smooth_core::edit::{Preedit, TextBox};
+    use windows::System::DispatcherQueueController;
+    use windows::Win32::System::Com::CoIncrementMTAUsage;
+    use windows::Win32::System::WinRT::*;
+
+    /// Something to paint with, and what must live as long.
+    pub fn painter() -> (DispatcherQueueController, Rc<smooth_compose::Gfx>) {
+        // Each test has a thread of its own. Once the last one that paints has ended, Windows would unload what the next one still points to:
+        // the way to a class is only looked for once in a program. Smooth itself has a thread that stays.
+        static STAYS: std::sync::Once = std::sync::Once::new();
+        STAYS.call_once(|| {
+            let _ = unsafe { CoIncrementMTAUsage() }.unwrap();
+        });
+        // The compositor wants one on its thread.
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        (queue, smooth_compose::Gfx::new().unwrap())
+    }
+    /// Draws views out of sight, to see what they record.
+    pub struct Easel {
+        gfx: Rc<smooth_compose::Gfx>,
+        _queue: DispatcherQueueController,
+    }
+    impl Easel {
+        pub fn new() -> Self {
+            let (_queue, gfx) = painter();
+            Self { gfx, _queue }
+        }
+        pub fn draw(&self, st: &State, ctx: Ctx, (w, h): (f32, f32), view: impl FnOnce(&mut Ui)) -> Out {
+            let mut out = Out::default();
+            let paint = |p: &mut Painter| {
+                p.inner(rect(0.0, 0.0, w, h), |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    view(&mut ui);
+                    out = ui.out;
+                })
+            };
+            self.gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, paint).unwrap();
+            out
+        }
+    }
+    pub fn state() -> State {
+        State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+    }
+    pub fn screen(h: f32) -> Ctx {
+        Ctx { apps: 0, monitor: 0, w: 1920.0, h }
+    }
+
+    #[test]
+    fn the_plus_adds_what_was_typed() {
+        let easel = Easel::new();
+        let mut st = state();
+        // Whether a click on the sign adds, and one on the text beside it.
+        let adds = |st: &State, glyph| {
+            let out = easel.draw(st, screen(1080.0), (300.0, 40.0), |ui| ui.field(rect(0.0, 0.0, 300.0, 40.0), Field::Agenda, "Add", Some(glyph), 13.0));
+            [23.0, 60.0].map(|x| out.spots.iter().rfind(|s| s.r.contains(x, 20.0)).is_some_and(|s| matches!(s.act, Act::Submit(Field::Agenda))))
+        };
+        assert_eq!(adds(&st, g::ADD), [false, false], "nothing to add yet");
+        st.drafts.insert(Field::Agenda, TextBox::new("  "));
+        assert_eq!(adds(&st, g::ADD), [false, false]);
+        st.drafts.insert(Field::Agenda, TextBox::new("lunch 13:00"));
+        assert_eq!(adds(&st, g::ADD), [true, false]);
+        assert_eq!(adds(&st, g::SEARCH), [false, false], "only a plus adds");
+        // An input method is not done with the word.
+        st.drafts.get_mut(&Field::Agenda).unwrap().preedit = Some(Preedit { text: "に".into(), cursor: 1 });
+        assert_eq!(adds(&st, g::ADD), [false, false]);
+    }
     #[test]
     fn the_keyboard_stops_once_in_a_song() {
         assert!(Role::Line(true).stops() && !Role::Line(false).stops() && !Role::Text.stops());

@@ -3,7 +3,7 @@
 //!
 //! `edit`: nothing is held. `edit-drag`: an island is on its way, and the panel has made room.
 use super::{glass, seam, view};
-use crate::layout::{GAP, MARGIN, STRIP};
+use crate::layout::{self, GAP, MARGIN};
 use crate::state::*;
 use crate::ui::*;
 use crate::views::{self, bar};
@@ -93,7 +93,7 @@ fn pieces(st: &State, gfx: &Rc<Gfx>, ctx: Ctx, drag: bool) -> Vec<Piece> {
     use Island::*;
     let size = |i: Island| {
         let (w, h) = bar::size(st, &gfx.shared, ctx, i);
-        (w, if i == Pill { bar::pill_height(st) } else { h })
+        (w, if i == Pill { bar::pill_height(st, ctx.monitor) } else { h })
     };
     let line = ctx.h - MARGIN - bar::PILL_H / 2.0;
     let mut all = vec![];
@@ -145,13 +145,13 @@ fn grid(p: &Painter, w: f32, h: f32) {
 fn rows(p: &Painter, st: &State, pieces: &[Piece], w: f32, h: f32) {
     let third = (w - 2.0 * GAP) / 3.0;
     for (n, name) in ["Esquerda", "Meio", "Direita"].into_iter().enumerate() {
-        let r = rect(n as f32 * (third + GAP), h - STRIP, third, STRIP + 24.0).inset(1.0, 0.0);
+        let r = rect(n as f32 * (third + GAP), h - layout::strip(st), third, layout::strip(st) + 24.0).inset(1.0, 0.0);
         p.fill(r, 18.0, Color::WHITE.alpha(0.07));
         dashes(p, r, 18.0, Color::WHITE.alpha(0.26));
         // Beside the islands that are there, if they leave room.
         let (at, align) = match n {
-            0 => (rect(r.right() - 86.0, h - STRIP, 70.0, STRIP), smooth_compose::Align::Right),
-            _ => (rect(r.x + 16.0, h - STRIP, 70.0, STRIP), smooth_compose::Align::Left),
+            0 => (rect(r.right() - 86.0, h - layout::strip(st), 70.0, layout::strip(st)), smooth_compose::Align::Right),
+            _ => (rect(r.x + 16.0, h - layout::strip(st), 70.0, layout::strip(st)), smooth_compose::Align::Left),
         };
         if pieces.iter().any(|x| x.r.x < at.right() && at.x < x.r.right() && x.r.bottom() > at.y) {
             continue;
@@ -205,7 +205,7 @@ fn backdrop(p: &Painter, soft: Option<&Pixels>, r: Rect, radius: f32, (w, h): (f
 #[allow(clippy::too_many_arguments)]
 fn lit(p: &mut Painter, st: &State, x: &Piece, ctx: Ctx, size: (u32, u32), scale: f32, soft: Option<&Pixels>, screen: (f32, f32)) {
     let what = What::Island(x.i);
-    let radius = views::radius(&what, x.r.h);
+    let radius = views::radius(st, &what, (x.r.w, x.r.h));
     let accent = ink(st);
     if x.i == Island::Music {
         seam(p, size, st, x.r, radius, 1.0, [false; 2], scale, Some(Solid::Black));
@@ -219,7 +219,7 @@ fn lit(p: &mut Painter, st: &State, x: &Piece, ctx: Ctx, size: (u32, u32), scale
         glass(p, st, x.r, radius);
         p.stroke(x.r.inset(-FRAME, -FRAME), radius + FRAME, if x.held { 2.5 } else { 1.5 }, accent.alpha(if x.held { 1.0 } else { 0.8 }));
     }
-    view(p, st, ctx, &what, x.r);
+    view(p, st, ctx, &what, x.r, 0.0);
 }
 
 /// The name of each island and its eye, on as many lines as they need. Who cannot be put away has none.
@@ -254,7 +254,7 @@ fn tags(p: &Painter, st: &State, pieces: &[Piece], w: f32, h: f32) {
         let (back, ink) = if x.held { (ink(st), st.black.on_accent) } else { (Color::BLACK.alpha(0.72), c.text) };
         p.fill(r, TAG / 2.0, back);
         if !x.held {
-            p.stroke(r, TAG / 2.0, 1.0, c.rim);
+            p.stroke(r, TAG / 2.0, 1.0, c.rim.0);
         }
         let mut a = r.inset(12.0, 0.0);
         if let Some(gl) = mark {

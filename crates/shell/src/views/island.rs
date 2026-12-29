@@ -2,9 +2,13 @@
 //! right-click, so the two cannot offer different things.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::config::{AppsOn, Bar, Config, DiskShows, Edge, Island, MusicColor};
-use smooth_core::i18n::tr;
+use smooth_core::config::{
+    AppsOn, AtRest, Bar, Config, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, MotionStyle, MusicColor, Percentage, Previews, Several, Shows, StartButton, Status,
+    Symbol, Wheel, Zone,
+};
+use smooth_core::i18n::{percent, tr};
 use smooth_core::stand::{has_summary, Rest};
+use smooth_core::tasks::Aside;
 use std::rc::Rc;
 
 /// One thing that can be chosen. How it looks is up to whoever shows it.
@@ -17,8 +21,10 @@ pub enum Row {
         off: &'static str,
         act: Act,
     },
+    /// Those that belong to a part can become many.
     Switch {
-        title: &'static str,
+        part: Option<Part>,
+        title: String,
         sub: &'static str,
         on: bool,
         act: Act,
@@ -26,11 +32,12 @@ pub enum Row {
     /// One out of a few.
     Pick {
         part: Part,
-        sub: &'static str,
-        items: Vec<(&'static str, bool, Act)>,
+        sub: String,
+        items: Vec<(String, bool, Act)>,
     },
     /// `value` from 0 to 1, and what that is in words.
     Slide {
+        part: Option<Part>,
         title: &'static str,
         value: f32,
         shown: String,
@@ -49,7 +56,16 @@ pub enum Row {
         page: Page,
         sub: &'static str,
     },
+    /// Words of one's own. A menu has no room for these.
+    Write {
+        title: &'static str,
+        sub: &'static str,
+        field: Field,
+        hint: String,
+    },
     Note(&'static str),
+    /// What the rows below it are about.
+    Head(&'static str),
 }
 
 pub fn glyph(i: Island) -> char {
@@ -59,6 +75,7 @@ pub fn glyph(i: Island) -> char {
         Island::Apps => g::APPS,
         Island::Memory => g::MEMORY,
         Island::Cpu => g::CPU,
+        Island::Gpu => g::CARD,
         Island::Disk => g::DISK,
         Island::Network => g::NETWORK,
         Island::Batteries => g::BATTERY[8],
@@ -67,20 +84,21 @@ pub fn glyph(i: Island) -> char {
         Island::ScreenTime => g::TIMER,
         Island::Wallpaper => g::PICTURE,
         Island::Tray => g::PIN,
+        Island::Desktops => g::TASK_VIEW,
         Island::ShowDesktop => g::SCREEN,
         Island::Music => g::MUSIC,
     }
 }
 
 /// What can be chosen for an island while nobody needs it, in words.
-pub fn rests(i: Island) -> Vec<(Option<Rest>, &'static str)> {
+pub fn rests(bar: &Bar, i: Island) -> Vec<(Option<Rest>, &'static str)> {
     // The music has never had to do with the bar.
     let unset = if i == Island::Music { tr("A line over windows") } else { tr("As the bar does") };
     let mut v = vec![(None, unset), (Some(Rest::Full), tr("Always visible"))];
-    if has_summary(i) {
-        v.push((Some(Rest::Summary), tr("Summary")));
+    if bar.can_shrink(i) {
+        v.extend(has_summary(i).then(|| (Some(Rest::Summary), tr("Summary"))));
+        v.push((Some(Rest::Detail), tr("Only a detail")));
     }
-    v.push((Some(Rest::Detail), tr("Only a detail")));
     v
 }
 
@@ -88,8 +106,8 @@ pub fn rests(i: Island) -> Vec<(Option<Rest>, &'static str)> {
 pub fn state(bar: &Bar, i: Island) -> &'static str {
     match i {
         _ if !bar.has(i) => tr("Off"),
-        Island::Tray if bar.tray_pins.is_empty() => tr("No icon is pinned"),
-        _ => rests(i).into_iter().find(|r| r.0 == bar.rest_of(i)).map_or("", |r| r.1),
+        Island::Tray if !bar.has_tray() => tr("No icon is pinned"),
+        _ => rests(bar, i).into_iter().find(|r| r.0 == bar.rest_of(i)).map_or("", |r| r.1),
     }
 }
 
@@ -97,10 +115,151 @@ fn set(f: impl Fn(&mut Config) + 'static) -> Act {
     Act::Set(Rc::new(f))
 }
 
+fn switch(title: &str, sub: &'static str, on: bool, f: impl Fn(&mut Config) + 'static) -> Row {
+    Row::Switch { part: None, title: title.into(), sub, on, act: set(f) }
+}
+
+/// The apps with windows that ask to be left out, each with a switch for showing them all the same.
+fn left_out(st: &State) -> Vec<Row> {
+    let shown = &st.cfg.bar.always_show;
+    // Those that were chosen stay in the list while they are closed, or they could not be switched off.
+    let closed = shown.iter().filter(|id| !st.left_out.iter().any(|a| a.0 == **id)).map(|id| (id, ""));
+    let open = st.left_out.iter().map(|(id, why)| match why {
+        Aside::Asked => (id, tr("Asks to be left out")),
+        Aside::ClickThrough => (id, tr("Lets clicks through")),
+    });
+    let apps = open.chain(closed).map(|(id, sub)| {
+        let (k, on) = (id.clone(), shown.contains(id));
+        let act = set(move |c| if on { c.bar.always_show.retain(|x| *x != k) } else { c.bar.always_show.push(k.clone()) });
+        Row::Switch { part: Some(Part::Always), title: st.app_name(id), sub, on, act }
+    });
+    let mut v: Vec<Row> = apps.collect();
+    if !v.is_empty() {
+        v.insert(0, Row::Head(part_name(Part::Always)));
+        v.insert(1, Row::Note(tr("Windows of these apps stay out of the bar and Alt+Tab, as in Windows. Switch on the ones you miss.")));
+    }
+    v
+}
+
+/// What the island with the clock shows.
+fn status(st: &State) -> Vec<Row> {
+    let cfg = &st.cfg.status;
+    let clock = cfg.shows(Symbol::Clock);
+    let all = [
+        (tr("Clock"), Symbol::Clock, true),
+        (tr("Weather"), Symbol::Weather, st.cfg.weather.town.is_some()),
+        (tr("Network"), Symbol::Network, true),
+        (tr("Sound"), Symbol::Sound, true),
+        (tr("Battery"), Symbol::Battery, st.battery.is_some()),
+        (tr("Microphone in use"), Symbol::Microphone, true),
+        (tr("Camera in use"), Symbol::Camera, true),
+    ];
+    let mut v = vec![Row::Head(part_name(Part::Symbols))];
+    v.extend(all.into_iter().filter(|x| x.2).map(|(title, s, _)| {
+        let on = cfg.shows(s);
+        Row::Switch { part: Some(Part::Symbols), title: title.into(), sub: "", on, act: set(move |c| c.status.show(s, !on)) }
+    }));
+    if st.battery.is_some() && cfg.shows(Symbol::Battery) {
+        let items = [(tr("Always"), Percentage::Always), (tr("When low"), Percentage::Low), (tr("Never"), Percentage::Never)];
+        let items = items.map(|(label, how)| (label.to_string(), cfg.battery_percent == how, set(move |c| c.status.battery_percent = how)));
+        let sub = tr("Low is {} or less").replace("{}", &super::bar::percent(Status::LOW as f32 / 100.0));
+        v.push(Row::Pick { part: Part::Battery, sub, items: items.into() });
+    }
+    if st.net.bluetooth.is_some() {
+        v.push(switch(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.devices, |c| c.status.devices ^= true));
+    }
+    if !super::bar::opens_quick(st) {
+        v.push(Row::Note(tr("Right-click the bar to open the quick settings.")));
+    }
+    v.push(Row::Head(tr("Date and time")));
+    if clock {
+        v.push(switch(tr("Show seconds"), "", cfg.seconds, |c| c.status.seconds ^= true));
+    }
+    let items = DateShows::ALL.iter().map(|&d| (date_name(st, d), cfg.date == d, set(move |c| c.status.date = d)));
+    v.push(Row::Pick { part: Part::Date, sub: String::new(), items: items.collect() });
+    if clock && cfg.date != DateShows::Off {
+        v.push(switch(tr("Date below the time"), "", cfg.two_lines, |c| c.status.two_lines ^= true));
+    }
+    let items = [(tr("Home"), false), (tr("Calendar"), true)].map(|(label, how)| (label.to_string(), cfg.calendar == how, set(move |c| c.status.calendar = how)));
+    v.push(Row::Pick { part: Part::Click, sub: String::new(), items: items.into() });
+    v.push(Row::Head(tr("Keyboard")));
+    let items = [(tr("Automatic"), Shows::Auto), (tr("Always"), Shows::Always), (tr("Never"), Shows::Never)];
+    let items = items.map(|(label, how)| (label.to_string(), cfg.keyboard == how, set(move |c| c.status.keyboard = how)));
+    v.push(Row::Pick { part: Part::Keyboard, sub: tr("Automatic: when there is more than one").into(), items: items.into() });
+    if cfg.keyboard != Shows::Never {
+        let act = set(|c| c.status.keyboard_pill ^= true);
+        v.push(Row::Switch { part: Some(Part::Keyboard), title: tr("Name it in the pill").into(), sub: tr("For a moment, when the language changes"), on: cfg.keyboard_pill, act });
+    }
+    v
+}
+
+/// What the pill shows.
+fn pill(st: &State) -> Vec<Row> {
+    let cfg = &st.cfg.pill;
+    let all = [
+        (tr("Greeting"), AtRest::Greeting),
+        (tr("Date"), AtRest::Date),
+        (tr("Weather"), AtRest::Weather),
+        (tr("Your own words"), AtRest::Words),
+        (tr("Only a dot"), AtRest::Dot),
+        (tr("Nothing"), AtRest::Nothing),
+    ];
+    let sub = if cfg.at_rest == AtRest::Nothing { tr("It comes back for music, timers and notifications") } else { tr("What it shows while nothing is going on") };
+    let items = all.map(|(label, how)| (label.to_string(), cfg.at_rest == how, set(move |c| c.pill.at_rest = how)));
+    let mut v = vec![Row::Pick { part: Part::AtRest, sub: sub.into(), items: items.into() }];
+    match cfg.at_rest {
+        AtRest::Words => v.push(Row::Write { title: tr("Your own words"), sub: tr("Without any, it greets you"), field: Field::Words, hint: super::bar::greeting(st) }),
+        AtRest::Weather if st.cfg.weather.town.is_none() => v.push(Row::Lead { page: Page::Feeds, sub: tr("Weather comes from Open-Meteo once you choose one") }),
+        _ => {}
+    }
+    // On an island of its own the music has its choices there.
+    let mut music = |title: &str, sub, on, f: fn(&mut Config)| v.push(Row::Switch { part: Some(Part::Music), title: title.into(), sub, on, act: set(f) });
+    let here = !st.cfg.bar.music_apart();
+    if here {
+        music(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.music, |c| c.pill.music ^= true);
+    }
+    if here && cfg.music {
+        music(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.keys, |c| c.pill.keys ^= true);
+        music(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.progress, |c| c.pill.progress ^= true);
+        music(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.player, |c| c.pill.player ^= true);
+        music(tr("Lyrics"), tr("Sends title, artist and length of each song to lrclib.net"), cfg.lyrics, |c| c.pill.lyrics ^= true);
+        v.extend(players(st, Part::Music));
+    }
+    v.push(switch(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), st.cfg.home.new_songs, |c| c.home.new_songs ^= true));
+    if st.bright.is_some() {
+        v.push(switch(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.brightness, |c| c.pill.brightness ^= true));
+    }
+    v.push(switch(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.changes, |c| c.pill.changes ^= true));
+    v.extend([Row::Lead { page: Page::Home, sub: tr("What the pill opens") }, Row::Lead { page: Page::Alerts, sub: tr("Show in the pill") }]);
+    v
+}
+
+/// A switch for each program that plays or was left out. It holds wherever the music is shown.
+fn players(st: &State, part: Part) -> Vec<Row> {
+    let quiet = &st.cfg.pill.quiet;
+    let mut all: Vec<&String> = quiet.iter().chain(st.players.iter().map(|p| &p.app)).collect();
+    all.sort();
+    all.dedup();
+    let row = |app: &String| {
+        let (on, app) = (!quiet.contains(app), app.clone());
+        let title = tr("Music from {}").replace("{}", &super::home::player_name(st, &app));
+        Row::Switch { part: Some(part), title, sub: "", on, act: set(move |c| if on { c.pill.quiet.push(app.clone()) } else { c.pill.quiet.retain(|q| *q != app) }) }
+    };
+    all.into_iter().map(row).collect()
+}
+
+/// A way to show the date is called what it looks like today.
+fn date_name(st: &State, d: DateShows) -> String {
+    if d == DateShows::Off {
+        tr("Off").into()
+    } else {
+        st.bar_date(d)
+    }
+}
 /// Whether an island is there. The pill, the apps and the clock always are.
 pub fn there(bar: &Bar, i: Island) -> Option<Row> {
     let on = bar.has(i);
-    let act = set(move |c| c.bar.put(i, !on));
+    let act = set(move |c| c.bar.show(i, !on));
     match i {
         _ if i.fixed() => None,
         // No switch brings it to the edge where the bar is.
@@ -114,55 +273,119 @@ pub fn there(bar: &Bar, i: Island) -> Option<Row> {
 pub fn rows(st: &State, i: Island) -> Vec<Row> {
     let bar = &st.cfg.bar;
     let mut v: Vec<Row> = there(bar, i).into_iter().collect();
+    if let Some(now) = bar.zone(i) {
+        let ends = if bar.edge.upright() { [tr("Top"), tr("Bottom")] } else { [tr("Left"), tr("Right")] };
+        let items = [(ends[0], Zone::Left), (tr("Middle"), Zone::Middle), (ends[1], Zone::Right)];
+        let items = items.map(|(label, z)| (label.to_string(), now == z, set(move |c| c.bar.put(i, Some(z)))));
+        v.push(Row::Pick { part: Part::Place, sub: String::new(), items: items.into() });
+    }
     if bar.has(i) {
-        let items = rests(i).into_iter().map(|(how, label)| {
+        let items = rests(bar, i).into_iter().map(|(how, label)| {
             let act = set(move |c| {
                 match how {
                     Some(how) => c.bar.rest.insert(i, how),
                     None => c.bar.rest.remove(&i),
                 };
             });
-            (label, bar.rest_of(i) == how, act)
+            (label.to_string(), bar.rest_of(i) == how, act)
         });
-        v.push(Row::Pick { part: Part::Rest, sub: "", items: items.collect() });
-        v.push(Row::Note(tr("Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail.")));
+        v.push(Row::Pick { part: Part::Rest, sub: String::new(), items: items.collect() });
+        v.push(Row::Note(if bar.can_shrink(i) {
+            tr("Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail.")
+        } else {
+            tr("At the side of the screen an island is always whole. Summaries and details need the bar at the bottom or the top.")
+        }));
     }
     match i {
-        Island::Status => v.extend([Row::Lead { page: Page::Feeds, sub: tr("Weather") }, Row::Lead { page: Page::General, sub: tr("Clock") }]),
-        Island::Pill => v.extend([Row::Lead { page: Page::Home, sub: tr("What the pill opens") }, Row::Lead { page: Page::Alerts, sub: tr("Show in the pill") }]),
+        Island::Status => {
+            v.extend(status(st));
+            v.extend([Row::Lead { page: Page::Feeds, sub: tr("Weather") }, Row::Lead { page: Page::General, sub: tr("Clock") }]);
+        }
+        Island::Pill => v.extend(pill(st)),
         Island::Apps => {
+            v.push(start_button(st));
             if bar.all_screens {
                 let items = [(tr("All"), AppsOn::Everywhere), (tr("All on main"), AppsOn::MainAndOwn), (tr("Only its own"), AppsOn::Own)];
-                let items = items.map(|(label, on)| (label, bar.apps_on == on, set(move |c| c.bar.apps_on = on)));
-                v.push(Row::Pick { part: Part::OpenApps, sub: tr("On the bar of each screen"), items: items.into() });
+                let items = items.map(|(label, on)| (label.to_string(), bar.apps_on == on, set(move |c| c.bar.apps_on = on)));
+                v.push(Row::Pick { part: Part::OpenApps, sub: tr("On the bar of each screen").into(), items: items.into() });
             }
-            v.push(Row::Switch {
-                title: tr("Middle-click to close an app"),
-                sub: tr("Closes all its windows instead of opening a new one"),
-                on: bar.middle_click_closes,
-                act: set(|c| c.bar.middle_click_closes ^= true),
-            });
-            let value = (bar.icon_size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN);
-            v.push(Row::Slide { title: tr("App icon size"), value, shown: format!("{} px", bar.icon_size as u32), slide: Slide::IconSize });
-            v.push(Row::Switch { title: tr("Magnify icons"), sub: "", on: bar.magnify, act: set(|c| c.bar.magnify ^= true) });
-            v.push(Row::Switch { title: tr("Show names while pointing"), sub: "", on: bar.labels, act: set(|c| c.bar.labels ^= true) });
-            v.extend(bar.hidden_apps.iter().map(|id| {
-                let gone = id.clone();
-                let act = set(move |c| c.bar.hidden_apps.retain(|x| *x != gone));
-                Row::Do { part: Some(Part::Hidden), title: st.app_name(id), sub: tr("Hidden from the bar"), label: tr("Show again"), act }
-            }));
+            v.extend(apps(st));
+            v.extend(left_out(st));
         }
         Island::Disk if bar.has(i) => {
             let items = [(tr("Free space"), DiskShows::Free), (tr("Activity"), DiskShows::Activity)];
-            let items = items.map(|(label, on)| (label, bar.disk == on, set(move |c| c.bar.disk = on)));
-            v.push(Row::Pick { part: Part::Disk, sub: "", items: items.into() });
+            let items = items.map(|(label, on)| (label.to_string(), bar.disk == on, set(move |c| c.bar.disk = on)));
+            v.push(Row::Pick { part: Part::Disk, sub: String::new(), items: items.into() });
+            // Known since the island measures them.
+            let all = &st.stats.disks;
+            if all.len() > 1 {
+                let (shown, together) = (bar.drives(all, |d| d.letter), bar.drive == Bar::ALL_DRIVES);
+                let line = |to: String, label: String, on| (label, on, set(move |c| c.bar.drive = to.clone()));
+                let mut items: Vec<_> = all.iter().map(|d| line(d.letter.into(), d.name(), !together && shown.contains(d))).collect();
+                items.push(line(Bar::ALL_DRIVES.into(), tr("All together").into(), together));
+                v.push(Row::Pick { part: Part::Drive, sub: String::new(), items });
+            }
+        }
+        Island::Gpu if bar.has(i) => {
+            let items = [(tr("Load"), GpuShows::Load), (tr("Video memory"), GpuShows::Memory), (tr("Temperature"), GpuShows::Temperature)];
+            let items = items.map(|(label, on)| (label.to_string(), bar.gpu == on, set(move |c| c.bar.gpu = on)));
+            // One that was chosen may only be asleep.
+            let silent = bar.gpu == GpuShows::Temperature && bar.card.is_empty() && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
+            let sub = if silent { tr("This card does not tell its temperature") } else { "" };
+            v.push(Row::Pick { part: Part::Gpu, sub: sub.into(), items: items.into() });
+            let cards = st.cards();
+            if cards.len() > 1 || !bar.card.is_empty() {
+                let line = |to: &str, label: &str| {
+                    let to = to.to_string();
+                    (label.to_string(), bar.card == to, set(move |c| c.bar.card = to.clone()))
+                };
+                let mut items = vec![line("", tr("Automatic"))];
+                items.extend(cards.iter().map(|c| line(c, c)));
+                // Which ones there are is known since somebody looked at them.
+                if !items.iter().any(|x| x.1) {
+                    items.push(line(&bar.card, if cards.is_empty() { &bar.card } else { tr("Not connected") }));
+                }
+                v.push(Row::Pick { part: Part::Card, sub: String::new(), items });
+            }
+        }
+        Island::Network if bar.has(i) => {
+            let line = |id: &str, label: &str| {
+                let to = id.to_string();
+                (label.to_string(), bar.adapter == id, set(move |c| c.bar.adapter = to.clone()))
+            };
+            let mut items = vec![line("", tr("Automatic"))];
+            items.extend(st.adapters.iter().map(|a| line(&a.id, &a.name)));
+            // The names are known once somebody wants to choose, and before that from measuring. One that is gone stays chosen.
+            if !items.iter().any(|x| x.1) {
+                items.push(line(&bar.adapter, if st.stats.adapter.is_empty() { tr("Not connected") } else { &st.stats.adapter }));
+            }
+            v.push(Row::Pick { part: Part::Adapter, sub: String::new(), items });
+            let items = [(format!("{}{}", tr("MB"), tr("/s")), false), (tr("Mbps").to_string(), true)];
+            let items = items.map(|(label, bits)| (label, bar.bits == bits, set(move |c| c.bar.bits = bits)));
+            v.push(Row::Pick { part: Part::Speeds, sub: String::new(), items: items.into() });
         }
         // Whoever pins one sees the island come, so this is there without it too.
         Island::Tray => {
-            let sub = if bar.tray_pins.is_empty() { tr("There is nothing to see of this island until an icon is pinned") } else { "" };
+            let sub = if !bar.has_tray() { tr("There is nothing to see of this island until an icon is pinned") } else { "" };
             v.push(Row::Do { part: None, title: tr("Pin icons").into(), sub, label: tr("Choose"), act: Act::Open(What::Quick(Quick::Tray)) });
+            v.push(switch(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), bar.tray_arrow, |c| {
+                c.bar.tray_arrow ^= true;
+                if c.bar.tray_arrow {
+                    c.bar.show(Island::Tray, true);
+                }
+            }));
         }
-        Island::Ai => v.push(Row::Lead { page: Page::Ai, sub: tr("How much to show") }),
+        Island::Desktops if bar.has(i) => {
+            let items = [(tr("Dots"), Desks::Dots), (tr("Numbers"), Desks::Numbers)];
+            let items = items.map(|(label, on)| (label.to_string(), bar.desktops == on, set(move |c| c.bar.desktops = on)));
+            v.push(Row::Pick { part: Part::Desktops, sub: String::new(), items: items.into() });
+        }
+        Island::Ai => {
+            if bar.has(i) {
+                v.extend(limits(st));
+            }
+            v.push(Row::Lead { page: Page::Ai, sub: tr("Where the numbers come from") });
+        }
         Island::Github => v.push(Row::Lead { page: Page::Feeds, sub: "GitHub" }),
         Island::Music => {
             if bar.edge == Edge::Top {
@@ -171,26 +394,133 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             }
             if bar.has(i) {
                 let items = [(tr("Black"), MusicColor::Black), (tr("As the bar"), MusicColor::Bar)];
-                let items = items.map(|(label, on)| (label, bar.music_color == on, set(move |c| c.bar.music_color = on)));
-                v.push(Row::Pick { part: Part::Colour, sub: "", items: items.into() });
-                let act = set(|c| c.bar.lyrics ^= true);
-                v.push(Row::Switch { title: tr("Lyrics beside the player"), sub: tr("Sends title, artist and length of each song to lrclib.net"), on: bar.lyrics, act });
+                let items = items.map(|(label, on)| (label.to_string(), bar.music_color == on, set(move |c| c.bar.music_color = on)));
+                v.push(Row::Pick { part: Part::Colour, sub: String::new(), items: items.into() });
+                v.push(switch(tr("Lyrics beside the player"), tr("Sends title, artist and length of each song to lrclib.net"), bar.lyrics, |c| c.bar.lyrics ^= true));
+                v.extend(players(st, Part::Players));
             }
             v.push(Row::Lead { page: Page::Look, sub: tr("Colour from the album cover") });
         }
-        Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::ShowDesktop => {}
+        Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
+    }
+    // An upright bar only has room for the compact form.
+    if i.meter() && bar.has(i) && !bar.edge.upright() {
+        let items = [(tr("Full"), Meters::Full), (tr("Compact"), Meters::Compact), (tr("Only the number"), Meters::Number)];
+        let items = items.map(|(label, how)| (label.to_string(), bar.meters == how, set(move |c| c.bar.meters = how)));
+        v.push(Row::Pick { part: Part::Meters, sub: tr("Memory, processor and the like").into(), items: items.into() });
     }
     v
+}
+
+/// How the open and pinned apps look and what they do. A menu has room for a few lines of it only, so most is behind one.
+fn apps(st: &State) -> Vec<Row> {
+    let bar = &st.cfg.bar;
+    let one = |p: Part, title: &str, sub, on, f: fn(&mut Config)| Row::Switch { part: Some(p), title: title.into(), sub, on, act: set(f) };
+    let several = |label: &str, to| (label.to_string(), bar.several == to, set(move |c| c.bar.several = to));
+    let items = vec![several(tr("Next one"), Several::Next), several(tr("Show all"), Several::Show), several(tr("An icon each"), Several::Apart)];
+    let mut v = vec![Row::Pick { part: Part::Several, sub: String::new(), items }];
+    let apart = bar.several == Several::Apart;
+    if apart && !bar.edge.upright() {
+        v.push(one(Part::Several, tr("Titles next to the icons"), tr("While there is room for them"), bar.titles, |c| c.bar.titles ^= true));
+    }
+    let wheel = |label: &str, to| (label.to_string(), bar.wheel == to, set(move |c| c.bar.wheel = to));
+    v.push(Row::Pick { part: Part::Wheel, sub: String::new(), items: vec![wheel(tr("Off"), Wheel::Nothing), wheel(tr("Its windows"), Wheel::Windows), wheel(tr("Volume"), Wheel::Volume)] });
+    v.push(switch(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true));
+    if !apart {
+        let look = |label: &str, to| (label.to_string(), bar.previews == to, set(move |c| c.bar.previews = to));
+        let items = vec![look(tr("Always"), Previews::Always), look(tr("Several windows"), Previews::Several), look(tr("Off"), Previews::Never)];
+        v.push(Row::Pick { part: Part::Previews, sub: tr("While pointing at an app").into(), items });
+    }
+    v.push(one(Part::Previews, tr("Peek at windows"), tr("Shows a window while pointing at its preview, and the desktop at its button"), bar.peek, |c| c.bar.peek ^= true));
+    let value = bar.recent as f32 / Bar::RECENT_MAX as f32;
+    v.push(Row::Slide { part: Some(Part::Symbols), title: tr("Recently used apps"), value, shown: bar.recent.to_string(), slide: Slide::Recent });
+    v.push(one(Part::Symbols, tr("Recycle Bin"), tr("Behind the apps, to drop files on"), bar.recycle_bin, |c| c.bar.recycle_bin ^= true));
+    v.push(one(Part::Symbols, tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true));
+    v.push(one(Part::Symbols, tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), bar.jumps, |c| c.bar.jumps ^= true));
+    v.push(one(Part::Symbols, tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), bar.badges, |c| c.bar.badges ^= true));
+    v.extend(bar.hidden_apps.iter().map(|id| {
+        let gone = id.clone();
+        let act = set(move |c| c.bar.hidden_apps.retain(|x| *x != gone));
+        Row::Do { part: Some(Part::Hidden), title: st.app_name(id), sub: tr("Hidden from the bar"), label: tr("Show again"), act }
+    }));
+    v.push(Row::Head(part_name(Part::Icons)));
+    let value = (bar.icon_size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN);
+    v.push(Row::Slide { part: Some(Part::Icons), title: tr("App icon size"), value, shown: format!("{} px", bar.icon_size as u32), slide: Slide::IconSize });
+    v.push(one(Part::Icons, tr("Magnify icons"), "", bar.magnify, |c| c.bar.magnify ^= true));
+    if bar.magnify {
+        let value = (bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
+        v.push(Row::Slide { part: Some(Part::Icons), title: tr("How much they grow"), value, shown: percent((bar.growth * 100.0).round() as u8), slide: Slide::Growth });
+    }
+    if st.cfg.look.style == MotionStyle::Springy {
+        v.push(one(Part::Icons, tr("Let icons hop"), tr("On a click, while an app starts and when it wants attention"), bar.hop, |c| c.bar.hop ^= true));
+    }
+    v.push(one(Part::Icons, tr("Round off square icons"), "", bar.round_icons, |c| c.bar.round_icons ^= true));
+    let mark = |label: &str, to| (label.to_string(), bar.marks == to, set(move |c| c.bar.marks = to));
+    v.push(Row::Pick { part: Part::Marks, sub: String::new(), items: vec![mark(tr("Dots"), Marks::Dots), mark(tr("Lines"), Marks::Lines), mark(tr("Off"), Marks::None)] });
+    v
+}
+
+/// How much of the AI limits stands on their island. It is a matter of the page about them as well.
+pub fn limits(st: &State) -> [Row; 2] {
+    let ai = &st.cfg.ai;
+    let ways =
+        [(tr("Only rings"), Detail::Rings), (tr("A ring for each account"), Detail::Apart), (tr("Numbers"), Detail::Numbers), (tr("Symbols too"), Detail::Marks), (tr("Names too"), Detail::Names)];
+    let items = ways.map(|(label, how)| (label.to_string(), ai.detail == how, set(move |c| c.ai.detail = how)));
+    let both = switch(tr("Session and week together"), tr("Each account has a ring of its own, the session around the week"), ai.both, |c| c.ai.both ^= true);
+    [Row::Pick { part: Part::Limits, sub: tr("A click always shows everything").into(), items: items.into() }, both]
+}
+
+/// Behind which other choices one stands in the menu, where there is no room for it.
+pub fn within(p: Part) -> Option<Part> {
+    (p == Part::Marks).then_some(Part::Icons)
+}
+
+/// What the button of Start looks like. It stands on the island of the apps, and is a matter of Start as well.
+pub fn start_button(st: &State) -> Row {
+    let (now, win) = (st.cfg.bar.start_button, st.cfg.general.win_key);
+    let look = |label: &str, to: StartButton| (label.to_string(), now == to, set(move |c| c.bar.start_button = to));
+    let mut items = vec![look(smooth_core::APP, StartButton::Smooth), look(tr("Squares"), StartButton::Squares)];
+    // Choosing it again is the way to another one.
+    items.push((tr("Picture…").into(), now == StartButton::Picture, Act::ChooseIcon(super::bar::START.into())));
+    if win {
+        items.push(look(tr("No button"), StartButton::Hidden));
+    }
+    let sub = if now == StartButton::Hidden && win { tr("The Windows key still opens Start") } else { "" };
+    Row::Pick { part: Part::StartButton, sub: sub.into(), items }
 }
 
 /// What a choice that opens by itself is called.
 pub fn part_name(p: Part) -> &'static str {
     match p {
+        Part::Place => tr("Place on the screen"),
         Part::Rest => tr("When not in use"),
         Part::Colour => tr("Colour"),
+        Part::Symbols => tr("What it shows"),
+        Part::Battery => tr("Battery percentage"),
+        Part::Date => tr("Date"),
+        Part::Click => tr("A click on the clock opens"),
+        Part::Keyboard => tr("Keyboard language"),
+        Part::AtRest => tr("The pill at rest"),
+        Part::StartButton => tr("Start button"),
+        Part::Music => tr("Music"),
+        Part::Players => tr("Music players"),
+        Part::Meters => tr("Meters"),
+        Part::Limits => tr("How much to show"),
         Part::Disk => tr("On the disk island"),
+        Part::Card => tr("Card to show"),
+        Part::Drive => tr("Drive"),
+        Part::Gpu => tr("On the graphics card island"),
+        Part::Adapter => tr("Network adapter"),
+        Part::Speeds => tr("Speeds"),
+        Part::Desktops => tr("On the desktops island"),
         Part::OpenApps => tr("Open apps"),
+        Part::Several => tr("Several windows of an app"),
+        Part::Wheel => tr("Scrolling over an app"),
+        Part::Previews => tr("Window previews"),
+        Part::Icons => tr("Icons of the apps"),
+        Part::Marks => tr("Marks under open apps"),
         Part::Hidden => tr("Hidden from the bar"),
+        Part::Always => tr("Always show"),
     }
 }
 
@@ -206,7 +536,21 @@ pub mod tests {
             let mut st = fresh();
             let bar = &mut st.cfg.bar;
             (bar.edge, bar.all_screens, bar.hidden_apps) = (edge, true, vec!["a".into(), "b".into()]);
-            Island::ALL.iter().for_each(|i| bar.put(*i, on));
+            Island::ALL.iter().for_each(|i| bar.show(*i, on));
+            if edge == Edge::Top {
+                bar.several = Several::Apart;
+            }
+            // One of them is open, one is not, and one was never chosen.
+            bar.always_show = vec!["c".into(), "d".into()];
+            st.left_out = vec![("d".into(), Aside::Asked), ("e".into(), Aside::ClickThrough)];
+            st.cfg.weather.town = Some(smooth_core::feeds::Town { name: "Lisbon".into(), region: String::new(), lat: 38.7, lon: -9.1 });
+            st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
+            st.net.bluetooth = Some(true);
+            st.bright = Some(70);
+            st.cfg.pill.quiet = vec!["browser".into()];
+            st.stats.disks = ['C', 'D'].map(|letter| smooth_platform::stats::Disk { letter, ..Default::default() }).into();
+            st.stats.gpus = ["One", "Two"].map(|name| smooth_platform::stats::Gpu { name: name.into(), ..Default::default() }).into();
+            st.adapters = vec![smooth_platform::stats::Adapter { id: "1".into(), name: "VPN".into() }];
             v.push(st);
         }
         v
@@ -225,7 +569,7 @@ pub mod tests {
         let of = |r: &'a Row| match r {
             Row::There { act, .. } | Row::Switch { act, .. } | Row::Do { act, .. } => vec![act],
             Row::Pick { items, .. } => items.iter().map(|i| &i.2).collect(),
-            Row::Slide { .. } | Row::Lead { .. } | Row::Note(_) => vec![],
+            Row::Slide { .. } | Row::Lead { .. } | Row::Write { .. } | Row::Note(_) | Row::Head(_) => vec![],
         };
         rows.iter().flat_map(of).collect()
     }
@@ -259,13 +603,13 @@ pub mod tests {
     fn every_choice_of_a_rest_can_be_made_and_taken_back() {
         let mut st = cases().remove(0);
         for &i in Island::ALL {
-            let count = rests(i).len();
+            let count = rests(&st.cfg.bar, i).len();
             assert_eq!(count, if has_summary(i) { 4 } else { 3 }, "{i:?}");
             let items = |st: &State| rows(st, i).into_iter().find_map(|r| if let Row::Pick { part: Part::Rest, items, .. } = r { Some(items) } else { None }).unwrap();
             for n in (0..count).rev() {
                 let Act::Set(f) = &items(&st)[n].2 else { panic!("{i:?}") };
                 f(&mut st.cfg);
-                assert_eq!(st.cfg.bar.rest_of(i), rests(i)[n].0);
+                assert_eq!(st.cfg.bar.rest_of(i), rests(&st.cfg.bar, i)[n].0);
                 assert!(items(&st).iter().enumerate().all(|(k, x)| x.1 == (k == n)), "{i:?} {n}");
             }
         }
@@ -274,27 +618,74 @@ pub mod tests {
     /// The page of the bar had all of these before.
     #[test]
     fn no_choice_has_got_lost() {
-        let st = cases().remove(0);
-        let all: Vec<Row> = Island::ALL.iter().flat_map(|i| rows(&st, *i)).collect();
-        let made = after(&st.cfg, acts(&all).into_iter());
-        type Get = fn(&Bar) -> String;
-        let old: [(&str, Get); 11] = [
-            ("colour of the music", |b| format!("{:?}", b.music_color)),
-            ("music at the top", |b| format!("{}", b.music_top)),
-            ("lyrics", |b| format!("{}", b.lyrics)),
-            ("open apps", |b| format!("{:?}", b.apps_on)),
-            ("disk", |b| format!("{:?}", b.disk)),
-            ("middle-click", |b| format!("{}", b.middle_click_closes)),
-            ("magnify", |b| format!("{}", b.magnify)),
-            ("names", |b| format!("{}", b.labels)),
-            ("hidden apps", |b| format!("{:?}", b.hidden_apps)),
-            ("rest", |b| format!("{:?}", b.rest)),
-            ("islands", |b| format!("{:?}", b.order)),
+        // The music is on an island of its own in the first, and in the pill in the last.
+        let cases = cases();
+        let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
+        let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
+        type Get = fn(&Config) -> String;
+        let old: [(&str, Get); 54] = [
+            ("meters", |c| format!("{:?}", c.bar.meters)),
+            ("limits", |c| format!("{:?}", c.ai.detail)),
+            ("both limits", |c| format!("{}", c.ai.both)),
+            ("drive", |c| c.bar.drive.clone()),
+            ("adapter", |c| c.bar.adapter.clone()),
+            ("bits", |c| format!("{}", c.bar.bits)),
+            ("which graphics card", |c| c.bar.card.clone()),
+            ("graphics card", |c| format!("{:?}", c.bar.gpu)),
+            ("recycle bin", |c| format!("{}", c.bar.recycle_bin)),
+            ("start button", |c| format!("{:?}", c.bar.start_button)),
+            ("menus of the apps", |c| format!("{}", c.bar.jumps)),
+            ("badges", |c| format!("{}", c.bar.badges)),
+            ("several windows", |c| format!("{:?}", c.bar.several)),
+            ("titles", |c| format!("{}", c.bar.titles)),
+            ("wheel over an app", |c| format!("{:?}", c.bar.wheel)),
+            ("previews", |c| format!("{:?}", c.bar.previews)),
+            ("marks", |c| format!("{:?}", c.bar.marks)),
+            ("hop", |c| format!("{}", c.bar.hop)),
+            ("round icons", |c| format!("{}", c.bar.round_icons)),
+            ("arrow of the tray", |c| format!("{}", c.bar.tray_arrow)),
+            ("new songs", |c| format!("{}", c.home.new_songs)),
+            ("colour of the music", |c| format!("{:?}", c.bar.music_color)),
+            ("music at the top", |c| format!("{}", c.bar.music_top)),
+            ("lyrics", |c| format!("{}", c.bar.lyrics)),
+            ("open apps", |c| format!("{:?}", c.bar.apps_on)),
+            ("disk", |c| format!("{:?}", c.bar.disk)),
+            ("desktops", |c| format!("{:?}", c.bar.desktops)),
+            ("middle-click", |c| format!("{}", c.bar.middle_click_closes)),
+            ("magnify", |c| format!("{}", c.bar.magnify)),
+            ("names", |c| format!("{}", c.bar.labels)),
+            ("hidden apps", |c| format!("{:?}", c.bar.hidden_apps)),
+            ("windows shown whole", |c| format!("{}", c.bar.peek)),
+            ("windows left out", |c| format!("{:?}", c.bar.always_show)),
+            ("rest", |c| format!("{:?}", c.bar.rest)),
+            ("islands", |c| format!("{:?}", c.bar.listed())),
+            ("rows", |c| format!("{:?}{:?}{:?}", c.bar.left, c.bar.order, c.bar.right)),
+            ("symbols", |c| format!("{:?}", c.status.hidden)),
+            ("percentage", |c| format!("{:?}", c.status.battery_percent)),
+            ("rings", |c| format!("{}", c.status.devices)),
+            ("seconds", |c| format!("{}", c.status.seconds)),
+            ("date", |c| format!("{:?}", c.status.date)),
+            ("click on the clock", |c| format!("{}", c.status.calendar)),
+            ("two lines", |c| format!("{}", c.status.two_lines)),
+            ("keyboard", |c| format!("{:?}", c.status.keyboard)),
+            ("the pill at rest", |c| format!("{:?}", c.pill.at_rest)),
+            ("brightness", |c| format!("{}", c.pill.brightness)),
+            ("music in the pill", |c| format!("{}", c.pill.music)),
+            ("players left out", |c| format!("{:?}", c.pill.quiet)),
+            ("keys", |c| format!("{}", c.pill.keys)),
+            ("progress", |c| format!("{}", c.pill.progress)),
+            ("the player", |c| format!("{}", c.pill.player)),
+            ("lyrics in the pill", |c| format!("{}", c.pill.lyrics)),
+            ("small changes", |c| format!("{}", c.pill.changes)),
+            ("keyboard in the pill", |c| format!("{}", c.status.keyboard_pill)),
         ];
         for (name, get) in old {
-            assert!(made.iter().any(|c| get(&c.bar) != get(&st.cfg.bar)), "{name}");
+            assert!(made.iter().any(|(st, c)| get(c) != get(&st.cfg)), "{name}");
         }
-        assert!(all.iter().any(|r| matches!(r, Row::Slide { slide: Slide::IconSize, .. })));
+        let all = &all[0].1;
+        for s in [Slide::IconSize, Slide::Growth, Slide::Recent] {
+            assert!(all.iter().any(|r| matches!(r, Row::Slide { slide, .. } if *slide == s)));
+        }
         assert!(all.iter().any(|r| matches!(r, Row::Do { act: Act::Open(What::Quick(Quick::Tray)), .. })));
     }
 }

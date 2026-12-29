@@ -6,6 +6,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Premultiplied BGRA.
@@ -77,20 +78,19 @@ impl Pixels {
 pub(crate) fn wic() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
-/// The most pixels a picture may have in memory, 134 million. At four bytes each that is half a gigabyte, and while a
-/// picture is turned it is there twice. A file of a few bytes can claim to be any size.
-const LIMIT: u64 = 1 << 27;
+/// The most pixels one picture may have, which is half a gigabyte. A file of a few bytes can claim to be any size.
+const MOST_PIXELS: u64 = 128 << 20;
 pub(crate) fn fits(w: u32, h: u32) -> bool {
-    w as u64 * h as u64 <= LIMIT
+    w as u64 * h as u64 <= MOST_PIXELS
 }
-/// Memory for a picture. One that is too large is an error and not the end of the program.
-fn room(n: usize) -> Result<Vec<u8>> {
-    let mut v = vec![];
-    // WIC cannot copy more at once.
-    if n > u32::MAX as usize || v.try_reserve_exact(n).is_err() {
+/// Room for so many pixels, or an error where the program would otherwise end.
+fn room(w: u32, h: u32) -> Result<Vec<u8>> {
+    let mut b = vec![];
+    if !fits(w, h) || b.try_reserve_exact(w as usize * h as usize * 4).is_err() {
         return Err(E_OUTOFMEMORY.into());
     }
-    Ok(v)
+    b.resize(w as usize * h as usize * 4, 0);
+    Ok(b)
 }
 fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<Pixels> {
     unsafe {
@@ -107,14 +107,9 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
             s.Initialize(&src, w, h, WICBitmapInterpolationModeFant)?;
             src = s.cast()?;
         }
-        if !fits(w, h) {
-            return Err(E_OUTOFMEMORY.into());
-        }
+        let mut bgra = room(w, h)?;
         let c = f.CreateFormatConverter()?;
         c.Initialize(&src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let n = w as usize * h as usize * 4;
-        let mut bgra = room(n)?;
-        bgra.resize(n, 0u8);
         c.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
         Ok(Pixels { w, h, bgra })
     }
@@ -206,11 +201,10 @@ fn turn(p: Pixels, orientation: u16) -> Result<Pixels> {
     };
     let (nw, nh) = if orientation > 4 { (h, w) } else { (w, h) };
     let old = p.bgra.as_chunks::<4>().0;
-    let mut bgra = room(p.bgra.len())?;
-    for r in 0..nh as isize {
-        for c in 0..nw as isize {
-            bgra.extend(old[(from as isize + r * y + c * x) as usize]);
-        }
+    let mut bgra = room(nw as u32, nh as u32)?;
+    for (i, q) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (r, c) = ((i / nw) as isize, (i % nw) as isize);
+        *q = old[(from as isize + r * y + c * x) as usize];
     }
     Ok(Pixels { w: nw as u32, h: nh as u32, bgra })
 }
@@ -240,15 +234,33 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
     }
 }
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
-    encode(&wic()?, path, p, true, None)
+    Ok(std::fs::write(path, png(p)?)?)
+}
+/// As a PNG file has it.
+pub fn png(p: &Pixels) -> Result<Vec<u8>> {
+    unsafe {
+        let s = SHCreateMemStream(None).ok_or(Error::from(E_OUTOFMEMORY))?;
+        encode(&wic()?, &s, p, true, None)?;
+        let mut n = 0;
+        s.Seek(0, STREAM_SEEK_END, Some(&mut n))?;
+        s.Seek(0, STREAM_SEEK_SET, None)?;
+        let mut out = vec![0; n as usize];
+        s.Read(out.as_mut_ptr() as _, n as u32, None).ok()?;
+        Ok(out)
+    }
 }
 /// As PNG or as JPG, over the file that is there.
-pub(crate) fn encode(f: &IWICImagingFactory, path: &std::path::Path, p: &Pixels, png: bool, profile: Option<IWICColorContext>) -> Result<()> {
+pub(crate) fn encode_file(f: &IWICImagingFactory, path: &std::path::Path, p: &Pixels, png: bool, profile: Option<IWICColorContext>) -> Result<()> {
     unsafe {
         let s = f.CreateStream()?;
         s.InitializeFromFilename(&crate::util::wide(path), GENERIC_WRITE.0)?;
+        encode(f, &s, p, png, profile)
+    }
+}
+fn encode(f: &IWICImagingFactory, s: &IStream, p: &Pixels, png: bool, profile: Option<IWICColorContext>) -> Result<()> {
+    unsafe {
         let e = f.CreateEncoder(if png { &GUID_ContainerFormatPng } else { &GUID_ContainerFormatJpeg }, std::ptr::null())?;
-        e.Initialize(&s, WICBitmapEncoderNoCache)?;
+        e.Initialize(s, WICBitmapEncoderNoCache)?;
         let mut fr = None;
         e.CreateNewFrame(&mut fr, std::ptr::null_mut())?;
         let fr = fr.ok_or(Error::from(E_FAIL))?;
@@ -323,7 +335,71 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
         Some(p)
     }
 }
+fn exchange(p: &Pixels) -> Pixels {
+    let mut out = p.clone();
+    for q in out.bgra.as_chunks_mut::<4>().0 {
+        let (most, least) = (q[0].max(q[1]).max(q[2]) as i32, q[0].min(q[1]).min(q[2]) as i32);
+        let a = (q[3] as i32).max(most);
+        for c in &mut q[..3] {
+            *c = (*c as i32 + a - most - least) as u8;
+        }
+    }
+    out
+}
+/// An icon drawn in black for a light taskbar, with light and dark exchanged; `None` for any other. Colours stay.
+pub fn for_dark(p: &Pixels) -> Option<Pixels> {
+    let (mut all, mut dark, mut light, mut seen) = (0u32, 0, 0, 0);
+    for q in p.bgra.as_chunks::<4>().0 {
+        let (a, most, least) = (q[3] as u32, q[0].max(q[1]).max(q[2]) as u32, q[0].min(q[1]).min(q[2]) as u32);
+        all += a;
+        dark += if most * 3 < a { a } else { 0 };
+        light += if least * 5 > a * 3 { a } else { 0 };
+        seen += if most * 5 > a * 2 { a } else { 0 };
+    }
+    // White on black can be seen already, and so can colours on a black tile. A tile fills most of the square.
+    let tile = all / 255 * 10 > p.w * p.h * 7 && seen * 20 > all;
+    if dark * 2 < all || light * 10 > all || tile || all == 0 {
+        return None;
+    }
+    Some(exchange(p))
+}
+/// An icon drawn in white for a dark taskbar, with light and dark exchanged; `None` for any other. Colours stay.
+pub fn for_light(p: &Pixels) -> Option<Pixels> {
+    let (mut all, mut dark, mut light, mut colored) = (0u32, 0, 0, 0);
+    for q in p.bgra.as_chunks::<4>().0 {
+        let (a, most, least) = (q[3] as u32, q[0].max(q[1]).max(q[2]) as u32, q[0].min(q[1]).min(q[2]) as u32);
+        all += a;
+        dark += if most * 3 < a { a } else { 0 };
+        light += if least * 5 > a * 3 { a } else { 0 };
+        colored += if (most - least) * 6 > a { a } else { 0 };
+    }
+    // Dark on white can be seen already, and so can colours on a white tile. A tile fills most of the square.
+    let tile = all / 255 * 10 > p.w * p.h * 7 && (dark + colored) * 20 > all;
+    if light * 2 < all || dark * 10 > all || colored * 5 > all * 2 || tile || all == 0 {
+        return None;
+    }
+    Some(exchange(p))
+}
 /// Trim transparent margins, so icons from different sources end up the same size.
+/// Take the corners off a picture that fills its square. One with a shape of its own stays as it is.
+pub fn round_off(mut p: Pixels) -> Pixels {
+    let (w, h) = (p.w as usize, p.h as usize);
+    let full = |x: usize, y: usize| p.bgra.get((y * w + x) * 4 + 3).is_some_and(|a| *a > 250);
+    if w == 0 || h == 0 || ![(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].iter().all(|c| full(c.0, c.1)) {
+        return p;
+    }
+    let r = w.min(h) as f32 * 0.22;
+    for (i, q) in p.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        // How far it is inside the corner next to it.
+        let deep = |at: usize, size: usize| r - (at as f32 + 0.5).min(size as f32 - at as f32 - 0.5);
+        let (x, y) = (deep(i % w, w), deep(i / w, h));
+        if x > 0.0 && y > 0.0 {
+            let part = (r - x.hypot(y) + 0.5).clamp(0.0, 1.0);
+            q.iter_mut().for_each(|v| *v = (*v as f32 * part).round() as u8);
+        }
+    }
+    p
+}
 pub fn trim(p: Pixels) -> Pixels {
     let (w, h) = (p.w as usize, p.h as usize);
     let on = |x: usize, y: usize| p.bgra[(y * w + x) * 4 + 3] > 12;
@@ -358,80 +434,20 @@ pub fn trim(p: Pixels) -> Pixels {
     Pixels { w: s as u32, h: s as u32, bgra: out }
 }
 
-/// Flip a monochrome tray icon when its tone clashes with the glass (`dark` = dark glass).
-/// Keeps coloured pixels (e.g. notification badges) and filled coloured tiles untouched.
-pub fn adapt_tray_contrast(p: &Pixels, dark: bool) -> Pixels {
-    let (w, h) = (p.w as usize, p.h as usize);
-    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
-    let (mut total_w, mut colored_w, mut dark_w, mut light_w) = (0u64, 0u64, 0u64, 0u64);
-    for (idx, q) in p.bgra.as_chunks::<4>().0.iter().enumerate() {
-        let a = q[3];
-        if a < 24 {
-            continue;
-        }
-        let (x, y) = (idx % w, idx / w);
-        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
-        let au = a as u32;
-        let b8 = ((q[0] as u32 * 255 + au / 2) / au).min(255);
-        let g8 = ((q[1] as u32 * 255 + au / 2) / au).min(255);
-        let r8 = ((q[2] as u32 * 255 + au / 2) / au).min(255);
-        let chroma = r8.max(g8).max(b8) - r8.min(g8).min(b8);
-        let luma = (77 * r8 + 150 * g8 + 29 * b8) >> 8;
-        let wt = a as u64;
-        total_w += wt;
-        if chroma >= 40 {
-            colored_w += wt;
-        } else if luma <= 96 {
-            dark_w += wt;
-        } else if luma >= 180 {
-            light_w += wt;
-        }
-    }
-    if total_w == 0 || x1 <= x0 || y1 <= y0 {
-        return p.clone();
-    }
-    let bbox_area = (x1 - x0) as u64 * (y1 - y0) as u64 * 255;
-    let bbox_fill = total_w as f64 / bbox_area as f64;
-    let colored = colored_w as f64 / total_w as f64;
-    let (dominant, opposite) = if dark { (dark_w as f64 / total_w as f64, light_w as f64 / total_w as f64) } else { (light_w as f64 / total_w as f64, dark_w as f64 / total_w as f64) };
-    let is_colored_tile = bbox_fill >= 0.70 && (colored + opposite) >= 0.06;
-    let should_flip = dominant >= 0.58 && opposite < 0.08 && colored < 0.40 && !is_colored_tile;
-    if !should_flip {
-        return p.clone();
-    }
-    let mut bgra = Vec::with_capacity(p.bgra.len());
-    for q in p.bgra.as_chunks::<4>().0 {
-        let a = q[3];
-        if a == 0 {
-            bgra.extend_from_slice(&[0, 0, 0, 0]);
-            continue;
-        }
-        let au = a as u32;
-        let b8 = ((q[0] as u32 * 255 + au / 2) / au).min(255);
-        let g8 = ((q[1] as u32 * 255 + au / 2) / au).min(255);
-        let r8 = ((q[2] as u32 * 255 + au / 2) / au).min(255);
-        let chroma = r8.max(g8).max(b8) - r8.min(g8).min(b8);
-        let t = if chroma <= 24 {
-            255u32
-        } else if chroma >= 56 {
-            0u32
-        } else {
-            (56 - chroma) * 255 / 32
-        };
-        for c8 in [b8, g8, r8] {
-            let c_inv = 255 - c8;
-            let c_new = (c8 * (255 - t) + c_inv * t + 127) / 255;
-            let c_pre = ((c_new * au + 127) / 255).min(au) as u8;
-            bgra.push(c_pre);
-        }
-        bgra.push(a);
-    }
-    Pixels { w: p.w, h: p.h, bgra }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_full_squares_lose_their_corners() {
+        let alpha = |p: &Pixels, x: usize, y: usize| p.bgra[(y * 32 + x) * 4 + 3];
+        let square = || Pixels { w: 32, h: 32, bgra: vec![255; 32 * 32 * 4] };
+        let p = round_off(square());
+        assert_eq!([(0, 0), (31, 0), (0, 31), (31, 31)].map(|(x, y)| alpha(&p, x, y)), [0; 4]);
+        assert_eq!([(16, 0), (0, 16), (31, 16), (16, 31), (3, 3)].map(|(x, y)| alpha(&p, x, y)), [255; 5]);
+        let mut shaped = square();
+        shaped.bgra[3] = 0;
+        assert_eq!(alpha(&round_off(shaped), 31, 0), 255);
+    }
     #[test]
     fn trimming_keeps_the_drawing() {
         let mut p = Pixels { w: 32, h: 32, bgra: vec![0; 32 * 32 * 4] };
@@ -443,22 +459,6 @@ mod tests {
         let t = trim(p);
         assert_eq!((t.w, t.h), (16, 16));
         assert_eq!(t.bgra.as_chunks::<4>().0.iter().filter(|q| q[3] == 255).count(), 8 * 16);
-    }
-    #[test]
-    fn a_photo_is_turned_the_way_it_was_held() {
-        let of = |w: u32, s: &[u8]| Pixels { w, h: s.len() as u32 / w, bgra: s.iter().flat_map(|v| [*v; 4]).collect() };
-        // The same letter, stored in the eight ways a camera can be held.
-        let upright = of(2, b"abcdef");
-        for (o, w, s) in [(1, 2, b"abcdef"), (2, 2, b"badcfe"), (3, 2, b"fedcba"), (4, 2, b"efcdab"), (5, 3, b"acebdf"), (6, 3, b"bdface"), (7, 3, b"fdbeca"), (8, 3, b"ecafdb")] {
-            assert!(turn(of(w, s), o).unwrap() == upright, "{o}");
-        }
-        assert!(turn(upright.clone(), 77).unwrap() == upright);
-    }
-    #[test]
-    fn a_picture_without_room_for_it_is_an_error() {
-        // Ending the program over it would end the whole interface.
-        assert!(room(1 << 40).is_err() && room(usize::MAX / 2).is_err());
-        assert_eq!(room(8).unwrap().capacity(), 8);
     }
     /// A picture of a few bytes that says it is this big, and has nothing in it.
     fn claims(w: u32, h: u32) -> Vec<u8> {
@@ -475,11 +475,32 @@ mod tests {
     }
     #[test]
     fn a_small_file_cannot_ask_for_all_the_memory() {
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        assert_eq!(decode(&claims(300, 200), 0).map(|p| (p.w, p.h, p.bgra.len())).unwrap(), (300, 200, 240_000));
-        for (w, h) in [(12_000, 12_000), (34_000, 32_000)] {
-            assert!(decode(&claims(w, h), 0).is_err(), "{w}x{h}");
+        std::thread::spawn(|| {
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
+            assert_eq!(decode(&claims(300, 200), 0).map(|p| (p.w, p.h, p.bgra.len())).unwrap(), (300, 200, 240_000));
+            // The first was 1.6 GB, the second more than CopyPixels can be told.
+            for (w, h) in [(20_000, 20_000), (34_000, 32_000)] {
+                assert!(decode(&claims(w, h), 0).is_err(), "{w}x{h}");
+            }
+        })
+        .join()
+        .unwrap();
+    }
+    #[test]
+    fn a_photo_is_turned_the_way_it_was_held() {
+        let of = |w: u32, s: &[u8]| Pixels { w, h: s.len() as u32 / w, bgra: s.iter().flat_map(|v| [*v; 4]).collect() };
+        // The same letter, stored in the eight ways a camera can be held.
+        let upright = of(2, b"abcdef");
+        for (o, w, s) in [(1, 2, b"abcdef"), (2, 2, b"badcfe"), (3, 2, b"fedcba"), (4, 2, b"efcdab"), (5, 3, b"acebdf"), (6, 3, b"bdface"), (7, 3, b"fdbeca"), (8, 3, b"ecafdb")] {
+            assert!(turn(of(w, s), o).unwrap() == upright, "{o}");
         }
+        assert!(turn(upright.clone(), 77).unwrap() == upright);
+    }
+    #[test]
+    fn a_picture_without_room_for_it_is_an_error() {
+        // Ending the program over it would end the whole interface.
+        assert!(room(u32::MAX, u32::MAX).is_err() && room(20_000, 20_000).is_err());
+        assert_eq!(room(2, 1).unwrap().len(), 8);
         // Three large screens next to each other are nothing unusual.
         assert!(fits(3 * 7680, 4320) && !fits(u32::MAX, u32::MAX));
     }
@@ -511,7 +532,7 @@ mod tests {
             c.InitializeFromFilename(w!(r"C:\Windows\System32\spool\drivers\color\sRGB Color Space Profile.icm")).unwrap();
             for png in [true, false] {
                 let at = std::env::temp_dir().join(format!("smooth-{}-{png}", std::process::id()));
-                encode(&f, &at, &Pixels { w: 2, h: 2, bgra: vec![255; 16] }, png, Some(c.clone())).unwrap();
+                encode_file(&f, &at, &Pixels { w: 2, h: 2, bgra: vec![255; 16] }, png, Some(c.clone())).unwrap();
                 let found = profile(&f, &largest(&open(&f, &at.to_string_lossy()).unwrap()).unwrap());
                 let _ = std::fs::remove_file(at);
                 assert!(found.is_some());
@@ -519,100 +540,41 @@ mod tests {
         }
     }
     #[test]
+    fn black_icons_turn_light_and_others_stay() {
+        let icon = |v: &[[u8; 4]]| Pixels { w: v.len() as u32, h: 1, bgra: v.concat() };
+        let (black, red, white, clear) = ([0, 0, 0, 255], [0, 0, 255, 255], [255; 4], [0; 4]);
+        let lit = for_dark(&icon(&[black, black, black, red, clear, clear, [0, 0, 0, 100], [20, 20, 20, 255]])).unwrap();
+        assert_eq!(lit.bgra.as_chunks::<4>().0, [white, white, white, red, clear, clear, [100; 4], [235, 235, 235, 255]]);
+        assert!(for_dark(&icon(&[black, black, white])).is_none(), "a white drawing on black");
+        assert!(for_dark(&icon(&[red, [255, 120, 0, 255], black])).is_none());
+        assert!(for_dark(&icon(&[black, black, black, red])).is_none(), "a coloured drawing on a black tile");
+        assert!(for_dark(&icon(&[clear, clear])).is_none() && for_dark(&icon(&[])).is_none());
+    }
+    #[test]
+    fn white_icons_turn_dark_and_others_stay() {
+        let icon = |v: &[[u8; 4]]| Pixels { w: v.len() as u32, h: 1, bgra: v.concat() };
+        let (black, red, white, clear) = ([0, 0, 0, 255], [0, 0, 255, 255], [255; 4], [0; 4]);
+        let dim = for_light(&icon(&[white, white, white, red, clear, clear, [100; 4], [235, 235, 235, 255]])).unwrap();
+        assert_eq!(dim.bgra.as_chunks::<4>().0, [black, black, black, red, clear, clear, [0, 0, 0, 100], [20, 20, 20, 255]]);
+        assert!(for_light(&icon(&[white, white, black])).is_none(), "a black drawing on white");
+        assert!(for_light(&icon(&[red, [255, 120, 0, 255], white])).is_none());
+        assert!(for_light(&icon(&[white, white, white, red])).is_none(), "a coloured drawing on a white tile");
+        assert!(for_light(&icon(&[clear, clear])).is_none() && for_light(&icon(&[])).is_none());
+        // A filled white rounded-square tile with a coloured centre stays untouched.
+        let mut tile = Pixels { w: 16, h: 16, bgra: vec![0; 16 * 16 * 4] };
+        for y in 1..15 {
+            for x in 1..15 {
+                let c = if (6..10).contains(&x) && (6..10).contains(&y) { [244, 133, 66, 255] } else { [250, 250, 250, 255] };
+                tile.bgra[(y * 16 + x) * 4..][..4].copy_from_slice(&c);
+            }
+        }
+        assert!(for_light(&tile).is_none(), "a white app tile with a coloured logo");
+    }
+    #[test]
     fn blur_keeps_brightness() {
         let mut p = Pixels { w: 40, h: 20, bgra: vec![100; 40 * 20 * 4] };
         p.blur(6);
         assert!(p.bgra.iter().all(|v| *v == 100));
         assert_eq!(p.shrink(4, 4).bgra, vec![100; 64]);
-    }
-    fn canvas(w: u32, h: u32) -> Pixels {
-        Pixels { w, h, bgra: vec![0; (w * h * 4) as usize] }
-    }
-    fn put(p: &mut Pixels, x: u32, y: u32, r: u8, g: u8, b: u8, a: u8) {
-        let i = ((y * p.w + x) * 4) as usize;
-        let pre = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
-        p.bgra[i..i + 4].copy_from_slice(&[pre(b), pre(g), pre(r), a]);
-    }
-    fn get(p: &Pixels, x: u32, y: u32) -> [u8; 4] {
-        let i = ((y * p.w + x) * 4) as usize;
-        p.bgra[i..i + 4].try_into().unwrap()
-    }
-    fn cross(r: u8, g: u8, b: u8) -> Pixels {
-        let mut p = canvas(16, 16);
-        for i in 3..13 {
-            for d in 7..9 {
-                put(&mut p, i, d, r, g, b, 255);
-                put(&mut p, d, i, r, g, b, 255);
-            }
-        }
-        p
-    }
-    #[test]
-    fn white_glyph_inverts_only_on_light_glass() {
-        let mut p = cross(255, 255, 255);
-        put(&mut p, 3, 7, 255, 255, 255, 128);
-        let on_light = adapt_tray_contrast(&p, false);
-        let on_dark = adapt_tray_contrast(&p, true);
-        assert_eq!(get(&on_light, 7, 7), [0, 0, 0, 255]);
-        assert_eq!(get(&on_light, 3, 7), [0, 0, 0, 128]);
-        assert_eq!(on_dark, p);
-        assert!(on_light.bgra.as_chunks::<4>().0.iter().all(|q| q[0] <= q[3] && q[1] <= q[3] && q[2] <= q[3]));
-    }
-    #[test]
-    fn black_glyph_inverts_only_on_dark_glass() {
-        let p = cross(0, 0, 0);
-        assert_eq!(get(&adapt_tray_contrast(&p, true), 7, 7), [255, 255, 255, 255]);
-        assert_eq!(adapt_tray_contrast(&p, false), p);
-    }
-    #[test]
-    fn monochrome_glyph_with_red_badge_preserves_badge_color() {
-        for (base, dark) in [(255u8, false), (0u8, true)] {
-            let mut p = cross(base, base, base);
-            for y in 11..13 {
-                for x in 11..13 {
-                    put(&mut p, x, y, 235, 64, 52, 255);
-                }
-            }
-            let out = adapt_tray_contrast(&p, dark);
-            let want = 255 - base;
-            assert_eq!(get(&out, 7, 7), [want, want, want, 255]);
-            assert_eq!(get(&out, 11, 11), [52, 64, 235, 255]);
-        }
-    }
-    #[test]
-    fn colored_tile_and_multicolor_icons_stay_untouched() {
-        // White rounded-square style tile with a coloured centre.
-        let mut white_tile = canvas(16, 16);
-        for y in 1..15 {
-            for x in 1..15 {
-                put(&mut white_tile, x, y, 250, 250, 250, 255);
-            }
-        }
-        for y in 6..10 {
-            for x in 6..10 {
-                put(&mut white_tile, x, y, 66, 133, 244, 255);
-            }
-        }
-        assert_eq!(adapt_tray_contrast(&white_tile, false), white_tile);
-        assert_eq!(adapt_tray_contrast(&white_tile, true), white_tile);
-
-        // Dark tile with white and orange glyph.
-        let mut dark_tile = canvas(16, 16);
-        for y in 1..15 {
-            for x in 1..15 {
-                put(&mut dark_tile, x, y, 24, 28, 34, 255);
-            }
-        }
-        for y in 4..12 {
-            put(&mut dark_tile, 5, y, 255, 255, 255, 255);
-            put(&mut dark_tile, 10, y, 255, 140, 40, 255);
-        }
-        assert_eq!(adapt_tray_contrast(&dark_tile, false), dark_tile);
-        assert_eq!(adapt_tray_contrast(&dark_tile, true), dark_tile);
-
-        // Pure coloured icon.
-        let green = cross(46, 204, 113);
-        assert_eq!(adapt_tray_contrast(&green, false), green);
-        assert_eq!(adapt_tray_contrast(&green, true), green);
     }
 }
