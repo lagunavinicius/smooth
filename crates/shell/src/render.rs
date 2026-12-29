@@ -38,9 +38,10 @@ use windows::Win32::System::WinRT::*;
 
 mod edit;
 
-/// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [many] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080] [open=home]`
+/// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [many] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080] [open=home] [lines=960,540]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
-/// be open beside the whole bar, or what its pill tells.
+/// be open beside the whole bar, or what its pill tells. `lines`: what an island is caught by while it is dragged, either of
+/// them may be missing. One stands by itself with `set=bar.places={cpu={anchor="top-right",x=0,y=0}}`.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -124,11 +125,13 @@ pub fn run(args: &[String]) -> Result<()> {
             let ctx = Ctx { apps: 0, monitor: k.monitor, w: screen.0, h: screen.1 };
             st.keys = Some(Keys { width: views::bar::pill_width(&st, &gfx.shared, ctx), ..k });
         }
+        let lines = val("lines").and_then(|l| l.split_once(',')).map_or((None, None), |(x, y)| (x.parse().ok(), y.parse().ok()));
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = if whole { edit::paint(&gfx, &mut st, name, val("wall"), screen, scale)? } else { paint(&gfx, &st, &list, open.as_ref(), &resting(&st, name), screen, scale, scroll)? };
+            let (w, h, px) =
+                if whole { edit::paint(&gfx, &mut st, name, val("wall"), screen, scale)? } else { paint(&gfx, &st, &list, open.as_ref(), &resting(&st, name), lines, screen, scale, scroll)? };
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -601,6 +604,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
+        "menu-gather" => What::Menu(Menu::Gather),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "note-over" => {
             st.toast = Some(over(st));
@@ -1300,7 +1304,17 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
 }
 #[allow(clippy::too_many_arguments)]
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: &layout::Stands, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(
+    gfx: &Rc<Gfx>,
+    st: &State,
+    list: &[What],
+    open: Option<&What>,
+    stands: &layout::Stands,
+    lines: (Option<f32>, Option<f32>),
+    screen: (f32, f32),
+    scale: f32,
+    scroll: f32,
+) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let edge = st.cfg.bar.edge;
@@ -1314,9 +1328,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: 
             beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p), p.what));
             if !st.cfg.bar.places.is_empty() {
                 apart = layout::all_apart(st, sh, ctx, grown.map(|(i, w)| (i, views::size(st, sh, ctx, w))), stands);
+                // What is open lies above the others.
+                apart.0.sort_by_key(|p| grown.is_some_and(|g| g.0 == p.0));
             }
             let far = row.places.iter().chain(&apart.0).map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
-            edge.turn((edge.turn(screen).0, far + 40.0))
+            let (along, across) = edge.turn(screen);
+            edge.turn((along, (far + 40.0).min(across)))
         }
         Some(x) if hangs(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -1349,6 +1366,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: 
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
                 let there = |r: Rect| r.offset(cut.0, cut.1);
+                let lines = [lines.0.map(|x| rect(x - 0.5, 0.0, 1.0, ctx.h)), lines.1.map(|y| rect(0.0, y - 0.5, ctx.w, 1.0))];
+                lines.into_iter().flatten().for_each(|r| p.fill(there(r), 0.0, st.pal.accent));
                 let sunk = edge.inward(if whole { -layout::sink(&st.cfg.bar) } else { 0.0 });
                 for ((i, r), shared) in row.places.iter().zip(layout::shared(&row.places)) {
                     let (mut r, what) = (there(*r), stands.what(st, *i));

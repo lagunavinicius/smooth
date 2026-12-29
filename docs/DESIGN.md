@@ -34,8 +34,9 @@ Each monitor has a pair of windows:
 - the **input** window is invisible and has a region cut to the islands and panels, so clicks elsewhere reach whatever is below.
 
 The input window is only as large as what is in its region, because live wallpapers take one that covers the screen for a program in full screen.
-So the island of the music, at the other edge, has a second one (`win::second`), which is hidden without music. What happens to it is
-reported for the first, which also keeps the keyboard, so nothing else has to know that there are two.
+So every island that stands by itself, the music among them, has a small one of its own (`win::second`), which is hidden while the island is not
+there. Nothing between two islands takes clicks. What happens to these windows is reported for the first, which also keeps the keyboard, so nothing
+else has to know that there are several.
 
 One pair per screen, however many islands there are, is what makes a pill able to grow into a panel without its window changing size on the
 way: it has the whole screen before the first frame and until the last. With *Floating panels* enabled, the same pair draws the panel
@@ -444,9 +445,10 @@ What can be chosen for an island is written down once, as rows (`island::rows` i
 
 Unless the bar is at the upper edge, music has an island of its own in the middle of that (`Island::Music`, `views/music.rs`), and the pill
 leaves it alone (`Bar::music_apart`, `State::pill`). With the bar at the upper edge, or the switch off, the pill shows music as before.
-`Bar::edge_of` and `layout::music` are the only places that say where it goes.
+It is an island that stands by itself like any other, and that is only where it stands without having been put elsewhere (`Place::TOP`). Put
+somewhere by hand, it is there with the bar at any edge.
 
-It is black (`Bar::music_color`), whatever the bar looks like: up there it is alone and looks like a part of the screen. Told to look *as the bar*, it follows
+It is black (`Bar::music_color`) at the upper and the lower edge, whatever the bar looks like: there it is alone and looks like a part of the screen. Away from them it looks as the bar. Told to look *as the bar*, it follows
 `Bar::finish` like the islands that hide, and its player floats. Nobody is beside it, so its summary lies 5 units from the edge.
 
 - It is there as long as a player offers a song, on every screen that has a bar, and does not hide with the bar. In full screen it is gone.
@@ -493,6 +495,35 @@ one of them at most). `core/layout.rs` places them.
 - Out in a corner of the screen a click means the island next to it.
 - Which row an island is in is one of its choices (`Part::Place`), so its page and its menu have it. The music hangs by itself and is in none.
 - An island that hides does so in any row. While one is dragged it is whole, and what is only a detail counts with the width of its island.
+- A row may be empty, even all three (`Bar::in_rows`). Then no strip is kept free of windows.
+
+## Islands anywhere
+
+An island can be pulled off the bar and put anywhere on the screen. `bar.places` says where, one entry for each, and a wrong entry costs only itself.
+Without an entry nothing is any different. The island keeps its place in its row, which is where it goes back to, and what is switched off keeps the
+place where it stood.
+
+- A `Place` (`core/place.rs`) is one of nine anchors and how far the island is from it, inwards. So it stays in its corner on every screen,
+  whatever its size, and grows away from that corner. There is one place for all screens.
+- Where it can be is the screen without its margins and without the bar (`layout::free`). Another edge or height of the bar moves it along.
+- The drag is a pure function of where it began and where the pointer is (`core/drag.rs`): on the bar an island only changes places in its row, it
+  comes loose 32 units away, and goes back into the row within 16. Two distances, or it would flicker between both. The edges, the middle and the
+  lines of the other free islands draw it to them from 12 units, each direction by itself, and a thin line shows what has caught it.
+- While it is dragged the settings are changed only in memory. They are written once, on drop. Esc, another button, a lost capture, another change
+  of the settings and anything that starts the bar over put back what was there before (`App::put_back`). Esc is asked for by the tick that is there while dragging anyway, as no
+  window of ours has the keyboard then.
+- The glass under the pointer has no spring, or it would lag. What it does on its own, being caught or coming loose, is a jump that a spring makes
+  up for (`Glass::leap`).
+- `Bar::edge_of` is the edge an island opens away from, and there is one for each: panels, labels, previews, menus and lists ask for that and never
+  for `bar.edge`. By itself it is always the upper or the lower one, so an island that stands by itself lies, also next to an upright bar.
+- `Bar::hangs` is the edge an island hangs on, if any. That is nowhere but at the upper and the lower edge, and not at the one of the bar: beside
+  the bar the edge belongs to that. Where it hangs it can be a detail, becomes a line under a window and comes over the edge. Everywhere else a
+  detail would be a part of nothing, so it is a summary there, also over windows, and it fades instead of coming over an edge.
+- Without a choice an island comes and goes with the bar, wherever it is. The music follows no bar: away from the edges it stays. In full screen all are gone.
+- Panels grow out of an island that stands by itself, over whatever is there. Nobody makes room for them.
+- Islands can lie on each other. Whoever puts them there means it, and what is open lies above the rest.
+- *Lock the layout* (`bar.locked`) holds these too. It is in the menu of every island. *Back to the bar* is one of the rows of an island, and the
+  page Islands puts all of them back, after a question. A ready-made layout does the same, but leaves the music.
 
 ## An upright bar
 
@@ -763,7 +794,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [top] [detail] [capsule] [music-bar] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
+- `smooth --render <view> out.png [light] [top] [detail] [capsule] [music-bar] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [screen=1920x1080] [lines=960,540]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `calendar`, `notes`, `notes-many`, `note`, `menu-system`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
   `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `player-lyrics`, `bar-quiet`, `menu-idle`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
@@ -771,7 +802,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
   `-over` is with windows beneath, `-out` with an island called. `detail` lets one island hide, `capsule` and `music-bar` are the choices for a detail and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the
   compositor and cannot be seen in these pictures.
   `settings-<page>` is any page of the settings, `settings-islands` the list of islands. `settings-island-<name>` and `menu-island-<name>` are the page
-  and the menu of one: `cpu`, `apps`, `showdesktop`…
+  and the menu of one: `cpu`, `apps`, `showdesktop`… An island stands by itself with `set=bar.places={cpu={anchor="top-right",x=0,y=0}}`, all of them in one
+  argument, and `lines` are those that catch it while it is dragged.
   Wallpaper Engine with wallpapers that do not exist: `wallpapers`, `wallpapers-odd` (without previews, long titles), `wallpapers-search`, `wallpapers-nothing`,
   `wallpapers-empty`, `wallpapers-closed`, `wallpapers-starting`, `wallpapers-elevated`, `wallpapers-windows`, `wallpapers-missing`. `screen=1366x768` is a lower screen.
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
