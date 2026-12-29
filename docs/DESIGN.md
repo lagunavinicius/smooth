@@ -246,6 +246,21 @@ a *detail*, which is only a curve of 74×4 units. One for which nothing is chose
 - What only a curve is left of measures nothing. The numbers are asked for when it comes out.
 - Win+T lists the islands by name while any of them hides. Otherwise the key stays with Windows.
 
+## Choices for one island
+
+What can be chosen for an island is written down once, as rows (`island::rows` in `views/island.rs`). The page of the island in the settings
+(`Page::Island`) and the menu of a right-click (`Menu::Island`) are both made from them, so a new choice is added there and nowhere else.
+
+- The page Bar keeps what is about the whole bar. The page Islands lists all of them: those that are there in the order of the bar, then the
+  others (`Bar::islands`). `Bar::has` and `Bar::put` are the only way to ask and to change that; the music is not in the order and counts too.
+- An island that is off shows only what brings it back and what works without it. Its page stays open, but a panel of it closes (`orphaned` in
+  `shell/overlay.rs`).
+- The menu leaves out explanations and what leads to other pages. Its last line about the island opens the page, which has them. A list that can
+  get long opens by itself (`Menu::Part`). Below that is what the menu has for the program.
+- The page of an island is not listed at the side, where Islands stays marked. The arrow at the top and Backspace lead back (`Page::up`), and Esc closes
+  the settings as everywhere. The keyboard goes on at the line it came from.
+- The search in Start finds the pages of the settings, those of the islands too.
+
 ## The island of the music
 
 With the bar at the lower edge, music has an island of its own in the middle of the upper one (`Island::Music`, `views/music.rs`), and the pill
@@ -410,9 +425,11 @@ Every file is written next to the old one and then swapped in, so a power cut le
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [top] [pl|ru] [scale=1.5] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `menu-system`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
-  `bar-details`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-islands`, `pill-timer`, `update`, `updating`,
+  `bar-details`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-islands`, `pill-timer`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…
+  `settings-<page>` is any page of the settings, `settings-islands` the list of islands. `settings-island-<name>` and `menu-island-<name>` are the page
+  and the menu of one: `cpu`, `apps`, `showdesktop`…
   Wallpaper Engine with wallpapers that do not exist: `wallpapers`, `wallpapers-odd` (without previews, long titles), `wallpapers-search`, `wallpapers-nothing`,
   `wallpapers-empty`, `wallpapers-closed`, `wallpapers-starting`, `wallpapers-elevated`, `wallpapers-windows`, `wallpapers-missing`. `screen=1366x768` is a lower screen.
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
