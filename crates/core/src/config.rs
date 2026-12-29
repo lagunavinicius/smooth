@@ -227,11 +227,35 @@ impl Bar {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
-            }
+            self.put(Island::Tray, true);
         }
+    }
+    /// Is this island there? The music hangs by itself and is not in the order.
+    pub fn has(&self, i: Island) -> bool {
+        if i == Island::Music {
+            self.music_apart()
+        } else {
+            self.order.contains(&i)
+        }
+    }
+    /// Put an island on the bar or take it off. Some always stay.
+    pub fn put(&mut self, i: Island, on: bool) {
+        match i {
+            _ if i.fixed() => {}
+            Island::Music => self.music_top = on,
+            _ if !on => self.order.retain(|x| *x != i),
+            _ if self.order.contains(&i) => {}
+            Island::Tray => {
+                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+                self.order.insert(at, i);
+            }
+            _ => self.order.push(i),
+        }
+    }
+    /// All islands for a list: those that are there, in the order of the bar, and then the others.
+    pub fn islands(&self) -> Vec<Island> {
+        let on = self.order.iter().copied().chain(self.music_apart().then_some(Island::Music));
+        on.chain(Island::ALL.iter().copied().filter(|i| !self.has(*i))).collect()
     }
 }
 
@@ -651,6 +675,34 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn islands_come_and_go_and_none_is_ever_missing_in_the_list() {
+        let mut bar = Bar::default();
+        let whole = |b: &Bar| {
+            let v = b.islands();
+            let on = v.iter().take_while(|i| b.has(**i)).count();
+            assert!(v.len() == Island::ALL.len() && Island::ALL.iter().all(|i| v.contains(i)), "{v:?}");
+            assert!(v[on..].iter().all(|i| !b.has(*i)), "{v:?}");
+            assert!(v.starts_with(&b.order));
+        };
+        whole(&bar);
+        for &i in Island::ALL {
+            let before = bar.clone();
+            for on in [false, true, true] {
+                bar.put(i, on);
+                assert_eq!(bar.has(i), on || i.fixed(), "{i:?}");
+                whole(&bar);
+            }
+            assert!(!i.fixed() || bar == before, "{i:?}");
+        }
+        assert!(bar.order.windows(2).any(|p| p == [Island::Tray, Island::Status]));
+        // At the upper edge there is no place for the music, whatever was chosen. The choice is not lost.
+        bar.edge = Edge::Top;
+        assert!(!bar.has(Island::Music));
+        whole(&bar);
+        bar.edge = Edge::Bottom;
+        assert!(bar.has(Island::Music));
     }
     #[test]
     fn languages_round_trip() {
