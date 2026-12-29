@@ -722,4 +722,155 @@ mod tests {
         d.island.tick(d.now);
         assert_eq!(d.sees(), "mail 1");
     }
+
+    /// The same numbers every time.
+    struct Dice(u32);
+    impl Dice {
+        fn roll(&mut self, n: u32) -> u32 {
+            self.0 = self.0.wrapping_mul(1664525).wrapping_add(1013904223);
+            (self.0 >> 16) % n
+        }
+    }
+    #[test]
+    fn whatever_happens_some_things_always_hold() {
+        const APPS: [&str; 5] = ["chat", "mail", "shop", "news", "bank"];
+        const SEEDS: u32 = 40;
+        for seed in 0..SEEDS {
+            let mut dice = Dice(seed);
+            let mut d = Desk::new(6.0);
+            let (mut id, mut held, mut hushed) = (0, false, false);
+            let (mut set, mut slowest) = (rules(6.0), secs(6.0));
+            // How long it has been out by itself since the last pause, and what may be added by those who pointed at it.
+            let (mut out, mut extra, mut back) = (Duration::ZERO, Duration::ZERO, Some(d.now));
+            // Not shown yet, though it should be.
+            let mut owed: HashSet<u32> = HashSet::new();
+            for step in 0..400 {
+                match dice.roll(12) {
+                    0..=4 => {
+                        let mut new = vec![];
+                        for _ in 0..[1, 1, 2, 9][dice.roll(4) as usize] {
+                            id += 1;
+                            let tag = (dice.roll(4) == 0).then(|| format!("secret {}", dice.roll(3)));
+                            let n = Notice { tag, ..note(id, APPS[dice.roll(5) as usize]) };
+                            let same = |o: &Notice| o.tag.is_some() && (&o.app, &o.tag) == (&n.app, &n.tag);
+                            d.windows.retain(|o| !same(o));
+                            new.retain(|o| !same(o));
+                            new.push(n);
+                        }
+                        // Some come from an app that is muted.
+                        let told: Vec<u32> = new.iter().map(|n| n.id).filter(|_| dice.roll(8) > 0).collect();
+                        d.windows.extend(new);
+                        d.island.sync(d.windows.clone(), &told, d.now);
+                        owed.extend(told.iter().filter(|_| !hushed));
+                    }
+                    5 => {
+                        // Windows drops some, or the user does. Now and then all of them go.
+                        let share = [2, 5, 1][dice.roll(3) as usize];
+                        let gone: Vec<u32> = d.windows.iter().map(|n| n.id).filter(|_| dice.roll(share) == 0).collect();
+                        let more = d.windows.len() > KEPT;
+                        d.windows.retain(|n| !gone.contains(&n.id));
+                        // Older ones that did not fit in come with the next list.
+                        if dice.roll(2) == 0 || more {
+                            d.come(vec![]);
+                        } else if d.windows.is_empty() {
+                            d.island.clear(d.now);
+                        } else {
+                            d.island.remove(&gone, d.now);
+                        }
+                    }
+                    6 | 7 => {
+                        if held && d.island.shown().is_some() {
+                            extra += AFTER;
+                        }
+                        held = !held;
+                        d.hold(held);
+                    }
+                    8 if dice.roll(3) == 0 || hushed => {
+                        hushed = !hushed;
+                        d.hush(hushed);
+                        owed.clear();
+                    }
+                    9 => {
+                        let shows = |n| if n == 0 { Shows::All } else { Shows::Sender };
+                        set.time = secs([2.0, 4.0, 6.0, 20.0][dice.roll(4) as usize]);
+                        set.shows = shows(dice.roll(2));
+                        set.apps = APPS.iter().map(|a| (a.to_string(), dice.roll(6))).filter(|a| a.1 < 2).map(|(a, n)| (a, shows(n))).collect();
+                        slowest = slowest.max(set.time);
+                        d.island.set(set.clone());
+                    }
+                    _ => {}
+                }
+                // Then some time goes by. The first round is what the step itself has done.
+                let to = d.now + Duration::from_millis([0, 300, 2500, 9000][dice.roll(4) as usize]);
+                loop {
+                    let (shown, next) = (d.island.shown(), d.island.next());
+                    let at = format!("seed {seed}, step {step}: {shown:?}");
+
+                    // The counts are right, in all and for everybody.
+                    let groups = d.island.groups();
+                    let mut there: Vec<u32> = groups.iter().flatten().map(|n| n.id).collect();
+                    there.sort_unstable();
+                    let mut real: Vec<u32> = d.windows.iter().map(|n| n.id).collect();
+                    real.sort_unstable();
+                    let real = &real[real.len().saturating_sub(KEPT)..];
+                    assert_eq!((there.as_slice(), d.island.count()), (real, real.len()), "{at}");
+                    if let Some(t) = &d.island.turn {
+                        let (Some(Shown::Message { count, .. }) | Some(Shown::More { count, .. })) = &shown else { panic!("{at}") };
+                        assert!(*count > 0 && *count == t.ids.iter().collect::<HashSet<_>>().len() && t.ids.iter().all(|i| there.contains(i)), "{at}");
+                        t.ids.iter().for_each(|i| _ = owed.remove(i));
+                    }
+
+                    // Nothing secret gets out.
+                    let words = format!("{shown:?} {groups:?}");
+                    assert!(!words.contains("\"secret 0") && !words.contains("\"secret 1") && !words.contains("\"secret 2"), "a tag: {at}");
+                    for app in APPS.iter().filter(|a| set.apps.get(**a).copied().unwrap_or(set.shows) == Shows::Sender) {
+                        assert!(!words.contains(&format!("of {app}")), "{app}: {at}");
+                    }
+
+                    // It is back in time, and rests.
+                    assert!(out <= longest(slowest) + extra, "{out:?} {at}");
+                    match (&shown, back) {
+                        (Some(_), Some(since)) => {
+                            if d.now - since >= PAUSE {
+                                (out, extra) = (Duration::ZERO, Duration::ZERO);
+                                slowest = set.time;
+                            }
+                            back = None;
+                        }
+                        (None, None) => back = Some(d.now),
+                        _ => {}
+                    }
+
+                    // There is something to wait for only when something will happen.
+                    assert!(next.is_none_or(|t| t > d.now), "{at}");
+                    assert!(next.is_none() || !hushed && !there.is_empty() && !(held && shown.is_some()), "{at}");
+                    assert!(shown.is_none() || next.is_some() || held, "{at}");
+                    assert!(!hushed || shown.is_none(), "{at}");
+
+                    let then = next.filter(|t| *t <= to).unwrap_or(to);
+                    if shown.is_some() && !held {
+                        out += then - d.now;
+                    }
+                    d.now = then;
+                    if next != Some(then) {
+                        break;
+                    }
+                    d.island.tick(then);
+                }
+            }
+            // Left alone it comes to rest, and nobody has been forgotten.
+            d.hold(false);
+            for _ in 0..20 {
+                if let Some(t) = &d.island.turn {
+                    t.ids.iter().for_each(|i| _ = owed.remove(i));
+                }
+                let Some(t) = d.island.next() else { break };
+                d.now = t;
+                d.island.tick(t);
+            }
+            assert!(d.island.next().is_none() && d.island.shown().is_none(), "seed {seed}");
+            owed.retain(|i| d.windows.iter().any(|n| n.id == *i));
+            assert!(owed.is_empty() || d.windows.len() > KEPT, "seed {seed}: {owed:?}");
+        }
+    }
 }
