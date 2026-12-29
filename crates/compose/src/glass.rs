@@ -6,7 +6,7 @@ use crate::effect::Effect;
 use crate::gfx::Gfx;
 use crate::notch;
 use crate::seam::Seam;
-use smooth_motion::{Animated, Spring};
+use smooth_motion::{Animated, Fade, Spring, FULL};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
@@ -44,8 +44,6 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
-    /// The soft ends of what grows out of the edge of the screen, for high and for low things.
-    ends: [CompositionSurfaceBrush; 2],
 }
 
 impl GlassStyle {
@@ -60,14 +58,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        let end = |low| -> Result<CompositionSurfaceBrush> {
-            let (w, h, px) = notch::end_picture(low, scale);
-            let layer = gfx.layer()?;
-            layer.paint(w as f32, h as f32, 1.0, |p| p.raw(w, h, &px))?;
-            layer.stretch()?;
-            Ok(layer.brush().clone())
-        };
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, ends: [end(false)?, end(true)?] })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
     }
 }
 
@@ -98,26 +89,54 @@ pub struct Shape {
     pub radius: f32,
 }
 
-/// What is beside a piece of glass, on its left and on its right. Lengths are physical pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sides {
-    /// The next one goes on right there, as if the two were one: no corners, no end, no line between them.
-    pub shared: [bool; 2],
-    /// How wide the soft end may be at the most, and how large both may be.
-    pub room: [f32; 2],
-    pub most: f32,
+/// On which side, left and right, the next piece goes on as if the two were one: no corners and no line there.
+pub type Sides = [bool; 2];
+
+/// What hangs on the edge of the screen is no glass, but of one colour with a line along it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Solid {
+    /// As if it were a part of the frame of the screen.
+    Black,
+    /// All that is left of an island: a mark in the colours of the bar.
+    Mark,
 }
-impl Sides {
-    pub const FREE: Sides = Sides { shared: [false; 2], room: [f32::MAX; 2], most: f32::MAX };
-    /// The same in pixels, `k` of them to a unit.
-    pub fn times(self, k: f32) -> Sides {
-        Sides { room: self.room.map(|r| r * k), most: self.most * k, ..self }
+impl Solid {
+    /// The colour, and that of the line for what is as low as a mark and for what is higher.
+    pub fn colors(self, p: &Palette) -> (Color, Color, Color) {
+        match self {
+            Solid::Black => (Color::BLACK, Color::WHITE.alpha(0.40), Color::WHITE.alpha(0.22)),
+            Solid::Mark => {
+                let (fill, line) = p.mark();
+                (fill, line, line)
+            }
+        }
     }
+}
+
+/// What takes the place of glass that has become small at the edge of the screen.
+struct Mark {
+    glass: Box<Glass>,
+    /// 1 while there is only the glass, 0 while there is only the mark.
+    fade: Fade,
+}
+
+/// How close to its mark glass has to be before that takes its place, in units of the interface.
+const CLOSE: f32 = 4.0;
+/// How much a side is shared, in formulas.
+const LEFT: &str = "Clamp(j.sl, 0, 1)";
+const RIGHT: &str = "Clamp(j.sr, 0, 1)";
+fn corner() -> String {
+    format!("(g.r + {})", notch::soft_expr())
+}
+fn stroke(v: &ShapeVisual) -> Result<CompositionSpriteShape> {
+    v.Shapes()?.GetAt(0)?.cast()
 }
 
 pub struct Glass {
     pub(crate) gfx: Rc<Gfx>,
     pub root: ContainerVisual,
+    /// All of it, but not its mark.
+    pub(crate) whole: ContainerVisual,
     pub(crate) props: CompositionPropertySet,
     pub(crate) backdrop: SpriteVisual,
     pub(crate) tint: SpriteVisual,
@@ -139,10 +158,10 @@ pub struct Glass {
     /// 1 if its upper edge is the edge of the screen, -1 if it is the lower one, else 0. It does not leave that edge.
     joined: Cell<f32>,
     unit: Cell<f32>,
-    /// The soft ends of what hangs there and is black.
-    ends: RefCell<Vec<SpriteVisual>>,
-    /// What is known about its sides, once anybody has said something about them.
+    solid: Cell<Option<Solid>>,
+    /// What is known about its sides, if it can be small.
     seam: RefCell<Option<Seam>>,
+    mark: RefCell<Option<Mark>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
@@ -199,7 +218,9 @@ impl Glass {
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
 
-        let kids = root.Children()?;
+        let whole = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&whole)?;
+        let kids = whole.Children()?;
         kids.InsertAtTop(&shadow)?;
         kids.InsertAtTop(&body)?;
         kids.InsertAtTop(&rim)?;
@@ -208,6 +229,7 @@ impl Glass {
         Ok(Glass {
             gfx: gfx.clone(),
             root,
+            whole,
             props,
             backdrop,
             tint,
@@ -225,8 +247,9 @@ impl Glass {
             fade_until: Cell::new(None),
             joined: Cell::new(0.0),
             unit: Cell::new(1.0),
-            ends: RefCell::new(vec![]),
+            solid: Cell::new(None),
             seam: RefCell::new(None),
+            mark: RefCell::new(None),
             frost: RefCell::new(None),
         })
     }
@@ -305,10 +328,13 @@ impl Glass {
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
-        match &*self.seam.borrow() {
-            Some(seam) => self.sew(seam, s, p),
-            None if self.joined.get() != 0.0 => self.blacken(s),
-            None => Ok(()),
+        if let Some(m) = &*self.mark.borrow() {
+            m.glass.style(s, p)?;
+        }
+        match (&*self.seam.borrow(), self.solid.get()) {
+            (Some(seam), Some(solid)) => self.harden(seam, solid.colors(p)),
+            (Some(seam), None) => self.sew(seam, s, p),
+            _ => Ok(()),
         }
     }
 
@@ -332,122 +358,122 @@ impl Glass {
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
     }
 
-    /// From now on it hangs on the upper edge of the screen, or on the lower one with `up` -1, with soft ends there. `k`:
-    /// pixels to a unit of the interface.
-    fn hang(&self, up: f32, k: f32) -> Result<()> {
+    /// From now on it hangs on the upper edge of the screen, or on the lower one with `up` -1, with soft ends there, and is no
+    /// glass any more. `k`: pixels to a unit of the interface.
+    pub fn join(&self, up: f32, k: f32, solid: Solid, s: &GlassStyle, p: &Palette) -> Result<()> {
         self.joined.set(up);
-        self.unit.set(k);
-        self.props.InsertScalar(h!("k"), k)?;
-        self.props.InsertScalar(h!("up"), up)
-    }
-    /// It can shrink to a mark at the edge of the screen, and stays glass. It hangs there, or floats near it with `up` 0.
-    pub fn join(&self, up: f32, k: f32, s: &GlassStyle, p: &Palette) -> Result<()> {
-        self.hang(up, k)?;
+        self.solid.set(Some(solid));
+        self.props.InsertScalar(h!("up"), up)?;
+        self.measure(k)?;
         let mut seam = Seam::new(self)?;
-        if up != 0.0 {
-            seam.cut(self)?;
-        }
+        seam.cut(self)?;
         self.seam.replace(Some(seam));
         self.style(s, p)
     }
-    /// It hangs there as a part of the frame of the screen (see `notch`).
-    pub fn join_black(&self, up: f32, k: f32, s: &GlassStyle) -> Result<()> {
-        self.hang(up, k)?;
-        let (w, h) = notch::end_expr();
-        let edge = "g.py - g.h * g.ay + g.h * Max(-g.up, 0)";
-        // The same pictures for all corners, turned over for the other sides. A pixel of it lies under the body, so that no
-        // light comes through between them.
-        let (left, right, low) = ("g.px - g.w * g.ax + 1", "g.px - g.w * g.ax + g.w - 1", notch::low_expr());
-        // One of the two is always solid, or the ends would turn grey on the way.
-        let (high, low) = (format!("Min(2 - 2 * {low}, 1)"), format!("Min(2 * {low}, 1)"));
-        for (x, side, there) in [(left, -1.0, high.clone()), (left, -1.0, low.clone()), (right, 1.0, high.clone()), (right, 1.0, low.clone())] {
-            let v = self.gfx.compositor.CreateSpriteVisual()?;
-            v.SetScale(Vector3 { X: side, Y: up, Z: 1.0 })?;
-            v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3({x}, {edge}, 0)")))?)?;
-            v.StartAnimation(h!("Size"), &self.expr(&HSTRING::from(format!("Vector2({w} + 1, {h})")))?)?;
-            v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(there))?)?;
-            self.root.Children()?.InsertAtBottom(&v)?;
-            self.ends.borrow_mut().push(v);
-        }
-        self.blacken(s)
+    /// It can become as small as a mark. That lies near the edge of the screen, or hangs on it: glass cannot do that, so then
+    /// another shape takes its place. `up` and `k` as for `join`.
+    pub fn shrink(&self, up: f32, k: f32, s: &GlassStyle, p: &Palette) -> Result<()> {
+        self.measure(k)?;
+        let seam = Seam::new(self)?;
+        let size = self.rim.Size()?;
+        let mark = Glass::new(&self.gfx, (size.X, size.Y))?;
+        mark.style(s, p)?;
+        mark.set_anchor(0.5, if up > 0.0 { 0.0 } else { 1.0 })?;
+        mark.join(up, k, Solid::Mark, s, p)?;
+        mark.show()?;
+        let there = self.gfx.compositor.CreateContainerVisual()?;
+        there.Children()?.InsertAtTop(&mark.root)?;
+        self.root.Children()?.InsertAtBottom(&there)?;
+        there.StartAnimation(h!("Opacity"), &seam.expr(self, &format!("Min((1 - j.whole) * {FULL}, 1)"))?)?;
+        self.whole.StartAnimation(h!("Opacity"), &seam.expr(self, &format!("Min(j.whole * {FULL}, 1)"))?)?;
+        self.seam.replace(Some(seam));
+        self.mark.replace(Some(Mark { glass: Box::new(mark), fade: Fade::new(true) }));
+        self.style(s, p)
     }
-    /// No glass at all: nothing shines through, and nothing sets it off from the frame.
-    fn blacken(&self, s: &GlassStyle) -> Result<()> {
-        self.backdrop.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(Color::BLACK))?)?;
-        for (i, v) in self.ends.borrow().iter().enumerate() {
-            v.SetBrush(&s.ends[i % 2])?;
-        }
-        self.tint.SetIsVisible(false)?;
-        self.rim.SetIsVisible(false)?;
-        self.shadow.SetIsVisible(false)
+    fn measure(&self, k: f32) -> Result<()> {
+        self.unit.set(k);
+        self.props.InsertScalar(h!("k"), k)
     }
-    /// What is beside glass that `join` was told about, with a spring like that of `move_to`, after which this is called.
-    pub fn sides(&self, sides: Sides, spring: Option<Spring>) -> Result<()> {
+    /// What is beside something that can be small, with a spring like that of `move_to`, after which this is called.
+    pub fn sides(&self, shared: Sides, spring: Option<Spring>) -> Result<()> {
         match &*self.seam.borrow() {
-            Some(seam) => seam.go(self, sides, spring),
-            // What is black is one with everything there.
+            Some(seam) => seam.go(self, shared, spring),
             None => Ok(()),
         }
     }
-    /// Everything that has to know the sides.
-    fn sew(&self, seam: &Seam, s: &GlassStyle, p: &Palette) -> Result<()> {
-        let up = self.joined.get();
-        let expr = |e: String| seam.expr(self, &e);
-        // On a side that it shares the outline goes on, and is cut off there.
-        let (l, r) = ("Clamp(j.sl, 0, 1)", "Clamp(j.sr, 0, 1)");
-        let corner = format!("(g.r + {})", notch::soft_expr());
-        let grown = format!("({corner} * ({l} + {r}))");
-        if up == 0.0 {
-            self.outline.StartAnimation(h!("Offset"), &expr(format!("Vector2(g.px - g.w * g.ax - {corner} * {l}, g.py - g.h * g.ay)"))?)?;
-            self.outline.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {grown}, g.h)"))?)?;
-        } else {
-            // The glass reaches to the tips of its ends.
-            let (from, size) = ("Vector3(g.px - g.w * g.ax - j.wl, g.py - g.h * g.ay, 0)", "Vector2(g.w + j.wl + j.wr, g.h)");
-            if !matches!(s.backdrop, Backdrop::Wallpaper(_)) {
-                self.backdrop.StartAnimation(h!("Offset"), &expr(from.into())?)?;
-                self.backdrop.StartAnimation(h!("Size"), &expr(size.into())?)?;
-            }
-            self.tint.StartAnimation(h!("Offset"), &expr(from.into())?)?;
-            self.tint.StartAnimation(h!("Size"), &expr(size.into())?)?;
+    /// Whether the mark is there instead of the glass, and where. `move_to` has sent the glass to the same place, or away from it.
+    /// `time`: how long one takes to follow the other.
+    pub fn mark(&self, at: Option<Shape>, shared: Sides, spring: Option<Spring>, time: Duration) -> Result<()> {
+        let mut mark = self.mark.borrow_mut();
+        let (Some(m), Some(seam)) = (&mut *mark, &*self.seam.borrow()) else { return Ok(()) };
+        let now = Instant::now();
+        if let Some(at) = at {
+            // Nobody sees it come from where it was last.
+            let spring = spring.filter(|_| m.fade.value(now) < 1.0);
+            m.glass.move_to(at, spring)?;
+            m.glass.sides(shared, spring)?;
         }
-        // As a mark it is solid, and has a line that can be seen.
-        let c = &self.gfx.compositor;
-        let (fill, line) = p.mark();
-        seam.fill.SetBrush(&c.CreateColorBrushWithColor(ui_color(fill))?)?;
-        let ink = |usual: Color| -> Result<ExpressionAnimation> {
-            let x = expr("ColorLerp(usual, mark, j.low)".into())?;
-            x.SetColorParameter(h!("usual"), ui_color(usual))?;
-            x.SetColorParameter(h!("mark"), ui_color(line))?;
-            Ok(x)
-        };
-        let shape = |v: &ShapeVisual| -> Result<CompositionSpriteShape> { v.Shapes()?.GetAt(0)?.cast() };
-        let along = shape(&self.rim)?;
-        let stops = along.StrokeBrush()?.cast::<CompositionLinearGradientBrush>()?.ColorStops()?;
-        for (i, col) in [p.rim, p.rim.alpha(p.rim.a * 0.3)].into_iter().enumerate() {
-            stops.GetAt(i as u32)?.StartAnimation(h!("Color"), &ink(col)?)?;
+        if m.fade.target() == at.is_none() {
+            return Ok(());
         }
-        let round = c.CreateColorBrush()?;
-        round.StartAnimation(h!("Color"), &ink(p.rim)?)?;
-        seam.rims.iter().try_for_each(|v| shape(v)?.SetStrokeBrush(&round))?;
+        seam.follow(m.fade.go(now, at.is_none(), self.within(now, CLOSE * self.unit.get()), if spring.is_some() { time } else { Duration::ZERO }))
+    }
+    /// What is solid has no shine, no shadow and nothing behind it.
+    fn harden(&self, seam: &Seam, (fill, low, high): (Color, Color, Color)) -> Result<()> {
+        self.backdrop.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(fill))?)?;
+        self.backdrop.StartAnimation(h!("Offset"), &seam.expr(self, "Vector3(g.px - g.w * g.ax - j.wide, g.py - g.h * g.ay, 0)")?)?;
+        self.backdrop.StartAnimation(h!("Size"), &seam.expr(self, "Vector2(g.w + 2 * j.wide, g.h)")?)?;
+        self.tint.SetIsVisible(false)?;
+        self.shadow.SetIsVisible(false)?;
+        let brush = self.gfx.compositor.CreateColorBrush()?;
+        brush.StartAnimation(h!("Color"), &self.ink(seam, high, low)?)?;
         for v in seam.rims.iter().chain([&self.rim]) {
-            shape(v)?.StartAnimation(h!("StrokeThickness"), &expr("j.line".into())?)?;
+            stroke(v)?.SetStrokeBrush(&brush)?;
         }
-        self.line.StartAnimation(h!("Offset"), &expr(format!("Vector2(g.px - g.w * g.ax - {corner} * {l} + j.line / 2, g.py - g.h * g.ay - Max(g.up, 0) * g.r + j.line / 2)"))?)?;
-        self.line.StartAnimation(h!("Size"), &expr(format!("Vector2(Max(g.w + {grown} - j.line, 0), Max(g.h + Abs(g.up) * g.r - j.line, 0))"))?)?;
+        self.trace(seam)?;
+        seam.close(self, 0.0, false)
+    }
+    /// The colour of the line along it, which is another one for a mark.
+    fn ink(&self, seam: &Seam, usual: Color, mark: Color) -> Result<ExpressionAnimation> {
+        let x = seam.expr(self, "ColorLerp(usual, mark, j.low)")?;
+        x.SetColorParameter(h!("usual"), ui_color(usual))?;
+        x.SetColorParameter(h!("mark"), ui_color(mark))?;
+        Ok(x)
+    }
+    /// Lead the line along the outline. On a side that is shared both go on, and are cut off there.
+    fn trace(&self, seam: &Seam) -> Result<()> {
+        let expr = |e: String| seam.expr(self, &e);
+        let grown = format!("({} * ({LEFT} + {RIGHT}))", corner());
+        for v in seam.rims.iter().chain([&self.rim]) {
+            stroke(v)?.StartAnimation(h!("StrokeThickness"), &expr("j.line".into())?)?;
+        }
+        self.line.StartAnimation(h!("Offset"), &expr(format!("Vector2(g.px - g.w * g.ax - {} * {LEFT} + j.line / 2, g.py - g.h * g.ay - Max(g.up, 0) * g.r + j.line / 2)", corner()))?)?;
+        self.line.StartAnimation(h!("Size"), &expr(format!("Vector2(Max(g.w + {grown} - j.line, 0), Max(g.h + Abs(g.up) * g.r - j.line, 0))"))?)
+    }
+    /// Everything of glass that has to know the sides, and how small it is.
+    fn sew(&self, seam: &Seam, s: &GlassStyle, p: &Palette) -> Result<()> {
+        let expr = |e: String| seam.expr(self, &e);
+        self.outline.StartAnimation(h!("Offset"), &expr(format!("Vector2(g.px - g.w * g.ax - {} * {LEFT}, g.py - g.h * g.ay)", corner()))?)?;
+        self.outline.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {} * ({LEFT} + {RIGHT}), g.h)", corner()))?)?;
+        // As a mark it is solid, and has a line that can be seen.
+        let (fill, line) = p.mark();
+        seam.fill.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(fill))?)?;
+        let stops = stroke(&self.rim)?.StrokeBrush()?.cast::<CompositionLinearGradientBrush>()?.ColorStops()?;
+        for (i, col) in [p.rim, p.rim.alpha(p.rim.a * 0.3)].into_iter().enumerate() {
+            stops.GetAt(i as u32)?.StartAnimation(h!("Color"), &self.ink(seam, col, line)?)?;
+        }
+        self.trace(seam)?;
         // The shadow is that of all of it.
         let (o, down) = (s.shadow_reach, (s.shadow_reach * 0.18).round());
-        self.shadow.StartAnimation(h!("Offset"), &expr(format!("Vector3(g.px - g.w * g.ax - {o} - {o} * {l}, g.py - g.h * g.ay - Max(g.up, 0) * g.r - {o} + {down}, 0)"))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {o} * (2 + {l} + {r}), g.h + Abs(g.up) * g.r + {o} * 2)"))?)?;
+        self.shadow.StartAnimation(h!("Offset"), &expr(format!("Vector3(g.px - g.w * g.ax - {o} - {o} * {LEFT}, g.py - g.h * g.ay - {o} + {down}, 0)"))?)?;
+        self.shadow.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {o} * (2 + {LEFT} + {RIGHT}), g.h + {o} * 2)"))?)?;
         // A mark lies on the ground, and what still belongs together throws none on each other.
-        self.shadow.StartAnimation(h!("Opacity"), &expr(format!("(1 - j.low) * (1 - Max({l}, {r}))"))?)?;
+        self.shadow.StartAnimation(h!("Opacity"), &expr(format!("(1 - j.low) * (1 - Max({LEFT}, {RIGHT}))"))?)?;
         seam.close(self, o, matches!(s.backdrop, Backdrop::Wallpaper(_)))
     }
-    /// The edge it hangs on, as in `join`, and how many pixels a unit has there.
+    /// The edge it hangs on, as in `join`.
     pub(crate) fn up(&self) -> f32 {
         self.joined.get()
-    }
-    pub(crate) fn unit(&self) -> f32 {
-        self.unit.get()
     }
     /// Change the resting point without moving anything.
     pub fn set_anchor(&self, ax: f32, ay: f32) -> Result<()> {
@@ -487,6 +513,12 @@ impl Glass {
         }
         if let Some(seam) = &*self.seam.borrow() {
             seam.settle(self, now)?;
+            if let Some(m) = &*self.mark.borrow() {
+                m.glass.settle()?;
+                if m.fade.settled(now) {
+                    seam.follow(&[(0.0, m.fade.value(now))])?;
+                }
+            }
         }
         Ok(())
     }
@@ -505,7 +537,10 @@ impl Glass {
     }
     /// How long until nothing of it is more than a pixel from where it belongs.
     pub fn left(&self, now: Instant) -> Duration {
-        self.values.borrow().iter().map(|v| v.left(now, 1.0)).max().unwrap_or_default()
+        self.within(now, 1.0)
+    }
+    fn within(&self, now: Instant, eps: f32) -> Duration {
+        self.values.borrow().iter().map(|v| v.left(now, eps)).max().unwrap_or_default()
     }
     pub fn settled(&self, now: Instant) -> bool {
         self.values.borrow().iter().all(|v| v.settled(now))

@@ -1,7 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
-use crate::stand::{Form, Rest};
+use crate::stand::{Rest, Stand};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -27,7 +27,8 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
-    /// What an island that hides is at the edge of the screen: joined to it with soft ends, or a capsule that floats near it.
+    /// The detail of an island that hides: a part of the edge of the screen, or a capsule that floats near it until a window
+    /// lies there.
     Finish { Curve, Capsule }
 );
 choice!(
@@ -304,18 +305,22 @@ impl Bar {
     pub fn black(&self, i: Island) -> bool {
         i == Island::Music && self.music_color == MusicColor::Black
     }
-    /// What of an island hangs on the edge of the screen. What is black always does, as if it were a part of the frame.
-    pub fn form(&self, i: Island) -> Form {
-        match self.finish {
-            _ if self.black(i) => Form::JOINED,
-            _ if !self.shrinks(i) => Form::FLOATS,
-            Finish::Curve => Form::JOINED,
-            Finish::Capsule => Form::FLOATS,
-        }
+    /// Is it a part of the edge of the screen while it stands like that? What is black always is, and of the others only a detail.
+    pub fn joins(&self, i: Island, s: Stand) -> bool {
+        self.black(i) || s == Stand::Detail
     }
-    /// Does the finish show anywhere?
+    /// Does its detail float while there is room?
+    pub fn floats(&self, i: Island) -> bool {
+        self.finish == Finish::Capsule && !self.black(i)
+    }
+    /// Does the finish show anywhere? Only a detail is not the same in both.
     pub fn finish_matters(&self) -> bool {
-        self.order.iter().any(|i| self.hides(*i)) || self.music_apart() && !self.black(Island::Music)
+        let detail = |i: Island| self.rest_of(i) == Some(Rest::Detail);
+        self.order.iter().any(|i| detail(*i)) || self.music_apart() && !self.black(Island::Music) && detail(Island::Music)
+    }
+    /// Is nothing of the row as high as a whole island while nobody needs it? The summaries lie closer to the edge then.
+    pub fn low(&self) -> bool {
+        self.order.iter().all(|i| self.hides(*i))
     }
     /// Does any island that is there?
     pub fn any_hides(&self) -> bool {
@@ -327,13 +332,16 @@ impl Bar {
     }
     /// Does anything get out of the way of a window that comes near? `music`: its island is there.
     pub fn gives_way(&self, music: bool) -> bool {
-        let summary = |i: Island| self.rest_of(i) == Some(Rest::Summary);
-        self.hide == Hide::Covered || self.order.iter().any(|i| summary(*i)) || music && (self.rest_of(Island::Music).is_none() || summary(Island::Music))
+        let moves = |i: Island| match self.rest_of(i) {
+            Some(Rest::Summary) => true,
+            Some(Rest::Detail) => self.floats(i),
+            _ => false,
+        };
+        self.hide == Hide::Covered || self.order.iter().any(|i| moves(*i)) || music && (self.rest_of(Island::Music).is_none() || moves(Island::Music))
     }
     /// How much of the edge is kept free of windows, out of the `full` strip of a whole bar.
     pub fn strip(&self, full: f32) -> f32 {
-        let brief = self.order.iter().map(|i| if self.rest_of(*i) == Some(Rest::Summary) { self.form(*i).brief() } else { 0.0 }).fold(0.0, f32::max);
-        crate::stand::strip(self.order.iter().map(|i| self.rest_of(*i)), full, brief)
+        crate::stand::strip(self.order.iter().map(|i| self.rest_of(*i)), full)
     }
 }
 
@@ -662,7 +670,7 @@ mod tests {
         assert!(!Bar { edge: Edge::Top, ..only(Island::Music) }.any_hides(), "the pill has the music there");
         c.bar.rest.insert(Island::Status, Rest::Summary);
         assert!(c.bar.hides(Island::Status));
-        assert_eq!(c.bar.strip(58.0), crate::stand::BRIEF);
+        assert_eq!(c.bar.strip(58.0), 36.0);
         assert!(c.bar.gives_way(false));
         c.bar.rest.insert(Island::Status, Rest::Detail);
         // Nobody has to hear of windows that move while everything stays what it is.
@@ -675,7 +683,7 @@ mod tests {
         c.bar.rest.insert(Island::Status, Rest::Summary);
         // The music hangs at the other edge.
         c.bar.rest.remove(&Island::Music);
-        assert!(!c.bar.leaves() && c.bar.strip(58.0) == crate::stand::BRIEF);
+        assert!(!c.bar.leaves() && c.bar.strip(58.0) == 36.0);
     }
 
     #[test]
@@ -690,19 +698,29 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         for (finish, color) in Finish::ALL.iter().flat_map(|f| MusicColor::ALL.iter().map(move |m| (*f, *m))) {
             (c.bar.finish, c.bar.music_color) = (finish, color);
-            let curve = if finish == Finish::Curve { Form::JOINED } else { Form::FLOATS };
-            let black = color == MusicColor::Black;
-            assert_eq!((c.bar.form(Island::Cpu), c.bar.form(Island::Pill)), (curve, Form::FLOATS), "only one of them hides");
-            // Black is a part of the frame, whatever the others are.
-            assert_eq!(c.bar.form(Island::Music), if black { Form::JOINED } else { curve });
+            let (black, capsule) = (color == MusicColor::Black, finish == Finish::Capsule);
             assert_eq!((c.bar.black(Island::Music), c.bar.black(Island::Cpu)), (black, false));
-            // It shows with one that hides, and with the music in the same glass.
+            for s in [Stand::Out, Stand::Summary, Stand::Detail, Stand::Afloat, Stand::Away] {
+                // Black is a part of the frame, whatever the others are.
+                assert_eq!((c.bar.joins(Island::Cpu, s), c.bar.joins(Island::Music, s)), (s == Stand::Detail, black || s == Stand::Detail));
+            }
+            assert_eq!((c.bar.floats(Island::Cpu), c.bar.floats(Island::Music)), (capsule, capsule && !black));
+            // It shows with a detail, and with that of the music in the same glass.
             assert!(c.bar.finish_matters());
             let none = Bar { rest: BTreeMap::from([(Island::Music, Rest::Detail)]), ..c.bar.clone() };
             assert_eq!(none.finish_matters(), !black);
+            assert_eq!((none.gives_way(true), none.gives_way(false)), (capsule && !black, false), "it sinks under a window");
             assert!(!Bar { edge: Edge::Top, ..none }.finish_matters());
-            let brief = Bar { rest: c.bar.order.iter().map(|i| (*i, Rest::Summary)).collect(), ..c.bar.clone() };
-            assert_eq!(brief.strip(58.0), if finish == Finish::Curve { 27.0 } else { 35.0 });
+            let mut brief = Bar { rest: c.bar.order.iter().map(|i| (*i, Rest::Summary)).collect(), ..c.bar.clone() };
+            assert!(!brief.finish_matters() && brief.low());
+            assert_eq!(brief.strip(58.0), 36.0);
+            brief.rest.insert(Island::Pill, Rest::Detail);
+            assert!(brief.low() && brief.strip(58.0) == 36.0);
+            for whole in [None, Some(Rest::Full)] {
+                brief.rest.remove(&Island::Pill);
+                brief.rest.extend(whole.map(|r| (Island::Pill, r)));
+                assert!(!brief.low() && brief.strip(58.0) == 58.0, "{whole:?}");
+            }
         }
     }
     #[test]

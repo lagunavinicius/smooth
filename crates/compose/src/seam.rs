@@ -1,14 +1,14 @@
-//! Where a piece of glass meets something else: the edge of the screen, or the next piece of a row that looks like one.
+//! Where something meets the edge of the screen, or the next piece of a row that looks like one.
 //!
 //! What hangs on the edge has soft ends there. They are no parts of their own, or a line would show where they begin as soon
-//! as anything shines through. Instead one sheet of glass reaches from tip to tip, and four clips, one inside the other,
-//! each take away what is outside one of its corners.
+//! as anything shines through. Instead one sheet reaches from tip to tip, and four clips, one inside the other, each take
+//! away what is outside one of its corners.
 use crate::gfx::Gfx;
-use crate::glass::{drive, Glass, Sides};
+use crate::glass::{drive, put, span, Glass, Sides};
 use crate::notch;
 use smooth_motion::{Animated, Spring};
-use std::cell::RefCell;
-use std::time::Instant;
+use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::Win32::Foundation::E_NOTIMPL;
@@ -18,9 +18,8 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::UI::Composition::*;
 use windows_numerics::Vector2;
 
-/// The numbers that are told, beside those of the glass: is the left side shared, and the right one, how wide may their
-/// ends be, and how large at the most.
-const NAMES: [&HSTRING; 5] = [h!("sl"), h!("sr"), h!("rl"), h!("rr"), h!("most")];
+/// The numbers that are told, beside those of the glass: is the left side shared, and the right one?
+const NAMES: [&HSTRING; 2] = [h!("sl"), h!("sr")];
 /// Further than anything on a screen, and for the clips in the size of a corner.
 const FAR: f32 = 100_000.0;
 /// Up to the first of these heights glass is a mark, which has to be seen on anything, and from the second on glass as ever.
@@ -67,7 +66,8 @@ fn corner(gfx: &Gfx, soft: bool, side: f32, down: f32) -> Result<CompositionPath
 
 pub(crate) struct Seam {
     props: CompositionPropertySet,
-    values: RefCell<[Animated; 5]>,
+    values: RefCell<[Animated; 2]>,
+    told: Cell<bool>,
     /// Makes it solid while it is a mark.
     pub fill: SpriteVisual,
     /// The lines along the soft ends.
@@ -75,31 +75,29 @@ pub(crate) struct Seam {
 }
 
 impl Seam {
-    /// `j` in formulas. `wl`, `wr` and `high` are the ends as they are at the moment, `low` how much it is only a mark, and
-    /// `line` how thick the line along it is.
+    /// `j` in formulas. `wide` and `high` are the soft ends as they are at the moment, `low` how much it is only a mark, `line`
+    /// how thick the line along it is, and `whole` how much there is of the glass and not of its mark.
     pub fn new(glass: &Glass) -> Result<Seam> {
         let props = glass.gfx.compositor.CreatePropertySet()?;
-        for n in NAMES.iter().chain(&[h!("wl"), h!("wr"), h!("high"), h!("low"), h!("line")]) {
+        for n in NAMES.iter().chain(&[h!("wide"), h!("high"), h!("low"), h!("line")]) {
             props.InsertScalar(n, 0.0)?;
         }
-        let far = [0.0, 0.0, FAR, FAR, FAR];
-        for (n, v) in NAMES.iter().zip(far) {
-            props.InsertScalar(n, v)?;
-        }
+        props.InsertScalar(h!("whole"), 1.0)?;
         let fill = glass.gfx.compositor.CreateSpriteVisual()?;
-        let seam = Seam { props, values: RefCell::new(far.map(Animated::new)), fill, rims: vec![] };
+        let seam = Seam { props, values: RefCell::new([Animated::new(0.0); 2]), told: Cell::new(false), fill, rims: vec![] };
         seam.props.StartAnimation(h!("low"), &seam.expr(glass, &format!("Clamp(({} * g.k - g.h) / ({} * g.k), 0, 1)", MARK.1, MARK.1 - MARK.0))?)?;
-        seam.props.StartAnimation(h!("line"), &seam.expr(glass, "1 + (g.k - 1) * j.low")?)?;
-        let (_, high) = notch::end_expr();
-        seam.props.StartAnimation(h!("high"), &seam.expr(glass, &format!("Max(Min({high}, j.most), 0)"))?)?;
-        for (name, room) in [(h!("wl"), "j.rl"), (h!("wr"), "j.rr")] {
-            seam.props.StartAnimation(name, &seam.expr(glass, &format!("Abs(g.up) * Max(Min(j.high + {}, {room}), 1)", notch::soft_expr()))?)?;
+        // What is solid has the same line in all sizes.
+        seam.props.StartAnimation(h!("line"), &seam.expr(glass, "1 + (g.k - 1) * Max(j.low, Abs(g.up))")?)?;
+        let (wide, high) = notch::end_expr();
+        seam.props.StartAnimation(h!("high"), &seam.expr(glass, &format!("Abs(g.up) * {high}"))?)?;
+        seam.props.StartAnimation(h!("wide"), &seam.expr(glass, &format!("Abs(g.up) * ({wide})"))?)?;
+        if glass.up() == 0.0 {
+            // Over the tint, and just as large.
+            seam.fill.StartAnimation(h!("Offset"), &seam.expr(glass, "Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)")?)?;
+            seam.fill.StartAnimation(h!("Size"), &seam.expr(glass, "Vector2(g.w, g.h)")?)?;
+            seam.fill.StartAnimation(h!("Opacity"), &seam.expr(glass, "j.low")?)?;
+            glass.tint.Parent()?.Children()?.InsertAbove(&seam.fill, &glass.tint)?;
         }
-        // Over the tint, and just as large.
-        seam.fill.StartAnimation(h!("Offset"), &seam.expr(glass, "Vector3(g.px - g.w * g.ax - j.wl, g.py - g.h * g.ay, 0)")?)?;
-        seam.fill.StartAnimation(h!("Size"), &seam.expr(glass, "Vector2(g.w + j.wl + j.wr, g.h)")?)?;
-        seam.fill.StartAnimation(h!("Opacity"), &seam.expr(glass, "j.low")?)?;
-        glass.tint.Parent()?.Children()?.InsertAbove(&seam.fill, &glass.tint)?;
         Ok(seam)
     }
     /// A formula in which `g` is the shape and `j` are the sides.
@@ -110,7 +108,7 @@ impl Seam {
         Ok(x)
     }
 
-    /// Give glass that hangs on an edge its outline, and the line along that.
+    /// Give what hangs on an edge its outline, and the line along that.
     pub fn cut(&mut self, glass: &Glass) -> Result<()> {
         let (gfx, up) = (&glass.gfx, glass.up());
         let c = &gfx.compositor;
@@ -118,13 +116,13 @@ impl Seam {
         let far = if up > 0.0 { "(g.py - g.h * g.ay + g.h)" } else { "(g.py - g.h * g.ay)" };
         let q = "Min(g.r, g.h / 2)";
         let wide = format!("({q} + {})", notch::soft_expr());
-        let sides = [("(g.px - g.w * g.ax)", 1.0, "wl", "sl"), ("(g.px - g.w * g.ax + g.w)", -1.0, "wr", "sr")];
+        let sides = [("(g.px - g.w * g.ax)", 1.0, "sl"), ("(g.px - g.w * g.ax + g.w)", -1.0, "sr")];
 
         let mut inner: ContainerVisual = glass.content.Parent()?;
-        let kids = glass.root.Children()?;
+        let kids = glass.whole.Children()?;
         let size = inner.Size()?;
         kids.Remove(&inner)?;
-        for (n, (soft, (x, side, w, s))) in [true, false].into_iter().flat_map(|soft| sides.map(|s| (soft, s))).enumerate() {
+        for (n, (soft, (x, side, s))) in [true, false].into_iter().flat_map(|soft| sides.map(|s| (soft, s))).enumerate() {
             if n > 0 {
                 let outer = c.CreateContainerVisual()?;
                 outer.SetSize(size)?;
@@ -133,7 +131,7 @@ impl Seam {
             }
             let clip = c.CreateGeometricClipWithGeometry(&corner(gfx, soft, side, if soft { up } else { -up })?)?;
             let (at, large) = if soft {
-                (format!("Vector2({x}, {edge})"), format!("Vector2(j.{w}, Max(j.high, 0.01))"))
+                (format!("Vector2({x}, {edge})"), "Vector2(Max(j.wide, 0.01), Max(j.high, 0.01))".into())
             } else {
                 // On a side that is shared the corner lies out there.
                 (format!("Vector2({x} - {side} * {wide} * Clamp(j.{s}, 0, 1), {far})"), format!("Vector2(Max({wide}, 0.01), Max({q}, 0.01))"))
@@ -147,22 +145,20 @@ impl Seam {
         // The line goes round the far corners.
         glass.line.StartAnimation(h!("CornerRadius"), &self.expr(glass, &format!("Vector2(Max({wide} - j.line / 2, 0), Max({q} - j.line / 2, 0))"))?)?;
         // Each end has a quarter of a line round what it leaves free.
-        for (x, side, w, s) in sides {
+        for (x, side, s) in sides {
             let v = c.CreateShapeVisual()?;
             let ring = c.CreateEllipseGeometry()?;
-            ring.StartAnimation(h!("Radius"), &self.expr(glass, &format!("Vector2(j.{w} + j.line / 2, j.high + j.line / 2)"))?)?;
-            let centre = (if side > 0.0 { "0".to_string() } else { format!("j.{w} + j.line") }, if up > 0.0 { "j.high" } else { "0" });
+            ring.StartAnimation(h!("Radius"), &self.expr(glass, "Vector2(j.wide + j.line / 2, j.high + j.line / 2)")?)?;
+            let centre = (if side > 0.0 { "0".to_string() } else { "j.wide + j.line".to_string() }, if up > 0.0 { "j.high" } else { "0" });
             ring.StartAnimation(h!("Center"), &self.expr(glass, &format!("Vector2({}, {})", centre.0, centre.1))?)?;
             let shape = c.CreateSpriteShapeWithGeometry(&ring)?;
             shape.SetStrokeThickness(1.0)?;
             v.Shapes()?.Append(&shape)?;
-            v.StartAnimation(h!("Size"), &self.expr(glass, &format!("Vector2(j.{w} + j.line, j.high)"))?)?;
-            let left = if side > 0.0 { format!("{x} - j.{w}") } else { format!("{x} - j.line") };
+            v.StartAnimation(h!("Size"), &self.expr(glass, "Vector2(j.wide + j.line, j.high)")?)?;
+            let left = if side > 0.0 { format!("{x} - j.wide") } else { format!("{x} - j.line") };
             let top = if up > 0.0 { edge.to_string() } else { format!("{edge} - j.high") };
             v.StartAnimation(h!("Offset"), &self.expr(glass, &format!("Vector3({left}, {top}, 0)"))?)?;
-            // As bright as the other line is there, which gets darker towards the bottom.
-            let there = if up > 0.0 { "(g.r + j.high)" } else { "(g.h - j.high)" };
-            v.StartAnimation(h!("Opacity"), &self.expr(glass, &format!("(1 - 0.7 * (1 - j.low) * {there} / Max(g.h + g.r, 1)) * (1 - Clamp(j.{s}, 0, 1))"))?)?;
+            v.StartAnimation(h!("Opacity"), &self.expr(glass, &format!("1 - Clamp(j.{s}, 0, 1)"))?)?;
             kids.InsertAbove(&v, &glass.rim)?;
             self.rims.push(v);
         }
@@ -195,22 +191,35 @@ impl Seam {
         clip.SetBottomInset(-FAR)?;
         clip.StartAnimation(h!("LeftInset"), &self.expr(glass, &format!("g.px - g.w * g.ax - {}", free("sl")))?)?;
         clip.StartAnimation(h!("RightInset"), &self.expr(glass, &format!("-(g.px - g.w * g.ax + g.w + {})", free("sr")))?)?;
-        glass.root.SetClip(&clip)
+        glass.whole.SetClip(&clip)
     }
 
     /// Head for other sides, now that the glass has set out for another shape.
-    pub fn go(&self, glass: &Glass, s: Sides, spring: Option<Spring>) -> Result<()> {
+    pub fn go(&self, glass: &Glass, shared: Sides, spring: Option<Spring>) -> Result<()> {
         let now = Instant::now();
-        // Not from far away, or nothing would be seen of most of the way.
-        let (wide, high) = notch::end(glass.target().rect.h, glass.unit());
-        let target = [s.shared[0] as u8 as f32, s.shared[1] as u8 as f32, s.room[0].min(wide), s.room[1].min(wide), s.most.min(high)];
-        let first = self.values.borrow()[4].target() == FAR;
-        for (i, (a, name)) in self.values.borrow_mut().iter_mut().zip(NAMES).enumerate() {
-            if first || a.target() != target[i] {
-                drive(&glass.gfx.compositor, &self.props, name, a, target[i], spring.filter(|_| !first), now)?;
+        let spring = spring.filter(|_| self.told.replace(true));
+        for ((a, name), to) in self.values.borrow_mut().iter_mut().zip(NAMES).zip(shared.map(|s| s as u8 as f32)) {
+            if a.target() != to || spring.is_none() && !a.settled(now) {
+                drive(&glass.gfx.compositor, &self.props, name, a, to, spring, now)?;
             }
         }
         Ok(())
+    }
+    /// Let `whole` go this way: seconds from now, and the value there.
+    pub fn follow(&self, path: &[(f32, f32)]) -> Result<()> {
+        let end = path[path.len() - 1];
+        if end.0 <= 0.0 {
+            return put(&self.props, h!("whole"), end.1);
+        }
+        let c = self.props.Compositor()?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        let even = c.CreateLinearEasingFunction()?;
+        for (t, v) in path {
+            a.InsertKeyFrameWithEasingFunction((t / end.0).min(1.0), *v, &even)?;
+        }
+        // Turned round when it had all but arrived, there may be next to nothing left. The compositor takes no less than this.
+        a.SetDuration(span(Duration::from_secs_f32(end.0).max(Duration::from_millis(1))))?;
+        self.props.StartAnimation(h!("whole"), &a)
     }
     pub fn settle(&self, glass: &Glass, now: Instant) -> Result<()> {
         for (a, name) in self.values.borrow_mut().iter_mut().zip(NAMES) {

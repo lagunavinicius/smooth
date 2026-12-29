@@ -10,12 +10,14 @@ use std::collections::BTreeMap;
 pub const FLAT: f32 = 40.0;
 pub const END: f32 = 17.0;
 pub const HIGH: f32 = 4.0;
-/// How high a summary is.
-pub const BRIEF: f32 = 27.0;
-/// The same where neither hangs on the edge: a capsule, how far that is from the edge, and how far a summary is.
-pub const CAPSULE: (f32, f32) = (56.0, 6.0);
-pub const NEAR: f32 = 5.0;
-pub const BRIEF_NEAR: f32 = 4.0;
+/// How long all of a detail is, on the edge or not, and how far one that floats is from the edge.
+pub const LONG: f32 = FLAT + 2.0 * END;
+pub const NEAR: f32 = 3.0;
+/// How high a summary is, and how far from the edge if there is nothing higher beside it.
+pub const BRIEF: f32 = 26.0;
+pub const LOW: f32 = 5.0;
+/// How high it is where it is black and hangs on the edge.
+pub const BRIEF_BLACK: f32 = 27.0;
 
 /// What the user wants to see of an island while nobody needs it. Nothing chosen is not the same as `Full`: then it
 /// hides with the bar.
@@ -74,16 +76,25 @@ pub struct Scene {
     pub near: bool,
     /// Something on this screen is full screen.
     pub full: bool,
+    /// Its detail does not touch the edge as long as nothing lies there.
+    pub floats: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stand {
     Out,
     Summary,
+    /// A mark that is a part of the edge of the screen.
     Detail,
+    /// The same a little off the edge.
+    Afloat,
     Away,
 }
 impl Stand {
+    /// Is there nothing but a mark?
+    pub fn small(self) -> bool {
+        matches!(self, Stand::Detail | Stand::Afloat)
+    }
     pub fn of(s: Scene) -> Stand {
         // Start and the volume can be called over a video too.
         if s.full && !s.open && !s.news {
@@ -97,6 +108,8 @@ impl Stand {
         match (s.rest, s.follows) {
             (Some(Rest::Full), _) => Stand::Out,
             (Some(Rest::Summary), _) if s.edge && !s.covered => Stand::Summary,
+            // On a window it would look like something of that.
+            (Some(Rest::Detail), _) if s.edge && s.floats && !s.covered => Stand::Afloat,
             // A summary would lie on the tabs of a browser; a detail leaves them free.
             (Some(_), _) if s.edge => Stand::Detail,
             // In the middle of the screen it is as if nothing were chosen.
@@ -109,49 +122,12 @@ impl Stand {
     }
 }
 
-/// What of an island that hides is a part of the edge of the screen. The rest floats near it. The three do not depend on
-/// each other, only somebody's choice puts them together.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Form {
-    pub detail: bool,
-    pub summary: bool,
-    pub out: bool,
-}
-impl Form {
-    pub const JOINED: Form = Form { detail: true, summary: true, out: true };
-    pub const FLOATS: Form = Form { detail: false, summary: false, out: false };
-    pub fn joins(self, s: Stand) -> bool {
-        match s {
-            Stand::Detail => self.detail,
-            Stand::Summary => self.summary,
-            // Out of sight it is what it was.
-            Stand::Out | Stand::Away => self.out,
-        }
-    }
-    /// How long all of a detail is, with its soft ends if it has any, and how far from the edge it still reaches.
-    pub fn mark(self) -> (f32, f32) {
-        if self.detail {
-            (FLAT + 2.0 * END, HIGH)
-        } else {
-            (CAPSULE.0, NEAR + CAPSULE.1)
-        }
-    }
-    /// How far a summary reaches, with some room to what comes after it.
-    pub fn brief(self) -> f32 {
-        if self.summary {
-            BRIEF
-        } else {
-            BRIEF + 2.0 * BRIEF_NEAR
-        }
-    }
-}
-
 /// How much of the edge is kept free of windows, for what is chosen for the islands of the row. `full` is the strip of a
-/// whole bar, `brief` what a summary needs. A detail lies on the windows: it is as thin as their frame.
-pub fn strip(row: impl IntoIterator<Item = Option<Rest>>, full: f32, brief: f32) -> f32 {
+/// whole bar. A summary has the same room on both sides, and a detail lies on the windows: it is as thin as their frame.
+pub fn strip(row: impl IntoIterator<Item = Option<Rest>>, full: f32) -> f32 {
     let needs = |r| match r {
         None | Some(Rest::Full) => full,
-        Some(Rest::Summary) => brief,
+        Some(Rest::Summary) => BRIEF + 2.0 * LOW,
         Some(Rest::Detail) => 0.0,
     };
     row.into_iter().map(needs).fold(0.0, f32::max)
@@ -165,28 +141,40 @@ pub struct Run<K> {
     /// The part of the row they take when they are out.
     pub x: f32,
     pub w: f32,
+    /// Their mark floats. One of them on a window is enough to keep all of it on the edge.
+    pub afloat: bool,
 }
 
 /// The runs of a row. `how` tells how an island stands without the pointer, or a run would be gone as soon as it is
 /// pointed at. An island in the corner is in the list, but further away than `gap`, and so nobody's neighbour.
 pub fn runs<K: Copy>(row: &[Placed<K>], gap: f32, how: impl Fn(K) -> Stand) -> Vec<Run<K>> {
     let mut out: Vec<Run<K>> = vec![];
-    for p in row.iter().filter(|p| how(p.kind) == Stand::Detail) {
+    for p in row.iter().filter(|p| how(p.kind).small()) {
+        let afloat = how(p.kind) == Stand::Afloat;
         match out.last_mut().filter(|r| p.x - r.x - r.w < gap + 1.0) {
             Some(r) => {
                 r.islands.push(p.kind);
                 r.w = p.x + p.w - r.x;
+                r.afloat &= afloat;
             }
-            None => out.push(Run { islands: vec![p.kind], x: p.x, w: p.w }),
+            None => out.push(Run { islands: vec![p.kind], x: p.x, w: p.w, afloat }),
         }
     }
     out
 }
 
 impl<K> Run<K> {
-    /// Where its detail begins, which is so `long`: in the middle of the run, but whole, on a screen of that width.
-    pub fn mark(&self, long: f32, width: f32) -> f32 {
-        (self.x + (self.w - long) / 2.0).clamp(0.0, (width - long).max(0.0))
+    /// Where its detail begins: in the middle of the run, but whole, on a screen of that width.
+    pub fn mark(&self, width: f32) -> f32 {
+        (self.x + (self.w - LONG) / 2.0).clamp(0.0, (width - LONG).max(0.0))
+    }
+    /// How far that reaches from the edge.
+    pub fn reach(&self) -> f32 {
+        if self.afloat {
+            NEAR + HIGH
+        } else {
+            HIGH
+        }
     }
 }
 
@@ -196,13 +184,6 @@ impl<K> Run<K> {
 pub fn slices(long: f32, n: usize) -> Vec<(f32, f32)> {
     let at = |i: usize| (long * i as f32 / n as f32).round();
     (0..n).map(|i| (at(i), at(i + 1) - at(i))).collect()
-}
-
-/// How large the soft end of something at the edge of the screen may be, when what is beside it begins `gap` away and `lift`
-/// above the edge: until the two just touch. The end is a quarter of a circle.
-pub fn room(gap: f32, lift: f32) -> f32 {
-    let (gap, lift) = (gap.max(0.0), lift.max(0.0));
-    gap + lift + (2.0 * gap * lift).sqrt()
 }
 
 /// Whether the pointer can leave `screen` for another one somewhere between `from` and `to` of this edge. It does not
@@ -248,9 +229,9 @@ mod tests {
         let mut v = vec![];
         for rest in [None, Some(Rest::Full), Some(Rest::Summary), Some(Rest::Detail)] {
             for follows in FOLLOWS {
-                for n in 0..256 {
+                for n in 0..512 {
                     let b = |i: u32| n >> i & 1 == 1;
-                    v.push(Scene { rest, follows, edge: b(0), covered: b(1), pointed: b(2), open: b(3), news: b(4), out: b(5), near: b(6), full: b(7) });
+                    v.push(Scene { rest, follows, edge: b(0), covered: b(1), pointed: b(2), open: b(3), news: b(4), out: b(5), near: b(6), full: b(7), floats: b(8) });
                 }
             }
         }
@@ -271,7 +252,19 @@ mod tests {
     }
     #[test]
     fn what_came_out_waits_for_the_pointer_to_leave_the_row() {
-        let s = Scene { rest: Some(Rest::Detail), follows: Follows::Bar(Hide::Never), edge: true, covered: false, pointed: false, open: false, news: false, out: false, near: false, full: false };
+        let s = Scene {
+            rest: Some(Rest::Detail),
+            follows: Follows::Bar(Hide::Never),
+            edge: true,
+            covered: false,
+            pointed: false,
+            open: false,
+            news: false,
+            out: false,
+            near: false,
+            full: false,
+            floats: false,
+        };
         assert_eq!(Stand::of(Scene { near: true, ..s }), Stand::Detail, "the pointer on another one does not call it");
         assert_eq!(Stand::of(Scene { near: true, out: true, ..s }), Stand::Out, "its news are over, or the pointer has moved on");
         assert_eq!(Stand::of(Scene { out: true, ..s }), Stand::Detail);
@@ -284,6 +277,7 @@ mod tests {
                 Some(Rest::Full) => Stand::Out,
                 Some(Rest::Summary) if s.edge && s.covered => Stand::Detail,
                 Some(Rest::Summary) if s.edge => Stand::Summary,
+                Some(Rest::Detail) if s.edge && s.floats && !s.covered => Stand::Afloat,
                 Some(Rest::Detail) if s.edge => Stand::Detail,
                 _ => unset,
             };
@@ -305,43 +299,23 @@ mod tests {
     #[test]
     fn the_strip_is_as_high_as_the_row_needs() {
         use Rest::*;
-        for form in [Form::JOINED, Form::FLOATS] {
-            let strip = |row: &[Option<Rest>]| strip(row.iter().copied(), 58.0, form.brief());
-            assert_eq!(strip(&[Some(Detail), None, Some(Summary)]), 58.0);
-            assert_eq!(strip(&[Some(Summary), Some(Full)]), 58.0);
-            assert_eq!(strip(&[Some(Detail), Some(Summary), Some(Detail)]), if form.summary { 27.0 } else { 35.0 });
-            assert_eq!(strip(&[Some(Detail), Some(Detail)]), 0.0);
-            assert_eq!(strip(&[]), 0.0);
-        }
-    }
-    #[test]
-    fn each_part_of_an_island_can_hang_on_the_edge_or_not() {
-        for n in 0..8 {
-            let f = Form { detail: n & 1 == 1, summary: n & 2 == 2, out: n & 4 == 4 };
-            assert_eq!([Stand::Detail, Stand::Summary, Stand::Out, Stand::Away].map(|s| f.joins(s)), [f.detail, f.summary, f.out, f.out]);
-            assert_eq!(f.mark(), if f.detail { (74.0, 4.0) } else { (56.0, 11.0) });
-        }
+        let strip = |row: &[Option<Rest>]| strip(row.iter().copied(), 58.0);
+        assert_eq!(strip(&[Some(Detail), None, Some(Summary)]), 58.0);
+        assert_eq!(strip(&[Some(Summary), Some(Full)]), 58.0);
+        assert_eq!(strip(&[Some(Detail), Some(Summary), Some(Detail)]), 36.0);
+        assert_eq!(strip(&[Some(Summary)]), 36.0);
+        assert_eq!(strip(&[Some(Detail), Some(Detail)]), 0.0);
+        assert_eq!(strip(&[]), 0.0);
     }
     #[test]
     fn those_that_share_a_detail_lie_side_by_side() {
-        for (long, n) in [57.0, CAPSULE.0].into_iter().flat_map(|l| (1..=Island::ALL.len()).map(move |n| (l, n))) {
+        for (long, n) in [57.0, LONG].into_iter().flat_map(|l| (1..=Island::ALL.len()).map(move |n| (l, n))) {
             let v = slices(long, n);
             assert_eq!((v.len(), v[0].0, v[n - 1].0 + v[n - 1].1), (n, 0.0, long));
             assert!(v.windows(2).all(|p| p[0].0 + p[0].1 == p[1].0) && v.iter().all(|s| s.1 >= 3.0 && s.1.fract() == 0.0), "{v:?}");
         }
         assert_eq!(slices(57.0, 2), [(0.0, 29.0), (29.0, 28.0)]);
     }
-    #[test]
-    fn a_soft_end_stops_where_the_next_one_begins() {
-        // As high as an end so large is, `gap` away from what it belongs to.
-        let high = |end: f32, gap: f32| if gap >= end { 0.0 } else { end - (end * end - (end - gap) * (end - gap)).sqrt() };
-        for (gap, lift) in [(8.0, 8.0), (8.0, 11.0), (3.5, 8.0), (40.0, 8.0)] {
-            assert!((high(room(gap, lift), gap) - lift).abs() < 0.01);
-            assert!(high(room(gap, lift) + 2.0, gap) > lift);
-        }
-        assert_eq!((room(8.0, 0.0), room(-5.0, 8.0), room(0.0, 0.0)), (8.0, 8.0, 0.0));
-    }
-
     fn row(stands: &str) -> Vec<Placed<(usize, char)>> {
         stands.chars().enumerate().map(|(i, c)| Placed { kind: (i, c), x: 100.0 + i as f32 * 108.0, w: 100.0 }).collect()
     }
@@ -349,6 +323,7 @@ mod tests {
         runs(row, 8.0, |k| match k.1 {
             'd' => Stand::Detail,
             's' => Stand::Summary,
+            'f' => Stand::Afloat,
             'a' => Stand::Away,
             _ => Stand::Out,
         })
@@ -362,7 +337,39 @@ mod tests {
         assert!(of("ossa").is_empty() && of("").is_empty());
         let r = &found(&row("oddo"))[0];
         assert_eq!((r.x, r.w), (208.0, 208.0));
-        assert_eq!((r.mark(74.0, 1920.0) + 37.0, r.mark(56.0, 1920.0) + 28.0), (312.0, 312.0), "in the middle of both");
+        assert_eq!((r.mark(1920.0) + 37.0, LONG), (312.0, 74.0), "in the middle of both");
+    }
+    #[test]
+    fn a_shared_mark_floats_only_as_a_whole() {
+        let of = |s: &str| found(&row(s)).iter().map(|r| (r.islands.len(), r.afloat, r.reach())).collect::<Vec<_>>();
+        assert_eq!(of("fff"), [(3, true, 7.0)]);
+        for one in ["dff", "fdf", "ffd", "ddd"] {
+            assert_eq!(of(one), [(3, false, 4.0)], "{one}");
+        }
+        assert_eq!(of("fod"), [(1, true, 7.0), (1, false, 4.0)]);
+    }
+    #[test]
+    fn a_capsule_sinks_under_a_window_and_rises_again() {
+        let s = Scene {
+            rest: Some(Rest::Detail),
+            follows: Follows::Bar(Hide::Never),
+            edge: true,
+            covered: false,
+            pointed: false,
+            open: false,
+            news: false,
+            out: false,
+            near: false,
+            full: false,
+            floats: true,
+        };
+        let over = Scene { covered: true, ..s };
+        assert_eq!((Stand::of(s), Stand::of(over)), (Stand::Afloat, Stand::Detail));
+        // The two kinds of detail differ in nothing else.
+        for s in scenes() {
+            let (a, b) = (Stand::of(Scene { floats: true, ..s }), Stand::of(Scene { floats: false, ..s }));
+            assert!(a == b || (a, b, s.covered, s.rest) == (Stand::Afloat, Stand::Detail, false, Some(Rest::Detail)), "{s:?}");
+        }
     }
     #[test]
     fn the_one_in_the_corner_has_no_neighbours() {
@@ -370,9 +377,9 @@ mod tests {
         v.push(Placed { kind: (2, 'd'), x: 1872.0, w: 40.0 });
         let r = found(&v);
         assert_eq!((r.len(), r[0].islands.len(), r[1].islands[0].0), (2, 2, 2));
-        assert_eq!(r[1].mark(74.0, 1920.0), 1846.0, "all of it is on the screen");
-        let left = Run { islands: vec![0], x: 8.0, w: 40.0 };
-        assert_eq!((left.mark(74.0, 1920.0), left.mark(74.0, 50.0)), (0.0, 0.0));
+        assert_eq!(r[1].mark(1920.0), 1846.0, "all of it is on the screen");
+        let left = Run { islands: vec![0], x: 8.0, w: 40.0, afloat: false };
+        assert_eq!((left.mark(1920.0), left.mark(50.0)), (0.0, 0.0));
     }
     #[test]
     fn only_a_screen_right_behind_the_edge_shares_it() {

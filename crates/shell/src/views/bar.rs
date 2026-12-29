@@ -18,12 +18,13 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// All that is left of an island at the edge of the screen, without the soft ends, which make it longer by half of each.
 pub const LINE: (f32, f32) = (stand::FLAT + stand::END, stand::HIGH);
-/// The same for one that hangs on the edge or not.
-pub fn mark(joined: bool) -> (f32, f32) {
-    if joined {
+/// How large something is that is only a mark. What is black grows its ends itself; glass is as long as all of the mark that
+/// takes its place.
+pub fn line(black: bool) -> (f32, f32) {
+    if black {
         LINE
     } else {
-        stand::CAPSULE
+        (stand::LONG, stand::HIGH)
     }
 }
 /// The sprite of the mark, among those of the apps.

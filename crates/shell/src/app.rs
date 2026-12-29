@@ -1667,7 +1667,7 @@ impl App {
             if self.st.music_shown() && self.st.cfg.bar.rest_of(Island::Music).is_none() && reached(s.music_area(&self.st)) {
                 self.beneath.push((s.m.id, Island::Music));
             }
-            let under = |i: &Island| s.brief_area(&self.st, *i).is_some_and(reached);
+            let under = |i: &Island| s.rest_area(&self.st, *i).is_some_and(reached);
             self.beneath.extend(self.st.cfg.bar.order.iter().copied().chain(self.st.music_shown().then_some(Island::Music)).filter(under).map(|i| (s.m.id, i)));
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
@@ -1790,7 +1790,7 @@ impl App {
                 rest.insert(i, stand(bar, i, side, Known { covered, ..Default::default() }));
             }
             let from = self.along(s);
-            let shrunk = now.get(&Island::Music) == Some(&Stand::Detail) && s.stand(Island::Music) != Stand::Detail;
+            let shrunk = now.get(&Island::Music).is_some_and(|s| s.small()) && !s.stand(Island::Music).small();
             if self.screens[n].step_aside(&self.st, self.motion, side, (now, rest), from) {
                 if shrunk {
                     self.music_shrunk(n);

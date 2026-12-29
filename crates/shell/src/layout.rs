@@ -6,7 +6,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Sides;
 use smooth_core::config::{Edge, Island};
 use smooth_core::layout::{fit_apps, grow, row, widen, Item, Placed};
-use smooth_core::stand::{room, runs, slices, Rest, Run, Stand, BRIEF, BRIEF_NEAR, END, NEAR};
+use smooth_core::stand::{runs, slices, Rest, Run, Stand, BRIEF, END, HIGH, LONG, LOW, NEAR};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -16,40 +16,34 @@ pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
-/// What the glass of an island has to do with the edge of the screen. It keeps that for good, so another one means other glass.
+/// How the glass of an island is made. It keeps that for good, so another one means other glass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Joint {
-    /// Nothing. It is never small.
+    /// It is never small.
     Plain,
-    /// It hangs there and is black, as a part of the frame.
+    /// It is no glass, but black and a part of the frame.
     Black,
-    /// It hangs there and is glass like the others.
-    Edge,
-    /// It floats, but can be so small that it needs an outline.
-    Near,
+    /// It can become a mark on the edge of the screen.
+    Small,
 }
-impl Joint {
-    pub fn hangs(self) -> bool {
-        matches!(self, Joint::Black | Joint::Edge)
-    }
-}
-pub fn joint(st: &State, i: Island, s: Stand) -> Joint {
-    let bar = &st.cfg.bar;
-    match () {
-        _ if bar.black(i) => Joint::Black,
-        _ if !bar.shrinks(i) => Joint::Plain,
-        _ if bar.form(i).joins(s) => Joint::Edge,
-        _ => Joint::Near,
+pub fn joint(st: &State, i: Island) -> Joint {
+    match &st.cfg.bar {
+        b if b.black(i) => Joint::Black,
+        b if b.shrinks(i) => Joint::Small,
+        _ => Joint::Plain,
     }
 }
 /// How far an island is from the edge.
 fn off(st: &State, i: Island, s: Stand) -> f32 {
+    // All of them have their middle on one line.
+    let line = |h: f32| MARGIN + (bar::PILL_H - h) / 2.0;
     match s {
-        _ if joint(st, i, s).hangs() => 0.0,
-        Stand::Detail => NEAR,
-        Stand::Summary => BRIEF_NEAR,
-        // All of them have their middle on one line.
-        Stand::Out | Stand::Away => MARGIN + (bar::PILL_H - if i == Island::Pill { bar::PILL_H } else { bar::H }) / 2.0,
+        _ if st.cfg.bar.joins(i, s) => 0.0,
+        Stand::Detail | Stand::Afloat => NEAR,
+        // With nobody beside it there is no such line.
+        Stand::Summary if i == Island::Music || st.cfg.bar.low() => LOW,
+        Stand::Summary => line(BRIEF),
+        Stand::Out | Stand::Away => line(if i == Island::Pill { bar::PILL_H } else { bar::H }),
     }
 }
 /// Where an island goes that begins at `x` and is so large. Whatever it is, it grows away from the edge.
@@ -57,8 +51,8 @@ pub fn stands_at(st: &State, ctx: Ctx, i: Island, s: Stand, x: f32, (w, h): (f32
     let off = off(st, i, s);
     rect(x, if st.cfg.bar.edge_of(i) == Edge::Bottom { ctx.h - off - h } else { off }, w, h)
 }
-/// How much there is between something and the edge it belongs to.
-fn lift(st: &State, ctx: Ctx, i: Island, r: Rect) -> f32 {
+/// How much there is between something and the edge it belongs to; nothing if it hangs there.
+pub fn lift(st: &State, ctx: Ctx, i: Island, r: Rect) -> f32 {
     // Beyond the point the numbers are not exact.
     let d = if st.cfg.bar.edge_of(i) == Edge::Bottom { ctx.h - r.bottom() } else { r.y };
     if d < 0.5 {
@@ -68,23 +62,10 @@ fn lift(st: &State, ctx: Ctx, i: Island, r: Rect) -> f32 {
     }
 }
 
-/// What the glass of the islands has to know of each other: those that lie on one curve are one piece, and soft ends stop where the
-/// next one begins.
-pub fn sides(st: &State, ctx: Ctx, places: &[(Island, Rect)]) -> Vec<Sides> {
-    let of = |(i, a): &(Island, Rect)| {
-        let mut s = Sides::FREE;
-        for (o, b) in places.iter().filter(|p| p.0 != *i && st.cfg.bar.edge_of(p.0) == st.cfg.bar.edge_of(*i)) {
-            let (n, gap) = if b.cx() < a.cx() { (0, a.x - b.right()) } else { (1, b.x - a.right()) };
-            match lift(st, ctx, *o, *b) {
-                _ if gap == 0.0 && (a.y, a.h) == (b.y, b.h) => s.shared[n] = true,
-                // Both have an end there.
-                0.0 => s.room[n] = s.room[n].min(gap.max(0.0) / 2.0),
-                up => s.most = s.most.min(room(gap, up)),
-            }
-        }
-        s
-    };
-    places.iter().map(of).collect()
+/// On which sides an island lies on one mark with the next.
+pub fn shared(places: &[(Island, Rect)]) -> Vec<Sides> {
+    let meet = |a: Rect, b: Rect| a.right() == b.x && (a.y, a.h) == (b.y, b.h);
+    places.iter().map(|(_, r)| [places.iter().any(|o| meet(o.1, *r)), places.iter().any(|o| meet(*r, o.1))]).collect()
 }
 
 /// How the islands of a screen look: now, and while nobody needs them. One that is not in there is out.
@@ -107,8 +88,8 @@ impl Stands {
     pub fn what(&self, st: &State, i: Island) -> What {
         match self.of(st, i) {
             Stand::Summary => What::Brief(i),
-            Stand::Detail => What::Line(i),
-            _ => What::Island(i),
+            Stand::Detail | Stand::Afloat => What::Line(i),
+            Stand::Out | Stand::Away => What::Island(i),
         }
     }
 }
@@ -120,6 +101,9 @@ pub struct Row {
     pub rest: Vec<Placed<Island>>,
     /// The details, each with the islands that share it and come out together.
     pub runs: Vec<Run<Island>>,
+    /// What there is instead of the glass of a detail that hangs on the edge. Without its soft ends, which make it as long as
+    /// the place of that.
+    pub marks: Vec<(Island, Rect)>,
 }
 
 /// Places in units of the interface, on a screen of `w`×`h` such units, with every island out. Fills in `ctx.apps`.
@@ -196,23 +180,33 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
         (p.kind, stands_at(st, *ctx, p.kind, how, p.x, (p.w, h)))
     };
     // Neighbours that are details now lie on one, each on a part of it. With one of them out they are no neighbours any more.
-    let small = |i: Island| stands.of(st, i) == Stand::Detail && !open(i);
-    let mut places: Vec<_> = placed.iter().filter(|p| !small(p.kind)).map(|p| place(*p)).collect();
-    for r in smooth_core::stand::runs(&rest, GAP, |i| if small(i) { Stand::Detail } else { Stand::Out }) {
-        let form = st.cfg.bar.form(r.islands[0]);
-        let (w, h) = bar::mark(form.detail);
-        let x = (r.mark(form.mark().0, ctx.w) + if form.detail { END / 2.0 } else { 0.0 }).round();
-        let parts = slices(w, r.islands.len());
-        places.extend(r.islands.iter().zip(parts).map(|(i, (at, w))| (*i, stands_at(st, *ctx, *i, Stand::Detail, x + at, (w, h)))));
+    let how = |i: Island| if open(i) { Stand::Out } else { stands.of(st, i) };
+    let mut places: Vec<_> = placed.iter().filter(|p| !how(p.kind).small()).map(|p| place(*p)).collect();
+    let mut marks = vec![];
+    for r in smooth_core::stand::runs(&rest, GAP, how) {
+        let x = r.mark(ctx.w).round();
+        let c = *ctx;
+        let parts = |s: Stand, x: f32, (long, h): (f32, f32)| {
+            let at = |(i, (at, w)): (&Island, (f32, f32))| (*i, stands_at(st, c, *i, s, x + at, (w, h)));
+            r.islands.iter().zip(slices(long, r.islands.len())).map(at).collect::<Vec<_>>()
+        };
+        places.extend(parts(if r.afloat { Stand::Afloat } else { Stand::Detail }, x, (LONG, HIGH)));
+        if !r.afloat {
+            marks.extend(parts(Stand::Detail, (x + END / 2.0).round(), bar::LINE));
+        }
     }
     // What is painted later lies on top, so they stay in order.
     places.sort_by_key(|p| rest.iter().position(|r| r.kind == p.0));
-    Row { places, rest, runs }
+    Row { places, rest, runs, marks }
 }
 
 /// Where the island of the music goes, closed or open: in the middle of the upper edge. It grows downwards.
 pub fn music(st: &State, ctx: Ctx, how: Stand, s: (f32, f32)) -> Rect {
     stands_at(st, ctx, Island::Music, how, ((ctx.w - s.0) / 2.0).round(), s)
+}
+/// The same for its mark, if it has one.
+pub fn music_mark(st: &State, ctx: Ctx, how: Stand) -> Option<Rect> {
+    (how == Stand::Detail && joint(st, Island::Music) == Joint::Small).then(|| music(st, ctx, how, bar::LINE))
 }
 /// The edge something at the height `y` hangs on; whatever opens there opens away from it.
 pub fn edge_at(st: &State, y: f32) -> Edge {
@@ -278,7 +272,7 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     if if edge == Edge::Bottom { y > ctx.h - STRIP } else { y < STRIP } {
         let line = match edge {
             Edge::Bottom => ctx.h - STRIP,
-            Edge::Top if st.music_shown() && joint(st, Island::Music, Stand::Out).hangs() => bar::H,
+            Edge::Top if st.music_shown() && st.cfg.bar.black(Island::Music) => bar::H,
             Edge::Top => STRIP,
         };
         return above(st, ctx, rect(x, line, 0.0, 0.0), s, 4.0);
@@ -374,6 +368,7 @@ mod tests {
     fn stands(st: &State, but: &[(Island, Stand)]) -> Stands {
         let how = |i: &Island| match st.cfg.bar.rest_of(*i) {
             Some(Rest::Summary) => Stand::Summary,
+            Some(Rest::Detail) if st.cfg.bar.floats(*i) => Stand::Afloat,
             Some(Rest::Detail) => Stand::Detail,
             _ => Stand::Out,
         };
@@ -382,84 +377,58 @@ mod tests {
         now.extend(but.iter().copied());
         Stands { now, rest }
     }
-    fn hanging(st: &State, ctx: Ctx, r: Rect) -> bool {
-        if st.cfg.bar.edge == Edge::Bottom {
-            r.bottom() == ctx.h
-        } else {
-            r.y == 0.0
-        }
-    }
     #[test]
     fn neighbouring_details_are_one_and_the_rest_of_the_row_does_not_move() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        for (edge, finish) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| Finish::ALL.iter().map(move |f| (e, *f))) {
-            let joined = finish == Finish::Curve;
+        for (edge, finish, over) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| Finish::ALL.iter().flat_map(move |f| [false, true].map(|o| (e, *f, o)))) {
+            // A capsule sinks to the edge under a window, and is what the others are then.
+            let afloat = finish == Finish::Capsule && !over;
             (st.cfg.bar.edge, st.cfg.bar.finish) = (edge, finish);
             st.cfg.bar.rest.clear();
             let before = islands(&st, &sh, &mut ctx, None);
             for i in [Island::Memory, Island::Cpu, Island::Ai] {
                 st.cfg.bar.rest.insert(i, Rest::Detail);
             }
-            let row = standing(&st, &sh, &mut ctx, None, &stands(&st, &[]));
-            let at = |i: Island| row.places.iter().find(|p| p.0 == i).unwrap().1;
-            // Each has a part of it, and they do not lie on each other.
-            let (mut a, mut b) = (at(Island::Memory), at(Island::Cpu));
-            if a.x > b.x {
-                std::mem::swap(&mut a, &mut b);
+            let mut how = stands(&st, &[]);
+            if over {
+                // One of the two is enough.
+                how.now.insert(Island::Cpu, Stand::Detail);
+                how.now.insert(Island::Ai, Stand::Detail);
+                how.rest = how.now.clone();
             }
-            let (long, high) = bar::mark(joined);
-            assert_eq!((a.right(), a.w + b.w, a.y, a.h, b.h), (b.x, long, b.y, high, high));
-            assert_eq!((at(Island::Ai).w, at(Island::Ai).y), (long, a.y));
-            assert_eq!(row.runs.len(), 2);
+            let row = standing(&st, &sh, &mut ctx, None, &how);
+            let at = |i: Island| row.places.iter().find(|p| p.0 == i).unwrap().1;
+            let mark = |i: Island| row.marks.iter().find(|p| p.0 == i).map(|p| p.1);
+            // Each has a part of it, and they do not lie on each other.
+            let pair = if at(Island::Memory).x < at(Island::Cpu).x { [Island::Memory, Island::Cpu] } else { [Island::Cpu, Island::Memory] };
+            let [a, b] = pair.map(at);
+            assert_eq!((a.right(), a.w + b.w, a.y, a.h, b.h), (b.x, LONG, b.y, HIGH, HIGH));
+            assert_eq!((at(Island::Ai).w, at(Island::Ai).y), (LONG, a.y));
+            assert_eq!(row.runs.iter().map(|r| r.afloat).collect::<Vec<_>>(), [afloat; 2]);
+            let v: Vec<_> = pair.map(|i| (i, at(i))).into();
+            assert_eq!(super::shared(&v), [[false, true], [true, false]]);
+            // On the edge there is a mark instead, in the same place and with room for its ends.
+            assert_eq!(row.marks.len(), if afloat { 0 } else { 3 });
+            if let [Some(m), Some(n)] = pair.map(mark) {
+                assert_eq!((m.right(), m.w + n.w, m.y, n.h), (n.x, bar::LINE.0, a.y, HIGH));
+                assert!((m.x - a.x - END / 2.0).abs() <= 0.5 && (b.right() - n.right() - END / 2.0).abs() <= 0.5, "{m:?} {a:?}");
+            }
             for (i, r) in &before {
                 if st.cfg.bar.hides(*i) {
                     let off = if edge == Edge::Bottom { ctx.h - at(*i).bottom() } else { at(*i).y };
-                    assert_eq!(off, if joined { 0.0 } else { 5.0 });
+                    assert_eq!(off, if afloat { 3.0 } else { 0.0 });
                 } else {
                     assert_eq!(at(*i), *r, "{i:?}");
                 }
             }
-            // One that is out has its place in the row again, but on the edge if it belongs there. The other has all of the
-            // detail to itself.
-            let row = standing(&st, &sh, &mut ctx, None, &stands(&st, &[(Island::Cpu, Stand::Out)]));
-            let (cpu, was) = (row.places.iter().find(|p| p.0 == Island::Cpu).unwrap().1, before.iter().find(|p| p.0 == Island::Cpu).unwrap().1);
-            assert!((cpu.x, cpu.w) == (was.x, was.w) && if joined { hanging(&st, ctx, cpu) } else { cpu == was }, "{cpu:?}");
-            assert_eq!(row.places.iter().find(|p| p.0 == Island::Memory).unwrap().1.w, long);
+            // One that is out is where it was, as if it did not hide. The other has all of the detail to itself.
+            how.now.insert(Island::Cpu, Stand::Out);
+            let row = standing(&st, &sh, &mut ctx, None, &how);
+            assert_eq!(row.places.iter().find(|p| p.0 == Island::Cpu), before.iter().find(|p| p.0 == Island::Cpu));
+            assert_eq!(row.places.iter().find(|p| p.0 == Island::Memory).unwrap().1.w, LONG);
+            assert!(row.marks.iter().all(|m| m.0 != Island::Cpu));
             assert_eq!(row.runs.len(), 2, "they still belong together");
-        }
-    }
-    /// Two that share a detail, one beside them that is out, one that never hides.
-    #[test]
-    fn soft_ends_stop_where_the_next_island_begins() {
-        let sh = shared();
-        let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        st.cfg.bar.order = vec![Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps];
-        for edge in [Edge::Bottom, Edge::Top] {
-            (st.cfg.bar.edge, st.cfg.bar.finish) = (edge, Finish::Curve);
-            st.cfg.bar.rest = [Island::Github, Island::Cpu, Island::Memory].map(|i| (i, Rest::Detail)).into();
-            let row = |ctx: &mut Ctx, but: &[(Island, Stand)]| {
-                let mut v = standing(&st, &sh, ctx, None, &stands(&st, but)).places;
-                v.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
-                let s = sides(&st, *ctx, &v);
-                v.into_iter().zip(s).collect::<Vec<_>>()
-            };
-            let all = row(&mut ctx, &[]);
-            let shared: Vec<_> = all.iter().filter(|x| st.cfg.bar.hides(x.0 .0)).map(|x| x.1.shared).collect();
-            assert_eq!(shared, [[false, true], [true, true], [true, false]]);
-            // All of them out: two of the curve have an end each in the gap between them.
-            let out = row(&mut ctx, &[Island::Github, Island::Cpu, Island::Memory].map(|i| (i, Stand::Out)));
-            for p in out.windows(2) {
-                let ((a, b), gap) = ((&p[0], &p[1]), p[1].0 .1.x - p[0].0 .1.right());
-                assert!(!a.1.shared[1] && !b.1.shared[0]);
-                match (st.cfg.bar.hides(a.0 .0), st.cfg.bar.hides(b.0 .0)) {
-                    (true, true) => assert!((a.1.room[1] - gap / 2.0).abs() < 0.01 && (b.1.room[0] - gap / 2.0).abs() < 0.01),
-                    // The next one does not touch the edge, so only the height counts, and it is not less than the gap.
-                    (true, false) => assert!(a.1.room[1] == f32::MAX && a.1.most > gap && a.1.most < 40.0, "{:?}", a.1),
-                    (false, true) => assert!(b.1.room[0] == f32::MAX && b.1.most > gap && b.1.most < 40.0, "{:?}", b.1),
-                    _ => {}
-                }
-            }
         }
     }
     #[test]
@@ -468,46 +437,81 @@ mod tests {
         st.cfg.bar.rest.insert(Island::Cpu, Rest::Detail);
         for finish in Finish::ALL {
             st.cfg.bar.finish = *finish;
-            let glass = if *finish == Finish::Curve { Joint::Edge } else { Joint::Near };
-            for s in [Stand::Detail, Stand::Summary, Stand::Out, Stand::Away] {
-                st.cfg.bar.music_color = MusicColor::Black;
-                assert_eq!([Island::Cpu, Island::Pill, Island::Music].map(|i| joint(&st, i, s)), [glass, Joint::Plain, Joint::Black]);
-                st.cfg.bar.music_color = MusicColor::Bar;
-                assert_eq!(joint(&st, Island::Music, s), glass);
-            }
+            st.cfg.bar.music_color = MusicColor::Black;
+            assert_eq!([Island::Cpu, Island::Pill, Island::Music].map(|i| joint(&st, i)), [Joint::Small, Joint::Plain, Joint::Black]);
+            st.cfg.bar.music_color = MusicColor::Bar;
+            assert_eq!(joint(&st, Island::Music), Joint::Small);
         }
-        assert!(Joint::Black.hangs() && Joint::Edge.hangs() && !Joint::Near.hangs() && !Joint::Plain.hangs());
     }
+    /// Whatever there is of an island: the row of pixels at the very edge belongs to it, as wide as what is seen, so a click
+    /// beside it is one for the window there.
     #[test]
-    fn a_capsule_is_called_at_the_very_edge() {
+    fn everything_is_reached_at_the_very_edge() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        st.cfg.bar.finish = Finish::Capsule;
-        st.cfg.bar.music_color = MusicColor::Bar;
-        st.cfg.bar.rest = [(Island::Cpu, Rest::Detail), (Island::Pill, Rest::Summary)].into();
-        for edge in [Edge::Bottom, Edge::Top] {
-            st.cfg.bar.edge = edge;
-            let st_ = stands(&st, &[]);
-            for (i, r) in standing(&st, &sh, &mut ctx, None, &st_).places {
-                let t = to_the_edge(&st, ctx, &st_.what(&st, i), r).unwrap();
-                // As wide as what is seen, so a click beside it is one for the window there.
-                assert!((t.x, t.w) == (r.x, r.w) && hanging(&st, ctx, t) && t.h > r.h / 2.0, "{i:?} {t:?}");
+        let at_edge = |st: &State, ctx: Ctx, what: &What, r: Rect, edge: Edge| {
+            let t = to_the_edge(st, ctx, what, r).unwrap_or(r);
+            assert_eq!((t.x, t.w), (r.x, r.w), "{what:?}");
+            assert!(if edge == Edge::Bottom { t.bottom() == ctx.h } else { t.y == 0.0 }, "{what:?} {t:?}");
+            // Together they leave no gap.
+            assert!(t.y <= r.bottom() && r.y <= t.bottom());
+        };
+        for (edge, finish, rest) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| Finish::ALL.iter().flat_map(move |f| Rest::ALL.iter().map(move |r| (e, *f, *r)))) {
+            (st.cfg.bar.edge, st.cfg.bar.finish) = (edge, finish);
+            st.cfg.bar.rest = [(Island::Cpu, Rest::Detail), (Island::Pill, rest), (Island::Status, Rest::Summary)].into();
+            for how in [Stand::Out, Stand::Summary, Stand::Detail, Stand::Afloat] {
+                let s = stands(&st, &[(Island::Cpu, how), (Island::Status, how)]);
+                for (i, r) in standing(&st, &sh, &mut ctx, None, &s).places {
+                    at_edge(&st, ctx, &s.what(&st, i), r, edge);
+                }
             }
         }
-        // The music has the same at the top, whether it is small or open.
+        // The music has the same at the top, whether it is small or open, black or not.
         st.cfg.bar.edge = Edge::Bottom;
-        for (what, how, s) in [(What::Line(Island::Music), Stand::Detail, (56.0, 6.0)), (What::Brief(Island::Music), Stand::Summary, (90.0, 27.0)), (What::Music, Stand::Out, (400.0, 170.0))] {
-            let r = music(&st, ctx, how, s);
-            let t = to_the_edge(&st, ctx, &what, r).unwrap();
-            assert!(r.y > 0.0 && t.y == 0.0 && (t.x, t.w) == (r.x, r.w), "{r:?} {t:?}");
-            st.cfg.bar.finish = Finish::Curve;
-            let r = music(&st, ctx, how, s);
-            assert!(r.y == 0.0 && to_the_edge(&st, ctx, &what, r).is_none());
-            st.cfg.bar.finish = Finish::Capsule;
+        for (color, finish) in MusicColor::ALL.iter().flat_map(|c| Finish::ALL.iter().map(move |f| (*c, *f))) {
+            (st.cfg.bar.music_color, st.cfg.bar.finish) = (color, finish);
+            let line = bar::line(st.cfg.bar.black(Island::Music));
+            for (what, how, s) in [
+                (What::Line(Island::Music), Stand::Detail, line),
+                (What::Line(Island::Music), Stand::Afloat, line),
+                (What::Brief(Island::Music), Stand::Summary, (90.0, 26.0)),
+                (What::Music, Stand::Out, (400.0, 170.0)),
+            ] {
+                let r = music(&st, ctx, how, s);
+                at_edge(&st, ctx, &what, r, Edge::Top);
+                let off = match how {
+                    _ if color == MusicColor::Black => 0.0,
+                    Stand::Detail => 0.0,
+                    Stand::Afloat => 3.0,
+                    Stand::Summary => 5.0,
+                    _ => 11.0,
+                };
+                assert_eq!(r.y, off, "{color:?} {how:?}");
+                assert_eq!(music_mark(&st, ctx, how).is_some(), how == Stand::Detail && color == MusicColor::Bar);
+            }
         }
     }
     #[test]
-    fn summaries_lie_on_the_edge_and_make_room_for_the_one_that_comes_out() {
+    fn a_summary_lies_on_the_line_of_the_others_or_near_the_edge_if_there_are_none() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        for (edge, finish) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| Finish::ALL.iter().map(move |f| (e, *f))) {
+            (st.cfg.bar.edge, st.cfg.bar.finish) = (edge, finish);
+            let mut off = |st: &State, i: Island| {
+                let r = standing(st, &sh, &mut ctx, None, &stands(st, &[])).places.iter().find(|p| p.0 == i).unwrap().1;
+                (if edge == Edge::Bottom { 1080.0 - r.bottom() } else { r.y }, r)
+            };
+            st.cfg.bar.rest = [(Island::Cpu, Rest::Summary)].into();
+            let ((d, cpu), (_, pill)) = (off(&st, Island::Cpu), off(&st, Island::Pill));
+            assert_eq!((d, cpu.h, cpu.cy()), (18.0, 26.0, pill.cy()));
+            st.cfg.bar.rest = st.cfg.bar.order.iter().map(|i| (*i, Rest::Summary)).collect();
+            assert_eq!(off(&st, Island::Cpu).0, 5.0);
+            // As much room on its other side.
+            assert_eq!(st.cfg.bar.strip(STRIP), 36.0);
+        }
+    }
+    #[test]
+    fn summaries_make_room_for_the_one_that_comes_out() {
         let sh = shared();
         for (w, edge) in [1920.0, 1280.0, 1000.0].into_iter().flat_map(|w| [Edge::Bottom, Edge::Top].map(|e| (w, e))) {
             let (mut ctx, mut st) = screen(w, 1080.0);
@@ -523,13 +527,13 @@ mod tests {
             };
             assert!(apart(&rest.places) && rest.runs.is_empty());
             for (i, r) in rest.places.iter().filter(|p| p.0 != Island::ShowDesktop) {
-                assert!(r.h == BRIEF && hanging(&st, ctx, *r), "{i:?}");
+                assert!(r.h == BRIEF && (r.y == 0.0) == (r.bottom() == ctx.h), "{i:?} floats");
                 let one = standing(&st, &sh, &mut ctx, None, &stands(&st, &[(*i, Stand::Out)]));
                 assert!(apart(&one.places), "{i:?} on {w}");
                 assert_eq!(one.rest, rest.rest, "what lies under it is asked for the place it rests in");
                 let out = one.places.iter().find(|p| p.0 == *i).unwrap().1;
-                assert!(out.w == bar::size(&st, &sh, ctx, *i).0 && out.h > r.h && hanging(&st, ctx, out), "{i:?} {out:?}");
-                // Over a window it is a curve, in the middle of where it was.
+                assert!(out.w == bar::size(&st, &sh, ctx, *i).0 && out.h > r.h, "{i:?} {out:?}");
+                // Over a window it is a mark, in the middle of where it was.
                 let mut over = stands(&st, &[(*i, Stand::Detail)]);
                 over.rest.insert(*i, Stand::Detail);
                 let small = standing(&st, &sh, &mut ctx, None, &over);
@@ -542,15 +546,22 @@ mod tests {
         }
     }
     #[test]
-    fn a_panel_grows_out_of_the_edge_when_its_island_hides() {
+    fn a_panel_grows_out_of_an_island_that_hides_like_out_of_any_other() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        for (edge, how) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| [Rest::Summary, Rest::Detail].map(|h| (e, h))) {
+        for edge in [Edge::Bottom, Edge::Top] {
             st.cfg.bar.edge = edge;
-            st.cfg.bar.rest.insert(Island::Pill, how);
-            let row = standing(&st, &sh, &mut ctx, Some((Island::Pill, (500.0, 400.0))), &stands(&st, &[]));
-            let r = row.places.iter().find(|p| p.0 == Island::Pill).unwrap().1;
-            assert!((r.w, r.h) == (500.0, 400.0) && hanging(&st, ctx, r), "{r:?}");
+            st.cfg.bar.rest.clear();
+            let open = |st: &State, ctx: &mut Ctx| {
+                let row = standing(st, &sh, ctx, Some((Island::Pill, (500.0, 400.0))), &stands(st, &[]));
+                assert!(row.marks.is_empty());
+                row.places.iter().find(|p| p.0 == Island::Pill).unwrap().1
+            };
+            let usual = open(&st, &mut ctx);
+            for how in [Rest::Summary, Rest::Detail] {
+                st.cfg.bar.rest.insert(Island::Pill, how);
+                assert_eq!(open(&st, &mut ctx), usual);
+            }
         }
     }
     #[test]

@@ -4,8 +4,8 @@ use crate::layout::{self, Joint};
 use crate::state::*;
 use crate::ui::*;
 use crate::views;
-use smooth_compose::notch::{self, Outline};
-use smooth_compose::{Bitmap, Gfx, Painter, Sides};
+use smooth_compose::notch::Outline;
+use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, Config, Edge, Finish, Island, MusicColor};
@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [top] [capsule] [music-bar] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
+/// `what out.png [light] [top] [detail] [capsule] [music-bar] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -47,6 +47,9 @@ pub fn run(args: &[String]) -> Result<()> {
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         if has("top") {
             st.cfg.bar.edge = Edge::Top;
+        }
+        if has("detail") {
+            st.cfg.bar.rest.insert(Island::Memory, Rest::Detail);
         }
         if has("capsule") {
             st.cfg.bar.finish = Finish::Capsule;
@@ -108,17 +111,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         // What is left of the islands at the edge: `-over` with windows under them, `-out` with the pointer on the first.
-        "bar-detail" | "bar-detail-out" | "bar-summary" | "bar-summary-out" => {
+        "bar-detail" | "bar-detail-over" | "bar-detail-out" | "bar-summary" | "bar-summary-out" => {
             // One between others that are as ever.
             let how = if name.starts_with("bar-detail") { Rest::Detail } else { Rest::Summary };
             st.cfg.bar.rest.insert(Island::Memory, how);
             return Some(vec![]);
         }
-        "bar-details" | "bar-summaries" | "bar-summaries-over" | "bar-summaries-out" | "bar-mixed" | "bar-two" | "bar-two-out" | "bar-merged" | "bar-merged-out" => {
+        "bar-details" | "bar-details-over" | "bar-summaries" | "bar-summaries-over" | "bar-summaries-out" | "bar-mixed" | "bar-two" | "bar-two-over" | "bar-two-out" | "bar-merged"
+        | "bar-merged-out" => {
+            if name.starts_with("bar-summaries") {
+                // One that is always whole would keep the others up on its line.
+                st.cfg.bar.order.retain(|i| smooth_core::stand::has_summary(*i));
+            }
             let order = st.cfg.bar.order.clone();
             let all = |r: Rest| order.iter().map(|i| (*i, r)).collect::<Vec<_>>();
             st.cfg.bar.rest.extend(match name {
-                "bar-details" => all(Rest::Detail),
+                "bar-details" | "bar-details-over" => all(Rest::Detail),
                 "bar-mixed" => vec![
                     (Island::Github, Rest::Detail),
                     (Island::Cpu, Rest::Summary),
@@ -127,7 +135,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     (Island::Ai, Rest::Detail),
                     (Island::ShowDesktop, Rest::Detail),
                 ],
-                "bar-two" | "bar-two-out" => vec![(Island::Cpu, Rest::Detail), (Island::Memory, Rest::Detail)],
+                "bar-two" | "bar-two-over" | "bar-two-out" => vec![(Island::Cpu, Rest::Detail), (Island::Memory, Rest::Detail)],
                 "bar-merged" | "bar-merged-out" => vec![(Island::Cpu, Rest::Detail), (Island::Memory, Rest::Detail), (Island::Status, Rest::Detail)],
                 _ => all(Rest::Summary),
             });
@@ -752,9 +760,10 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 fn hangs(w: &What) -> bool {
     matches!(w, What::Line(_) | What::Brief(_) | What::Music | What::Island(Island::Music))
 }
-/// How the island stands that shows this.
-fn how(w: &What) -> Stand {
+/// How the island of the music stands that shows this.
+fn how(st: &State, w: &What) -> Stand {
     match w {
+        What::Line(_) if st.cfg.bar.floats(Island::Music) => Stand::Afloat,
         What::Line(_) => Stand::Detail,
         What::Brief(_) => Stand::Summary,
         _ => Stand::Out,
@@ -764,6 +773,7 @@ fn how(w: &What) -> Stand {
 fn resting(st: &State, name: &str) -> layout::Stands {
     let how = |i: Island| match st.cfg.bar.rest_of(i) {
         Some(Rest::Summary) if !name.ends_with("-over") => Stand::Summary,
+        Some(Rest::Detail) if st.cfg.bar.floats(i) && !name.ends_with("-over") => Stand::Afloat,
         Some(Rest::Summary | Rest::Detail) => Stand::Detail,
         _ => Stand::Out,
     };
@@ -772,7 +782,7 @@ fn resting(st: &State, name: &str) -> layout::Stands {
     if name.ends_with("-out") {
         // Those that share a curve come out together.
         let first = st.cfg.bar.order.iter().position(|i| st.cfg.bar.hides(*i)).unwrap_or(0);
-        let run = st.cfg.bar.order[first..].iter().take_while(|i| rest[i] == Stand::Detail).count().max(1);
+        let run = st.cfg.bar.order[first..].iter().take_while(|i| rest[i].small()).count().max(1);
         now.extend(st.cfg.bar.order[first..first + run].iter().map(|i| (*i, Stand::Out)));
     }
     layout::Stands { now, rest }
@@ -786,25 +796,26 @@ fn shade(st: &State) -> f32 {
         0.007
     }
 }
-/// Glass that hangs on an edge of the picture, or can be small beside it. `up` as for `Outline`.
+/// Glass that can be small, or something solid that hangs on an edge of the picture. `up` as for `Outline`.
 #[allow(clippy::too_many_arguments)]
-fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32, up: f32, sides: Sides, k: f32) {
+fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32, up: f32, shared: Sides, k: f32, solid: Option<Solid>) {
     let r = crate::surface::px(r, k);
     let radius = (radius * k).min(r.h / 2.0);
-    let outline = Outline::new(r, radius, k, up, sides.times(k));
+    let outline = Outline::new(r, radius, k, up, shared);
     let small = r.h <= 7.0 * k;
-    let ((fill, ink), thick) = (st.pal.mark(), if small { k } else { 1.0 });
+    let (fill, low, high) = solid.unwrap_or(Solid::Mark).colors(&st.pal);
+    let ink = if small { low } else { high };
+    // Whatever is solid has the same line in all sizes.
+    let bare = small || solid.is_some();
+    let thick = if bare { k } else { 1.0 };
     let over = |top: Color, a: f32, below: [f32; 4]| {
         let a = top.a * a;
         [top.r, top.g, top.b, 1.0].iter().zip(below).map(|(t, b)| t * a + b * (1.0 - a)).collect::<Vec<_>>().try_into().unwrap_or(below)
     };
-    // What lies under the edge of the screen throws a shadow too.
-    let beyond = if up == 0.0 { 0.0 } else { radius };
-    let whole = rect(r.x, r.y - beyond * up.max(0.0), r.w, r.h + beyond);
     let shadow = |x: f32, y: f32| {
-        let (dx, dy) = ((x - whole.cx()).abs() - whole.w / 2.0 + radius, (y - SHADE.2 * k - whole.cy()).abs() - whole.h / 2.0 + radius);
+        let (dx, dy) = ((x - r.cx()).abs() - r.w / 2.0 + radius, (y - SHADE.2 * k - r.cy()).abs() - r.h / 2.0 + radius);
         let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
-        let steps = (1..=SHADE.0).filter(|i| !small && d < *i as f32 * SHADE.1 * k).count();
+        let steps = (1..=SHADE.0).filter(|i| !bare && d < *i as f32 * SHADE.1 * k).count();
         [0.0, 0.0, 0.0, 1.0 - (1.0 - shade(st)).powi(steps as i32)]
     };
     const N: u32 = 4;
@@ -819,14 +830,16 @@ fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32,
             let mut c = shadow(x, y);
             if outline.inside(x, y) {
                 // As much shade as shines through the others here. The compositor shows none of it.
-                c = [0.0, 0.0, 0.0, if small { 0.0 } else { 1.0 - (1.0 - shade(st)).powi(SHADE.0) }];
+                c = [0.0, 0.0, 0.0, if bare { 0.0 } else { 1.0 - (1.0 - shade(st)).powi(SHADE.0) }];
                 let t = ((y - r.y) / r.h).clamp(0.0, 1.0);
-                c = over(st.pal.tint.0.mix(st.pal.tint.1, t), 1.0, c);
-                if small {
+                if solid.is_none() {
+                    c = over(st.pal.tint.0.mix(st.pal.tint.1, t), 1.0, c);
+                }
+                if bare {
                     c = over(fill, 1.0, c);
                 }
                 if outline.line(x, y, thick) {
-                    c = over(if small { ink } else { st.pal.rim }, 1.0, c);
+                    c = over(if bare { ink } else { st.pal.rim }, 1.0, c);
                 }
             }
             (0..4).for_each(|n| sum[n] += c[n]);
@@ -838,24 +851,16 @@ fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32,
     }
     p.image(&Bitmap::new(pw, ph, out), p.area(), 0.0, 1.0);
 }
-/// The glass of an island, whatever that is.
+/// The glass of an island, or what is there instead. `mark`: where its mark is, if there is only that.
 #[allow(clippy::too_many_arguments)]
-fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, bottom: bool, sides: Sides, scale: f32) {
+fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, bottom: bool, shared: Sides, mark: Option<Rect>, scale: f32) {
     let up = if bottom { -1.0 } else { 1.0 };
-    match joint {
-        Joint::Plain => glass(p, st, r, radius),
-        Joint::Black => black(p, size, r, radius, bottom, scale),
-        Joint::Edge => seam(p, size, st, r, radius, up, sides, scale),
-        Joint::Near => seam(p, size, st, r, radius, 0.0, sides, scale),
+    match (joint, mark) {
+        (Joint::Plain, _) => glass(p, st, r, radius),
+        (Joint::Black, _) => seam(p, size, st, r, radius, up, shared, scale, Some(Solid::Black)),
+        (Joint::Small, Some(r)) => seam(p, size, st, r, r.h / 2.0, up, shared, scale, Some(Solid::Mark)),
+        (Joint::Small, None) => seam(p, size, st, r, radius, 0.0, shared, scale, None),
     }
-}
-/// The shape of something that is one with an edge of the picture, which is as large as the painter's.
-fn black(p: &mut Painter, (pw, ph): (u32, u32), r: Rect, radius: f32, bottom: bool, scale: f32) {
-    let mut shape = notch::picture(pw, ph, crate::surface::px(rect(r.x, 0.0, r.w, r.h), scale), radius * scale, scale);
-    if bottom {
-        shape = shape.chunks_exact(pw as usize * 4).rev().flatten().copied().collect();
-    }
-    p.image(&Bitmap::new(pw, ph, shape), p.area(), 0.0, 1.0);
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, screen: (f32, f32), scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
@@ -864,7 +869,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
         None => (1920.0, 130.0),
         Some(x) if hangs(x) => {
             let s = views::size(st, sh, ctx, x);
-            (s.0 + 80.0, layout::music(st, ctx, how(x), s).bottom() + 40.0)
+            (s.0 + 80.0, layout::music(st, ctx, how(st, x), s).bottom() + 40.0)
         }
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -880,19 +885,22 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
         match list.first() {
             None => {
                 let bottom = st.cfg.bar.edge == Edge::Bottom;
-                let places = layout::standing(st, sh, &mut ctx, None, stands).places;
-                let sides = layout::sides(st, ctx, &places);
-                for ((i, r), sides) in places.into_iter().zip(sides) {
-                    let r = if bottom { r.offset(0.0, h - ctx.h) } else { r };
-                    let what = stands.what(st, i);
-                    island(p, (pw, ph), st, r, views::radius(&what, r.h), layout::joint(st, i, stands.of(st, i)), bottom, sides, scale);
+                let row = layout::standing(st, sh, &mut ctx, None, stands);
+                let there = |r: Rect| if bottom { r.offset(0.0, h - ctx.h) } else { r };
+                let shared = layout::shared(&row.places);
+                for ((i, r), shared) in row.places.into_iter().zip(shared) {
+                    let (r, what) = (there(r), stands.what(st, i));
+                    let mark = row.marks.iter().find(|m| m.0 == i).map(|m| there(m.1));
+                    island(p, (pw, ph), st, r, views::radius(&what, r.h), layout::joint(st, i), bottom, shared, mark, scale);
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) if hangs(x) => {
                 let s = views::size(st, sh, ctx, x);
-                let r = rect(40.0, layout::music(st, ctx, how(x), s).y, s.0, s.1);
-                island(p, (pw, ph), st, r, views::radius(x, r.h), layout::joint(st, Island::Music, how(x)), false, Sides::FREE, scale);
+                let (r, mark) = (layout::music(st, ctx, how(st, x), s), layout::music_mark(st, ctx, how(st, x)));
+                let there = |q: Rect| q.offset(40.0 - r.x, 0.0);
+                let (r, mark) = (there(r), mark.map(there));
+                island(p, (pw, ph), st, r, views::radius(x, r.h), layout::joint(st, Island::Music), false, [false; 2], mark, scale);
                 view(p, st, ctx, x, r);
             }
             Some(x) => {

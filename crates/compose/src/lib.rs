@@ -11,6 +11,6 @@ mod seam;
 pub mod thumbs;
 
 pub use gfx::{Gfx, Layer};
-pub use glass::{Backdrop, Glass, GlassStyle, Shape, Sides};
+pub use glass::{Backdrop, Glass, GlassStyle, Shape, Sides, Solid};
 pub use painter::{Align, Bitmap, Painter, TextStyle};
 pub use thumbs::Thumbs;

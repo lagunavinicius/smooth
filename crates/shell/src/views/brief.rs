@@ -8,21 +8,28 @@ use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::i18n::{span, tr};
 use smooth_core::stand;
 
-const H: f32 = stand::BRIEF;
+fn high(st: &State, i: Island) -> f32 {
+    if st.cfg.bar.black(i) {
+        stand::BRIEF_BLACK
+    } else {
+        stand::BRIEF
+    }
+}
 /// How long a title may get.
 const TITLE: f32 = 140.0;
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H };
+    let h = high(st, i);
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
-    (f.x.ceil(), H)
+    (f.x.ceil(), h)
 }
 
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c) = (ui.st, ui.ctx, ui.c);
     button(ui, i);
     let sh = ui.p.shared();
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: H }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: high(st, i) }, st, ctx, i);
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {

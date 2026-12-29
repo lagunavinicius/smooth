@@ -1479,7 +1479,7 @@ pub fn rests(stand: Stand, hides: bool, shared: bool) -> Option<u64> {
         _ if hides && shared => Some(0),
         _ if hides => Some(30),
         // A line of the music lies over a window: long enough for a pointer on its way to something else.
-        Stand::Detail => Some(160),
+        Stand::Detail | Stand::Afloat => Some(160),
         _ => None,
     }
 }
