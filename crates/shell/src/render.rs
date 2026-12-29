@@ -41,7 +41,8 @@ mod edit;
 /// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [many] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080] [open=home] [lines=960,540]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
 /// be open beside the whole bar, or what its pill tells. `lines`: what an island is caught by while it is dragged, either of
-/// them may be missing. One stands by itself with `set=bar.places={cpu={anchor="top-right",x=0,y=0}}`.
+/// them may be missing. One stands by itself with `set=bar.places={cpu={anchor="top-right",x=0,y=0}}`. `bar-sides` has some at both sides
+/// of the screen, and with `-over` a window reaches them; `set=bar.rest={cpu="detail"}` says how they rest.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -458,7 +459,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.quick.percent = true;
             What::Quick(Quick::Main)
         }
-        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" => {
+        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" | "bar-sides" | "bar-sides-over" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -480,6 +481,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
+                // One of each kind at the left and the right edge of the screen.
+                "bar-sides" | "bar-sides-over" => {
+                    use smooth_core::place::{Anchor, Place};
+                    if st.cfg.bar.places.is_empty() {
+                        let at = |i, anchor, y| (i, Place { anchor, x: 0.0, y });
+                        let (left, right) = (Anchor::Left, Anchor::Right);
+                        st.cfg.bar.places = [
+                            at(Island::Music, left, -260.0),
+                            at(Island::Cpu, left, -130.0),
+                            at(Island::Apps, left, 80.0),
+                            at(Island::Pill, right, -260.0),
+                            at(Island::Tray, right, -130.0),
+                            at(Island::Status, right, 100.0),
+                        ]
+                        .into();
+                    }
+                    st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
+                    return Some(vec![]);
+                }
                 "tray-bar" => {
                     for i in [Island::Wallpaper, Island::Github, Island::Ai] {
                         st.cfg.bar.put(i, None);
