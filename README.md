@@ -82,7 +82,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 
 | Keys | |
 |---|---|
-| <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search |
+| <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search; <kbd>→</kbd> at the end of what you typed reaches the buttons of the chosen result |
 | <kbd>Win</kbd>+<kbd>X</kbd> or right-click Start | the tools of Windows: Terminal, Task Manager, power and more |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
@@ -93,6 +93,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window by default. Turn on *Settings → Apps and windows → Middle-click to close an app* to close all its windows instead |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
+| drag a file onto an app and wait | its window comes forward, or its windows to choose from |
 | right click | menu; on an island, what can be chosen for it; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
 Each of these can be handed back to Windows in the settings.

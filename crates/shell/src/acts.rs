@@ -182,6 +182,11 @@ impl App {
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
+                if matches!(self.panel(), Some(What::Windows(_))) {
+                    // It may ask whether to save first, so its picture stays until it is really gone.
+                    self.after(Tick::Windows, 200);
+                    return;
+                }
                 self.st.wins.retain(|x| x.hwnd != h);
                 self.st.switch.retain(|x| *x != h);
                 self.switch_all.retain(|x| *x != h);
@@ -527,7 +532,7 @@ impl App {
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
         let front = w.iter().position(|h| *h == self.st.active);
-        let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
+        let away = front.is_some_and(|i| wins::minimized(w[i]));
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };

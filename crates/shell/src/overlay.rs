@@ -1050,6 +1050,11 @@ impl Overlay {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
     }
+    /// Whether a list can be dragged by its edge there, and how far down the mark that is.
+    pub fn edge(&self, s: Slot, x: f32, y: f32) -> Option<f32> {
+        let f = self.surface(s)?;
+        f.page.edge(x - f.rect.x, y - f.rect.y)
+    }
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }

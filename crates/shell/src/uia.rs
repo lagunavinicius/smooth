@@ -322,7 +322,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
             (UIA_InvokePatternId, Some(Role::Button | Role::Radio(_) | Role::Line(_))) => IInvokeProvider::from(self.again()).cast(),
             (UIA_TogglePatternId, Some(Role::Toggle(_))) => IToggleProvider::from(self.again()).cast(),
             (UIA_SelectionItemPatternId, Some(Role::Radio(_) | Role::Line(_))) => ISelectionItemProvider::from(self.again()).cast(),
-            (UIA_RangeValuePatternId, Some(Role::Slider)) => IRangeValueProvider::from(self.again()).cast(),
+            (UIA_RangeValuePatternId, Some(Role::Slider | Role::Progress)) => IRangeValueProvider::from(self.again()).cast(),
             (UIA_ValuePatternId, Some(Role::Field)) => IValueProvider::from(self.again()).cast(),
             _ => nothing(),
         }
@@ -338,6 +338,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Some(Role::Toggle(_)) => UIA_CheckBoxControlTypeId,
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,
                     Some(Role::Slider) => UIA_SliderControlTypeId,
+                    Some(Role::Progress) => UIA_ProgressBarControlTypeId,
                     Some(Role::Field) => UIA_EditControlTypeId,
                     Some(Role::Line(_)) => UIA_ListItemControlTypeId,
                     Some(Role::Text) => UIA_TextControlTypeId,
@@ -439,7 +440,7 @@ impl IRangeValueProvider_Impl for Item_Impl {
         self.get(|n| (n.value as f64 * 100.0).round())
     }
     fn IsReadOnly(&self) -> Result<BOOL> {
-        Ok(false.into())
+        self.get(|n| BOOL::from(n.role == Some(Role::Progress)))
     }
     fn Maximum(&self) -> Result<f64> {
         Ok(100.0)

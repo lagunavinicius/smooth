@@ -160,7 +160,11 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
     }
     match i {
         Island::Status => v.extend([Row::Lead { page: Page::Feeds, sub: tr("Weather") }, Row::Lead { page: Page::General, sub: tr("Clock") }]),
-        Island::Pill => v.extend([Row::Lead { page: Page::Home, sub: tr("What the pill opens") }, Row::Lead { page: Page::Alerts, sub: tr("Show in the pill") }]),
+        Island::Pill => v.extend([
+            switch(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), st.cfg.home.new_songs, |c| c.home.new_songs ^= true),
+            Row::Lead { page: Page::Home, sub: tr("What the pill opens") },
+            Row::Lead { page: Page::Alerts, sub: tr("Show in the pill") },
+        ]),
         Island::Apps => {
             if bar.all_screens {
                 let items = [(tr("All"), AppsOn::Everywhere), (tr("All on main"), AppsOn::MainAndOwn), (tr("Only its own"), AppsOn::Own)];
@@ -308,6 +312,7 @@ pub mod tests {
         let st = cases().remove(0);
         let all: Vec<Row> = Island::ALL.iter().flat_map(|i| rows(&st, *i)).collect();
         let made = after(&st.cfg, acts(&all).into_iter());
+        assert!(made.iter().any(|c| c.home.new_songs != st.cfg.home.new_songs));
         type Get = fn(&Bar) -> String;
         let old: [(&str, Get); 13] = [
             ("colour of the music", |b| format!("{:?}", b.music_color)),

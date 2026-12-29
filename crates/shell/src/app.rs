@@ -13,7 +13,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, AppsOn, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -236,6 +236,10 @@ pub struct App {
     pub unanswered: Option<(String, isize)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
+    /// Another program's file or text hangs on it, over our windows.
+    pub dropping: bool,
+    /// The list whose edge it is at.
+    pub edge: Option<(isize, Slot)>,
     /// The window that is shown whole while pointing at its preview.
     pub peeked: Option<isize>,
     /// Where it is, on which input window.
@@ -419,6 +423,8 @@ impl App {
             agents_at: None,
             unanswered: None,
             hover: None,
+            edge: None,
+            dropping: false,
             peeked: None,
             pointer: None,
             last: (0, 0),
@@ -720,7 +726,14 @@ impl App {
         // When does what the pill shows run out?
         let now = Instant::now();
         self.told.retain(|t| t.2 > now);
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.told.iter().map(|t| t.2).min()];
+        let ends = [
+            self.st.volume_until,
+            self.st.song_until,
+            self.st.toast.as_ref().map(|t| t.until),
+            self.st.code.as_ref().map(|c| c.until),
+            self.st.shot.map(|s| s.until),
+            self.told.iter().map(|t| t.2).min(),
+        ];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -820,6 +833,11 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
+                // Win+Shift+Arrow moves a window to another screen without a word.
+                let own = self.screens.len() > 1 && self.st.cfg.bar.apps_on != AppsOn::Everywhere;
+                if own && self.st.wins.iter().any(|w| wins::monitor_of(w.hwnd) != w.monitor) {
+                    self.windows();
+                }
                 self.look_around();
                 // Explorer does not always say so when a strip is gone.
                 for s in &mut self.screens {
@@ -925,8 +943,10 @@ impl App {
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
-                if crate::update::ON && self.st.cfg.general.updates && !self.st.update.busy() {
-                    crate::update::look(&self.link);
+                if crate::update::ON && self.st.cfg.general.updates {
+                    if !self.st.update.busy() {
+                        crate::update::look(&self.link);
+                    }
                     self.after(Tick::Update, LOOK);
                 }
             }
@@ -1218,6 +1238,12 @@ impl App {
                 st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
             }
             None => st.cover = None,
+        }
+        if let Some(d) = st.song_news(t.as_ref()) {
+            st.song_until = Some(Instant::now() + d);
+            for s in &self.screens {
+                s.land(Island::Pill, self.motion);
+            }
         }
         st.track = t;
         self.dirty |= topic::MEDIA;
@@ -1664,7 +1690,7 @@ impl App {
     }
     pub fn start_over(&mut self) {
         self.end_peek();
-        (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         (self.called, self.shut) = (None, false);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1879,10 +1905,11 @@ impl App {
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
+        let behind = wins::behind_desktop();
         self.reached.clear();
         self.beneath.clear();
         for s in &self.screens {
-            let reached = |area| self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, area) && !wins::behind_desktop(w.hwnd));
+            let reached = |area| in_sight(&self.st.wins, &behind).any(|w| wins::reaches(w.hwnd, s.m.id, area));
             if self.st.cfg.bar.hide == Hide::Covered && reached(s.area(&self.st)) {
                 self.reached.push(s.m.id);
             }
@@ -1892,8 +1919,8 @@ impl App {
             let under = |i: &Island| s.rest_area(&self.st, *i).is_some_and(reached);
             self.beneath.extend(self.st.cfg.bar.order.iter().copied().chain(self.st.music_shown().then_some(Island::Music)).filter(under).map(|i| (s.m.id, i)));
             // What is in front on that screen decides, not only what has the keyboard.
-            let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if self.xbox || [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::behind_desktop(h)) {
+            let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
+            if self.xbox || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
                 covered.push(s.m.id);
             }
         }
@@ -2053,7 +2080,8 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code || st.prompt.is_some())
+        let song = st.track.is_some() && st.song_until.is_some_and(|t| t > now);
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || song || st.toast.as_ref().is_some_and(|t| t.until > now) || code || st.prompt.is_some())
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2625,6 +2653,10 @@ impl App {
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);
         }
+        if self.st.cfg.general.updates {
+            // The only start there is when this was switched on after the program had started.
+            self.later(Tick::Update, LOOK);
+        }
     }
     fn newest(&mut self, a: Answer) {
         let u = &mut self.st.update;
@@ -2933,6 +2965,11 @@ pub fn start(run: Run) -> Result<()> {
     Ok(())
 }
 
+/// The windows that can cover something. `behind`: those the desktop was raised over.
+fn in_sight<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Item = &'a wins::Win> {
+    wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd))
+}
+
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
     (listening && playing).then_some(incoming)
 }
@@ -2967,6 +3004,14 @@ mod tests {
         assert!(replace_pictures(&mut have, vec![(1, picture(10)), (2, picture(30))]));
         assert_eq!((have[&1].bgra[0], have[&2].bgra[0]), (10, 30));
         assert!(replace_pictures(&mut have, vec![(1, picture(10))]) && !have.contains_key(&2));
+    }
+
+    #[test]
+    fn a_game_behind_the_desktop_covers_nothing() {
+        let win = |hwnd, minimized| wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 1 };
+        let all = [win(1, true), win(2, false), win(3, false)];
+        let seen = |behind: &[isize]| in_sight(&all, behind).map(|w| w.hwnd).collect::<Vec<_>>();
+        assert_eq!((seen(&[]), seen(&[2])), (vec![2, 3], vec![3]));
     }
 
     #[test]

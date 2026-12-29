@@ -13,6 +13,7 @@ use windows::Win32::System::SystemServices::{GUID_ACTIVE_POWERSCHEME, GUID_CONSO
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::{GetCurrentInputMessageSource, IMDT_TOUCHPAD, INPUT_MESSAGE_SOURCE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +42,7 @@ pub enum Ev {
     Release(isize, Button, i32, i32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
-    Wheel(isize, i32, i32, i32),
+    Wheel(isize, Wheel, i32, i32),
     Key(u16),
     Char(char),
     Ime(Ime),
@@ -78,7 +79,41 @@ pub enum Call {
     Quit = 2,
 }
 
+/// A turn of the wheel, or two fingers on a touchpad.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wheel {
+    pub delta: i32,
+    /// Not in whole notches.
+    pub fine: bool,
+}
+impl Wheel {
+    fn new(delta: i32) -> Self {
+        // Some touchpads pass for a mouse, but those do not keep to whole notches.
+        let mut from = INPUT_MESSAGE_SOURCE::default();
+        let touchpad = unsafe { GetCurrentInputMessageSource(&mut from).is_ok() } && from.deviceType == IMDT_TOUCHPAD;
+        Self { delta, fine: touchpad || delta % WHEEL_DELTA as i32 != 0 }
+    }
+    /// How far to scroll a list `h` high. `lines` for each notch, as set in Windows; there `u32::MAX` means a whole page.
+    pub fn distance(self, lines: u32, h: f32) -> f32 {
+        -(self.delta as f32) / WHEEL_DELTA as f32 * (lines as f32 * LINE).min(h)
+    }
+}
+/// With the three lines Windows starts with, a notch moves about two rows.
+const LINE: f32 = 92.0 / 3.0;
+pub fn wheel_lines() -> u32 {
+    LINES.get().unwrap_or_else(|| {
+        let mut n = 3u32;
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(&mut n as *mut _ as _), Default::default());
+        }
+        LINES.set(Some(n));
+        n
+    })
+}
+
 thread_local! {
+    /// Asked once, until a setting of Windows changes.
+    static LINES: Cell<Option<u32>> = const { Cell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
@@ -91,15 +126,22 @@ pub const WAKE: u32 = WM_APP + 1;
 /// Callback of the reserved strips.
 pub const STRIP: u32 = WM_APP + 2;
 
-pub fn push(e: Ev) {
-    QUEUE.with_borrow_mut(|q| {
-        if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) = (&e, q.back()) {
-            if a == b {
-                q.pop_back();
-            }
+fn queue(q: &mut VecDeque<Ev>, e: Ev) {
+    match (&e, q.back_mut()) {
+        (Ev::Move(a, ..), Some(Ev::Move(b, ..))) if a == b => {
+            q.pop_back();
         }
-        q.push_back(e);
-    });
+        // Painted once for all the small steps that have come together, but turning back is a step of its own.
+        (Ev::Wheel(a, new, x, y), Some(Ev::Wheel(b, was, u, v))) if (a, x, y) == (b, u, v) && was.delta.signum() == new.delta.signum() => {
+            *was = Wheel { delta: was.delta + new.delta, fine: was.fine || new.fine };
+            return;
+        }
+        _ => {}
+    }
+    q.push_back(e);
+}
+pub fn push(e: Ev) {
+    QUEUE.with_borrow_mut(|q| queue(q, e));
     // Many messages are sent, not posted, and `GetMessageW` handles those without returning. A
     // posted one makes it return, so that the event is not left until something else happens.
     if !CALLED.replace(true) {
@@ -183,7 +225,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_CAPTURECHANGED => push(Ev::Lost),
             WM_MOUSEWHEEL => {
-                push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
+                push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32), x, y));
             }
             WM_SETCURSOR => {
                 if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
@@ -248,7 +290,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 return DefWindowProcW(h, m, w, l);
             }
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
-            WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),
+            WM_SETTINGCHANGE => {
+                LINES.set(None);
+                push(Ev::Settings(w.0 as u32));
+            }
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
@@ -593,5 +638,19 @@ mod tests {
         assert_eq!(utf16_to_char_offset("a😀b", 3), 2);
         assert_eq!(utf16_to_char_offset("a😀b", 4), 3);
         assert_eq!(utf16_to_char_offset("a😀b", 99), 3);
+    }
+    #[test]
+    fn small_steps_of_a_touchpad_add_up() {
+        let mut q = VecDeque::new();
+        let step = |delta| Ev::Wheel(1, Wheel { delta, fine: true }, 20, 30);
+        (0..120).for_each(|_| queue(&mut q, step(-1)));
+        queue(&mut q, step(1));
+        let all: Vec<_> = q.iter().map(|e| if let Ev::Wheel(_, w, ..) = e { w.delta } else { 0 }).collect();
+        assert_eq!(all, [-120, 1], "turning back is a step of its own");
+    }
+    #[test]
+    fn a_notch_scrolls_as_far_as_windows_says() {
+        let notch = |lines| Wheel { delta: -120, fine: false }.distance(lines, 500.0);
+        assert_eq!((notch(0), notch(3), notch(6), notch(u32::MAX)), (0.0, 92.0, 184.0, 500.0));
     }
 }
