@@ -515,10 +515,7 @@ impl Overlay {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
             if let (Some(old), Some((_, new))) = (old, places.iter().find(|p| p.0 == Island::Status)) {
                 let dx = old.rect.x - new.x;
-                places.retain_mut(|(i, r)| {
-                    r.x += dx;
-                    *i == Island::Status || (r.x >= layout::MARGIN && r.right() <= self.ctx.w - layout::MARGIN)
-                });
+                places.retain_mut(|(i, r)| layout::slide(r, dx, self.ctx.w, *i == Island::Status, self.looks.of(st, *i).small()));
             }
         }
         if self.alone {

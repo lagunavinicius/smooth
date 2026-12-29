@@ -62,6 +62,16 @@ pub fn lift(st: &State, ctx: Ctx, i: Island, r: Rect) -> f32 {
     }
 }
 
+/// Move an island of a row that goes `dx` to the side, on a screen of that width. Is there still room for it? `open`: the
+/// one the row moves for. What is only a detail stays: it is in nobody's way, and is reached and painted where it rests.
+pub fn slide(r: &mut Rect, dx: f32, width: f32, open: bool, small: bool) -> bool {
+    if small && !open {
+        return true;
+    }
+    r.x += dx;
+    open || r.x >= MARGIN && r.right() <= width - MARGIN
+}
+
 /// On which sides an island lies on one mark with the next.
 pub fn shared(places: &[(Island, Rect)]) -> Vec<Sides> {
     let meet = |a: Rect, b: Rect| a.right() == b.x && (a.y, a.h) == (b.y, b.h);
@@ -430,6 +440,29 @@ mod tests {
             assert!(row.marks.iter().all(|m| m.0 != Island::Cpu));
             assert_eq!(row.runs.len(), 2, "they still belong together");
         }
+    }
+    #[test]
+    fn a_row_that_slides_leaves_the_details_where_they_are() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.put(Island::ShowDesktop, true);
+        for i in [Island::Cpu, Island::ShowDesktop] {
+            st.cfg.bar.rest.insert(i, Rest::Detail);
+        }
+        for finish in Finish::ALL {
+            st.cfg.bar.finish = *finish;
+            let how = stands(&st, &[]);
+            let row = standing(&st, &sh, &mut ctx, None, &how);
+            for (i, r) in &row.places {
+                let (mut to, small) = (*r, how.of(&st, *i).small());
+                assert_eq!(small, st.cfg.bar.hides(*i), "{i:?}");
+                assert!(slide(&mut to, 30.0, ctx.w, false, small), "{i:?} {r:?}");
+                assert_eq!(to.x, if small { r.x } else { r.x + 30.0 });
+            }
+        }
+        // Of the others those go that have no room any more, but never the one that is open.
+        let of = |open| slide(&mut rect(1800.0, 0.0, 100.0, 40.0), 30.0, 1920.0, open, false);
+        assert!(!of(false) && of(true));
     }
     #[test]
     fn glass_is_made_for_what_the_island_can_become() {
