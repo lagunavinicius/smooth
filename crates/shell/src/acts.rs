@@ -87,7 +87,13 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    // Neither a line in a menu nor what is left of an island is where its panel belongs.
+                    let button = match at.slot {
+                        Slot::Menu => false,
+                        Slot::Bar(i) => self.screen(at.monitor).is_none_or(|s| s.stand(i) == smooth_core::stand::Stand::Out),
+                        _ => true,
+                    };
+                    let from = (button && floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
