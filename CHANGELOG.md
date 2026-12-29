@@ -45,6 +45,14 @@ Not released yet. This is what is in so far; more is on its way.
 - Percentages on the sliders for volume and brightness (off until you switch them on).
 - One brightness slider for all screens, for those who want it (off).
 - A sound after changing the volume, as in Windows (off).
+- The language of the keyboard stands next to the clock as soon as there is more than one, for the window you are typing in. A click lists
+  all of them, the wheel goes through them, and Japanese, Chinese and Korean show their input mode. It is under Settings → Islands.
+- The pill names the new language for a moment when it changes; this can be switched off.
+- Seconds on the clock, the date in three forms or none at all, and the date below the time, all under Settings → Islands.
+- Choose which symbols the island with the clock shows: clock, weather, network, sound, battery, microphone and camera.
+- Batteries of Bluetooth devices: levels for headphones, mice, keyboards and controllers in the quick settings, and, if you like, up to
+  three small rings next to the clock that turn orange and red when a battery runs low.
+- Airplane mode has its own symbol in the bar.
 
 ### Better
 
@@ -82,6 +90,11 @@ Not released yet. This is what is in so far; more is on its way.
 - A right click on a tile opens the page Windows has for it, and on the volume slider the choice of the output.
 - The sound page has buttons to the pages of Windows for spatial sound and for an output of its own for each app.
 - Mice, keyboards and other devices in the Bluetooth list lead to their page in Windows.
+- The battery of a laptop is green while it charges, orange with the energy saver and red when it runs out. Its percentage can always be
+  there, only at 20 % or less, or never.
+- The symbols next to the clock say what they mean when the pointer rests on them: the name of the network, the volume, the time the battery
+  lasts.
+- The search in the settings says in which section a result is.
 
 ### Fixed
 
