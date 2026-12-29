@@ -1,4 +1,7 @@
-//! Finding files through the index Windows already keeps. Nothing is indexed here.
+//! Finding files through an index that is there already. Nothing is indexed here.
+mod everything;
+pub use everything::search as everything;
+
 use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
@@ -50,19 +53,23 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
 }
 
 /// What programs keep for themselves, and shortcuts to apps, which are found as apps.
+const OF_NO_USE: [&str; 5] = [r"\appdata\", r"\start menu\", r"\node_modules\", r"\.git\", r"\__pycache__\"];
 fn of_use(path: &str) -> bool {
-    const NOT: [&str; 5] = [r"\appdata\", r"\start menu\", r"\node_modules\", r"\.git\", r"\__pycache__\"];
     let path = path.to_ascii_lowercase();
-    !path.is_empty() && !NOT.iter().any(|p| path.contains(p))
+    !path.is_empty() && !OF_NO_USE.iter().any(|p| path.contains(p))
 }
 
 fn home() -> Option<String> {
     std::env::var("USERPROFILE").ok().filter(|h| !h.is_empty())
 }
+/// What was typed, without the signs that mean something in a question.
+fn words(query: &str) -> impl Iterator<Item = String> + '_ {
+    query.split_whitespace().map(|w| w.replace(['"', '*', '(', ')', ':', '\0'], "")).filter(|w| !w.is_empty())
+}
 /// The question to the index: every word somewhere in the name.
 fn names(query: &str) -> Option<String> {
-    let words: Vec<String> = query.split_whitespace().map(|w| w.replace(['"', '*', '(', ')', ':'], "")).filter(|w| !w.is_empty()).collect();
-    (!words.is_empty()).then(|| words.iter().map(|w| format!("System.FileName:~=\"{w}\"")).collect::<Vec<_>>().join(" AND "))
+    let names = words(query).map(|w| format!("System.FileName:~=\"{w}\"")).collect::<Vec<_>>().join(" AND ");
+    (!names.is_empty()).then_some(names)
 }
 fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     let o = QueryOptions::new()?;

@@ -1,7 +1,7 @@
 //! "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" → a title, a day and maybe a time. The words come from the files of the
 //! languages, see `Words`.
 use crate::date::Date;
-use crate::i18n::{locales, without_accents, words, Locale, Words};
+use crate::i18n::{locales, plural, without_accents, words, Locale, Words};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -462,6 +462,52 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
     (!title.is_empty()).then_some(Entry { title, day: day.unwrap_or(page), minutes })
 }
 
+/// What a sum with days comes to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sum {
+    Day(Date),
+    /// So many lie between two of them.
+    Days(u64),
+}
+/// `today + 90`, `friday - 2 days`, `24.12. - today`.
+pub fn sum(text: &str, today: Date) -> Option<Sum> {
+    total(&words(), text, today)
+}
+fn total(say: Say, text: &str, today: Date) -> Option<Sum> {
+    let low: Vec<String> = narrow(text).replace('+', " + ").split_whitespace().map(|t| bare(t).to_lowercase().replace('\u{307}', "")).collect();
+    // Written like this it may also be over.
+    let day = |at: usize| {
+        let one = Date::parse(low.get(at)?).or_else(|| pointed(&low[at], today));
+        one.map(|d| (d, at + 1)).or_else(|| day_at(say, &low, at, today).and_then(|(d, n, _)| Some((d?, at + n))))
+    };
+    let (from, at) = day(0)?;
+    let sign = match low.get(at)?.as_str() {
+        "+" => 1,
+        "-" | "\u{2013}" | "\u{2212}" => -1,
+        _ => return None,
+    };
+    let rest = low[at + 1..].concat();
+    let (n, unit) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len()));
+    if let Some(n) = n.parse().ok().filter(|n| *n < 1_000_000) {
+        if matches!(unit, "" | "d" | "day" | "days") || plural(n, "day", "days").to_lowercase().replace(' ', "") == rest {
+            return Some(Sum::Day(from.add(sign * n as i64)));
+        }
+    }
+    let (to, end) = day(at + 1).filter(|_| sign < 0)?;
+    (end == low.len()).then(|| Sum::Days(from.days().abs_diff(to.days())))
+}
+
+/// `24.12.`, the next one, `1.2.2027` and `2027.2.1`. Without the last point `24.12` is a number.
+fn pointed(word: &str, today: Date) -> Option<Date> {
+    let short = word.strip_suffix('.');
+    let parts = short.unwrap_or(word).split('.').map(|p| p.parse().ok()).collect::<Option<Vec<i32>>>()?;
+    let at = |y, m: i32, d: i32| valid(y, m as u8, d as u8).filter(|_| (1..=12).contains(&m) && (1..=31).contains(&d));
+    match parts[..] {
+        [d, m] if short.is_some() => (today.y..=today.y + 8).filter_map(|y| at(y, m, d)).find(|x| *x >= today),
+        [y @ 1900..2200, m, d] | [d, m, y @ 1900..2200] => at(y, m, d),
+        _ => None,
+    }
+}
 /// A word without the signs around it: `tomorrow.`, `3pm!`, `@3pm`. The points of `p.m.` and of `3.` belong to them.
 fn bare(word: &str) -> &str {
     let word = word.trim_matches([',', ';']);
@@ -959,6 +1005,31 @@ mod tests {
         assert_eq!(p("Lunch tomorrow"), Some(("Lunch".into(), t.add(1))));
         // Only the first day counts, also when it is today.
         assert_eq!(p("Today read the Monday report"), Some(("read the Monday report".into(), t)));
+    }
+    #[test]
+    fn sums_with_days() {
+        // A Thursday.
+        let t = Date::new(2026, 12, 24);
+        let sum = |s: &str| total(&say(&["en", "de", "pl"]), s, t);
+        let day = |y, m, d| Some(Sum::Day(Date::new(y, m, d)));
+        assert_eq!(sum("today + 90"), day(2027, 3, 24));
+        assert_eq!(sum("Tomorrow+2 days"), day(2026, 12, 27));
+        assert_eq!(sum("heute - 10d"), day(2026, 12, 14));
+        assert_eq!(sum("5 march - 1"), day(2027, 3, 4));
+        assert_eq!(sum("2024-02-28 + 2"), day(2024, 3, 1));
+        assert_eq!(sum("friday - today"), Some(Sum::Days(1)));
+        assert_eq!(sum("today - 5 march"), Some(Sum::Days(71)));
+        assert_eq!(sum("1.2.2027 - dziś"), Some(Sum::Days(39)));
+        assert_eq!(sum("today - 2026-01-01"), Some(Sum::Days(357)));
+        assert_eq!(sum("24.12. - today"), Some(Sum::Days(0)));
+        assert_eq!(sum("1.2. - 1"), day(2027, 1, 31));
+        assert_eq!(sum("2027.2.1. + 1"), day(2027, 2, 2));
+        for no in ["", "+", "today", "today +", "today -", "today + tomorrow", "today + 5 apples", "today + 99999999999", "sun + moon", "today - friday lunch"] {
+            assert_eq!(sum(no), None, "{no}");
+        }
+        for no in ["2 + 2", "1.2 - 1", "1.2.3 + 1", "24.13. + 1", "0.1. + 1", "30.2.2027 + 1"] {
+            assert_eq!(sum(no), None, "{no}");
+        }
     }
     #[test]
     fn negative_durations_are_not_timers() {

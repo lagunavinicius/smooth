@@ -11,6 +11,7 @@ use smooth_core::feeds::{Town, Weather};
 use smooth_core::habits::Habits;
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::jumps::Group;
 use smooth_core::lyrics;
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
@@ -109,6 +110,8 @@ pub enum Menu {
     Screens,
     /// The layouts of the keyboard to choose from.
     Keyboard,
+    /// What the web is searched with.
+    Engine,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -139,6 +142,8 @@ pub enum Part {
     Music,
     /// The programs whose music is shown.
     Players,
+    /// What the button of Start looks like.
+    StartButton,
     /// Which open apps the bar of each screen shows.
     OpenApps,
     /// The apps that were hidden from the bar.
@@ -216,6 +221,8 @@ pub enum Field {
     /// What the pill says at rest.
     Words,
     Font,
+    /// The address of a search engine of one's own.
+    Engine,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -271,6 +278,8 @@ pub enum Act {
     Windows(String),
     Launch(String),
     Admin(String),
+    /// Something the app itself offers in its menu: a program and what it is given.
+    Jump(String, String),
     NewWindow(String),
     Pin(String),
     Unpin(String),
@@ -280,6 +289,8 @@ pub enum Act {
     Ungroup(u32),
     /// Put an app into a folder, or into a new one together with another.
     Group(String, Tile),
+    /// Take over what is pinned in the Start menu of Windows.
+    TakePins,
     /// Open or close a folder in the list of all apps.
     AppFolder(String),
     /// Go to a letter in all apps.
@@ -571,6 +582,8 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    /// The file of the picture of the account.
+    pub user_picture: Option<String>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -584,6 +597,8 @@ pub struct State {
     /// Windows on show of which Windows has no picture.
     pub refused: HashSet<isize>,
     pub tasks: Vec<Task>,
+    /// What the app whose menu is open offers in it.
+    pub jumps: Vec<Group>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -756,6 +771,7 @@ impl State {
             accent,
             now,
             user: String::new(),
+            user_picture: None,
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
@@ -766,6 +782,7 @@ impl State {
             refused: Default::default(),
             agents: None,
             tasks: vec![],
+            jumps: vec![],
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],

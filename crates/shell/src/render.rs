@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Finish, Island, Layout, MusicColor, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Finish, Island, Layout, MusicColor, StartButton, StartSize};
 use smooth_core::date::Date;
 use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
@@ -138,6 +138,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-squares" => {
+            st.cfg.bar.start_button = StartButton::Squares;
+            return Some(vec![]);
+        }
+        "bar-no-start" => {
+            st.cfg.bar.start_button = StartButton::Hidden;
+            return Some(vec![]);
+        }
         "bar-strip" | "bar-windows-strip" | "bar-summaries-strip" | "bar-summary-strip" | "bar-mixed-strip" => {
             pick(st, name.strip_suffix("-strip")?);
             st.cfg.bar.backing = Backing::Always;
@@ -230,6 +238,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "start-large" => {
             (st.cfg.search.start_size, st.cfg.search.pinned) = (StartSize::Large, false);
+            // The one Windows shows for somebody without a picture.
+            st.user_picture = Some(r"C:\ProgramData\Microsoft\User Account Pictures\user-192.png".into());
             What::Start
         }
         "start-list" => {
@@ -457,6 +467,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-engine" => What::Menu(Menu::Engine),
+        "search-settings" => {
+            (st.cfg.search.engine, st.cfg.search.apps_as) = (Engine::Own, AppsAs::List);
+            What::Settings(Page::Search)
+        }
         "menu-system" => What::Menu(Menu::System),
         "menu-letters" => What::Menu(Menu::Letters),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
@@ -1235,6 +1250,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
     st.taskbar_pins = ids[..5].to_vec();
+    let jump = |label: &str| smooth_core::jumps::Jump { label: label.into(), ..Default::default() };
+    st.jumps = vec![smooth_core::jumps::Group { title: "Recent Folders".into(), jumps: ["Letters", "Recipes", "garden-planner [SSH: greenhouse]"].map(jump).to_vec() }];
     st.tasks = ids
         .iter()
         .enumerate()

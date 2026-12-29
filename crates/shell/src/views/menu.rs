@@ -4,8 +4,9 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Config, Island};
+use smooth_core::config::{Config, Engine, Island};
 use smooth_core::i18n::tr;
+use smooth_core::jumps;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::start::Tile;
@@ -75,6 +76,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
     let behind = |p: Part| match p {
         Part::Place => Some(g::SCREEN),
         Part::OpenApps => Some(g::WINDOW),
+        Part::StartButton => Some(g::APPS),
         Part::Colour => Some(g::BRUSH),
         Part::Battery => Some(g::BATTERY[8]),
         Part::Date => Some(g::CALENDAR),
@@ -149,16 +151,26 @@ fn choices(st: &State, i: Island, part: Part) -> Vec<Option<Item>> {
 fn toggle(on: bool, label: &str, act: Act) -> Item {
     Item { role: Role::Toggle(on), ..Item::new(if on { g::CHECK } else { NONE }, label, act) }
 }
-fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
+fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item::new(glyph, label, act));
     let bad = |glyph, label: &str, act| Some(Item { bad: true, ..Item::new(glyph, label, act) });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
-            let windows = st.windows_on(id, monitor).len();
+            let windows = st.windows_on(id, ctx.monitor).len();
             let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
+            // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
+            let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
+            for group in jumps::fit(&st.jumps, most, &["New window", tr("New window")]) {
+                let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
+                if !group.title.is_empty() {
+                    v.push(i(HEAD, &group.title, Act::None));
+                }
+                v.extend(group.jumps.into_iter().map(|j| i(glyph, &j.label, Act::Jump(j.exe, j.args))));
+                v.push(None);
+            }
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {
@@ -204,6 +216,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::ADD, &tr("New folder with {}").replacen("{}", &st.app_name(next), 1), Act::Group(id.clone(), Tile::App(next.into()))));
             }
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if st.cfg.search.all_apps && !start.contains(id) {
+                let (k, hidden) = (id.clone(), st.cfg.search.hidden.contains(id));
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| if hidden { c.search.hidden.retain(|x| *x != k) } else { c.search.hidden.push(k.clone()) }));
+                v.push(if hidden { i(g::APPS, tr("Show again"), act) } else { i(g::HIDE, tr("Hide from Start"), act) });
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
@@ -223,7 +240,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Part(island, part) => choices(st, *island, *part),
         Menu::Islands => {
-            let order = st.islands_on(monitor).chain(st.music_on(monitor).then_some(Island::Music));
+            let order = st.islands_on(ctx.monitor).chain(st.music_on(ctx.monitor).then_some(Island::Music));
             // What the pill happens to say may be gone by the time it is chosen.
             let open = |island| if island == Island::Pill { Some(Act::Toggle(What::Home)) } else { super::bar::main(st, island).map(|m| m.1) };
             order.filter_map(|island| i(NONE, super::settings::island_name(island), open(island)?)).map(Some).collect()
@@ -257,6 +274,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
+        }
+        Menu::Engine => {
+            let now = st.cfg.search.engine;
+            let line = |e: Engine, label: &str| Some(Item::choice(now == e, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.engine = e))));
+            Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
         }
         Menu::System => {
             let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
@@ -367,7 +389,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         let n = crate::views::start::letters(st).len().max(1);
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
-    let v = items(st, ctx.monitor, m);
+    let v = items(st, ctx, m);
     let width = |i: &Item| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
         HEAD => sh.measure(&i.label, 12.0, 600, None).0 - 28.0,
@@ -382,7 +404,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
                 }
         }
     };
-    let w = v.iter().flatten().map(width).fold(120.0, f32::max).min(320.0);
+    let w = v.iter().flatten().map(width).fold(120.0, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
     let row = row_height(st, ctx, &v);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
@@ -393,7 +415,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     }
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
-    let items = items(ui.st, ui.ctx.monitor, m);
+    let items = items(ui.st, ui.ctx, m);
     let row = row_height(ui.st, ui.ctx, &items);
     for i in items {
         let Some(i) = i else {
@@ -438,13 +460,14 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const HERE: Ctx = Ctx { apps: 10, monitor: 0, w: 1920.0, h: 1080.0 };
     #[test]
     fn every_island_can_be_reached_without_a_pointer() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::Music).collect();
         st.track = Some(crate::state::tests::song(true));
-        let v: Vec<Item> = items(&st, 0, &Menu::Islands).into_iter().flatten().collect();
+        let v: Vec<Item> = items(&st, HERE, &Menu::Islands).into_iter().flatten().collect();
         let names: Vec<_> = v.iter().map(|i| i.label.as_str()).collect();
         assert!(names.len() == Island::ALL.len() && Island::ALL.iter().all(|i| names.contains(&super::super::settings::island_name(*i))), "{names:?}");
         assert!(v.iter().all(|i| !matches!(i.act, Act::None)));
@@ -456,13 +479,13 @@ mod tests {
         for st in cases() {
             for &island in Island::ALL {
                 let page = island::rows(&st, island);
-                let mut menu: Vec<Item> = items(&st, 0, &Menu::Island(island)).into_iter().flatten().collect();
+                let mut menu: Vec<Item> = items(&st, HERE, &Menu::Island(island)).into_iter().flatten().collect();
                 assert!(menu.iter().any(|i| matches!(i.act, Act::Open(What::Settings(p)) if p == Page::of(island))), "{island:?}");
                 let slides = |v: &[Item]| v.iter().filter(|i| i.slide.is_some() && matches!(i.act, Act::Slide(_))).count();
                 assert_eq!(slides(&menu), page.iter().filter(|r| matches!(r, Row::Slide { .. })).count());
                 let parts: Vec<Menu> = menu.iter().filter_map(|i| if let Act::Open(What::Menu(m @ Menu::Part(..))) = &i.act { Some(m.clone()) } else { None }).collect();
                 for m in parts {
-                    let v: Vec<Item> = items(&st, 0, &m).into_iter().flatten().collect();
+                    let v: Vec<Item> = items(&st, HERE, &m).into_iter().flatten().collect();
                     assert!(!v.is_empty(), "{m:?}");
                     menu.extend(v);
                 }
@@ -484,7 +507,7 @@ mod tests {
     fn the_program_is_still_there_below_the_island() {
         let st = super::super::engine::tests::state();
         for &island in Island::ALL {
-            let v = items(&st, 0, &Menu::Island(island));
+            let v = items(&st, HERE, &Menu::Island(island));
             let last = v.iter().position(|i| i.as_ref().is_some_and(|i| matches!(i.act, Act::Open(What::Settings(p)) if p == Page::of(island)))).unwrap();
             assert!(v[last + 1].is_none(), "{island:?}");
             let below: Vec<_> = v[last..].iter().flatten().skip(1).map(|i| i.label.as_str()).collect();
@@ -496,7 +519,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         let full = |p: &str| p.contains(r":\") && std::path::Path::new(p).exists();
-        let v: Vec<Item> = items(&st, 0, &Menu::System).into_iter().flatten().collect();
+        let v: Vec<Item> = items(&st, HERE, &Menu::System).into_iter().flatten().collect();
         assert_eq!(v.len(), 17, "none of them has got lost");
         for i in &v {
             if let Act::Url(u) = &i.act {

@@ -474,6 +474,29 @@ pub fn user_name() -> String {
     std::env::var("USERNAME").unwrap_or_default()
 }
 
+/// The picture of the account, if one was ever chosen. Windows keeps it as files of several sizes.
+pub fn account_picture() -> Option<String> {
+    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{}", own_sid()?);
+    ["Image192", "Image208", "Image240", "Image448", "Image96"].into_iter().filter_map(|n| reg_text(HKEY_LOCAL_MACHINE, &key, n)).find(|p| Path::new(p).is_file())
+}
+/// The number of the account, the way the registry writes it.
+fn own_sid() -> Option<String> {
+    use windows::Win32::Security::*;
+    unsafe {
+        let mut t = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).ok()?;
+        // As long as the longest one there can be.
+        let mut b = [0u64; 16];
+        let r = GetTokenInformation(t, TokenUser, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut 0);
+        let _ = CloseHandle(t);
+        r.ok()?;
+        let sid = (*(b.as_ptr() as *const TOKEN_USER)).User.Sid;
+        let who = (*GetSidIdentifierAuthority(sid)).Value.iter().fold(0, |n, b| n << 8 | *b as u64);
+        let parts = (0..*GetSidSubAuthorityCount(sid) as u32).map(|i| *GetSidSubAuthority(sid, i));
+        Some(parts.fold(format!("S-1-{who}"), |s, p| format!("{s}-{p}")))
+    }
+}
+
 pub mod session {
     //! Lock, sleep, hibernate, sign out, restart, shut down.
     use windows::core::*;
@@ -577,6 +600,11 @@ mod tests {
         assert_eq!((super::read_up_to(&p, 5).as_deref(), super::read_up_to(&p, 4)), (Some("12345"), None));
         std::fs::remove_file(&p).unwrap();
         assert_eq!(super::read(&p), None);
+    }
+    #[test]
+    fn the_number_of_the_account_is_the_one_in_the_registry() {
+        let sid = super::own_sid().unwrap();
+        assert!(!super::reg_keys(super::HKEY_USERS, &sid).is_empty());
     }
     #[test]
     fn knows_the_language_of_windows() {

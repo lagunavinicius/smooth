@@ -120,6 +120,10 @@ impl App {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
             }
+            Act::Toggle(What::Start) if self.st.cfg.search.windows_start => {
+                self.close(false);
+                taskbar::open_start();
+            }
             Act::Toggle(w) => {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
@@ -147,6 +151,13 @@ impl App {
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
+            Act::Jump(exe, args) => {
+                self.expect();
+                self.close(false);
+                util::thread("launch", move || {
+                    util::run(&exe, &args, false);
+                });
+            }
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
@@ -173,6 +184,7 @@ impl App {
                 self.st.drafts.insert(Field::FolderName, name);
                 self.set_field(Some(Field::FolderName));
             }
+            Act::TakePins => jobs::start_pins(&self.link),
             Act::AppFolder(name) => {
                 if !self.st.open_folders.remove(&name) {
                     self.st.open_folders.insert(name);
@@ -884,7 +896,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Font | Field::Engine | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -900,6 +912,10 @@ impl App {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Words => self.set(|c| c.pill.words = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Engine => {
+                let own = if t.is_empty() || t.contains("://") { t } else { format!("https://{t}") };
+                self.set(|c| c.search.own = own)
+            }
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)

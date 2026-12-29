@@ -1,5 +1,7 @@
 //! The calculator inside search: `2*(3+4)`, `sqrt(2)`, `15% of 80`.
 
+use crate::date::Date;
+
 /// `comma`: the user writes decimals with one, so `1,500` is one and a half. Everybody else means fifteen hundred.
 /// `points`: and thousands with points. Where they are parted by spaces, as in Polish or French, `1.500` is one and a half too.
 pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
@@ -16,8 +18,8 @@ pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
         return None;
     }
     let whole: String = s.split_whitespace().collect();
-    // A bare number is not a calculation.
-    if whole == "e" || whole.parse::<f64>().is_ok() || !spaced(&s) {
+    // A bare number is not a calculation, and neither is `2027-02-01`.
+    if whole == "e" || whole.parse::<f64>().is_ok() || whole.len() == 10 && Date::parse(&whole).is_some() || !spaced(&s) {
         return None;
     }
     let mut p = P { c: whole.chars().collect(), i: 0, depth: 0 };
@@ -244,7 +246,7 @@ mod tests {
         ] {
             ok(s, v);
         }
-        for bad in ["42", "disc", "3+", "1/0", "c++", "2026-", "x64"] {
+        for bad in ["42", "disc", "3+", "1/0", "c++", "2026-", "x64", "2027-02-01"] {
             assert_eq!(eval(bad, false, false), None, "{bad}");
         }
         assert_eq!(eval(&"(".repeat(100_000), false, false), None);

@@ -45,12 +45,9 @@ pub fn cols(st: &State, folder: bool) -> usize {
     }
 }
 /// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
-    if st.cfg.search.all_apps {
-        &st.apps
-    } else {
-        &[]
-    }
+fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
+    let s = &st.cfg.search;
+    st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
 }
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
@@ -147,20 +144,30 @@ pub fn draw(ui: &mut Ui) {
     a.cut_bottom(10.0);
     ui.out.body = Some((a, list_height(st)));
 
-    let me = foot.cut_left(260.0);
+    // From the right. The first one behind a menu, so that no single click turns the computer off.
+    let mut buttons =
+        vec![(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))), (g::LOCK, tr("Lock"), Act::Session(Session::Lock)), (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into()))];
+    if st.cfg.search.places {
+        // By the names Windows has for them, wherever they are.
+        buttons.extend(
+            [(g::PICTURE, tr("Pictures"), "shell:My Pictures"), (g::DOWNLOAD, tr("Downloads"), "shell:Downloads"), (g::FILE, tr("Documents"), "shell:Personal")]
+                .map(|(gl, l, at)| (gl, l, Act::Url(at.into()))),
+        );
+    }
+    let me = foot.cut_left((foot.w - 40.0 * buttons.len() as f32).min(260.0));
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
-    ui.p.fill(pic, 15.0, c.accent);
     let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
-    let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
-    ui.center(&initial, pic, 13.5, 600, c.on_accent);
+    match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
+        Some(b) => ui.p.image(&b, pic, 15.0, 1.0),
+        None => {
+            ui.p.fill(pic, 15.0, c.accent);
+            let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
+            ui.center(&initial, pic, 13.5, 600, c.on_accent);
+        }
+    }
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
     ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
-    for (gl, l, act) in [
-        // Behind a menu, so that no single click turns the computer off.
-        (g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
-        (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
-        (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-    ] {
+    for (gl, l, act) in buttons {
         let b = foot.cut_right(40.0);
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
@@ -378,6 +385,7 @@ pub fn body(ui: &mut Ui) {
 
 fn list(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let all = listed(st);
     for row in rows(st) {
         let r = a.cut_top(row_height(&row)).inset(2.0, 1.0);
         let (pic, text) = (rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0), rect(r.x + 48.0, r.y, r.w - 60.0, r.h));
@@ -394,7 +402,7 @@ fn list(ui: &mut Ui, mut a: Rect) {
                 ui.text(&name, rect(text.x, r.y, text.w - 80.0, r.h), 13.0, 400, c.text);
             }
             Row::App { at, inside } => {
-                let app = &listed(st)[at];
+                let app = all[at];
                 let by = if inside { 32.0 } else { 0.0 };
                 let r = rect(r.x + by, r.y, r.w - by, r.h);
                 ui.spot(r, &app.name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
@@ -517,6 +525,8 @@ mod tests {
         st.cfg.search.apps_as = AppsAs::List;
         assert_eq!(letters(&st)[1], ('B', top + LETTER + APP));
         assert_eq!(list_height(&st), top + 7.0 * LETTER + 8.0 * APP);
+        st.cfg.search.hidden = vec!["Alpha".into()];
+        assert_eq!(letters(&st)[0], ('B', top));
         (st.cfg.search.pinned, st.cfg.search.all_apps) = (false, false);
         assert_eq!(list_height(&st), 0.0);
     }

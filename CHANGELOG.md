@@ -69,6 +69,22 @@ Not released yet. This is what is in so far; more is on its way.
 - A click on the music can open just the player, a small panel with its volume, instead of all of Home (Settings → Islands, off by default).
 - A finished download waits in the pill: click to open it, show it in its folder or drag it away. Programs are only shown in their folder
   (Settings → Notifications, off by default).
+- Drag the pinned apps of Start into the order you like. Drop one on another and they become a folder, which you can name, open and take
+  apart again. Ctrl with an arrow moves one from the keyboard, and the menu of an app makes folders too.
+- All apps can be shown as a list with letters, if you like with the folders of the Windows menu. "A–Z" takes you to a letter, in the list
+  and among the tiles.
+- Choose where Start opens: out of the pill, at its button, or in the middle of the screen. It comes in three sizes, and pinned apps, recent
+  files and all apps can each be left out.
+- Win+X, or a right click on the Start button, opens a menu with the tools of Windows, a terminal, and shutting down.
+- "Take over" in the settings brings the pins of the Windows Start menu into Start, once.
+- More search engines for the web, and any other one by its address.
+- If the program Everything is running, it can find the files, on all disks (off until you switch it on).
+- The Start button can show four squares or a picture of your own, or not be there at all.
+- A right click on an app on the bar lists what the app offers itself, such as recent folders.
+- Count with days in the search: "today + 90" or "24.12. - today".
+- Buttons for your documents, downloads and pictures beside the power button of Start (off).
+- An app you never use can be hidden from Start. The search still finds it.
+- If you prefer them, the Start menu of Windows and its search can stay in use while Smooth does the rest (off).
 
 ### Better
 
@@ -117,6 +133,10 @@ Not released yet. This is what is in so far; more is on its way.
 - The highlight glides over the gaps between two rows instead of going out and coming back.
 - The pill keeps its width while it shows the volume, so the islands beside it stay where they are.
 - Dragging the brightness of an external monitor is quicker.
+- Start shows the picture of your account.
+- The search also finds the services of Windows, the Run window and "Show desktop".
+- What you pin to the Windows taskbar shows up on the bar at once.
+- In a menu, typing a letter goes to the next entry that begins with it.
 
 ### Fixed
 
@@ -173,6 +193,7 @@ Not released yet. This is what is in so far; more is on its way.
 - The sound after changing the volume plays at the new volume, and not at all while the sound is off.
 - Events in calendars that write the time with a small "z" are at the right hour.
 - The bars beside the music also dance on headphones and sound cards with many channels.
+- A date typed into the search is no longer taken for a sum.
 
 ## 0.6.0
 

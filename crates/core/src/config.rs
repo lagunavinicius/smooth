@@ -108,26 +108,42 @@ choice!(
     /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
     StartAt { Pill, Middle, Button }
 );
+choice!(
+    /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
+    StartButton { Smooth, Squares, Picture, Hidden }
+);
 choice!(StartSize { Small, Normal, Large });
-choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Own });
 
 impl Engine {
-    pub fn url(self, q: &str) -> String {
-        let base = match self {
-            Engine::Google => "https://www.google.com/search?q=",
-            Engine::DuckDuckGo => "https://duckduckgo.com/?q=",
-            Engine::Bing => "https://www.bing.com/search?q=",
-            Engine::Brave => "https://search.brave.com/search?q=",
-        };
-        format!("{base}{}", crate::search::encode(q))
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            Engine::Google => "Google",
-            Engine::DuckDuckGo => "DuckDuckGo",
-            Engine::Bing => "Bing",
-            Engine::Brave => "Brave",
-        }
+    /// Those with an address of their own.
+    pub const KNOWN: [(Engine, &str, &str); 8] = [
+        (Engine::Google, "Google", "https://www.google.com/search?q=%s"),
+        (Engine::DuckDuckGo, "DuckDuckGo", "https://duckduckgo.com/?q=%s"),
+        (Engine::Bing, "Bing", "https://www.bing.com/search?q=%s"),
+        (Engine::Brave, "Brave", "https://search.brave.com/search?q=%s"),
+        (Engine::Qwant, "Qwant", "https://www.qwant.com/?q=%s"),
+        (Engine::Startpage, "Startpage", "https://www.startpage.com/do/search?q=%s"),
+        (Engine::Ecosia, "Ecosia", "https://www.ecosia.org/search?q=%s"),
+        (Engine::Kagi, "Kagi", "https://kagi.com/search?q=%s"),
+    ];
+}
+
+/// The site of an address to search with, which has `%s` where the words go.
+pub fn site(address: &str) -> Option<&str> {
+    let rest = address.strip_prefix("https://").or_else(|| address.strip_prefix("http://"))?;
+    let (host, path) = rest.split_at(rest.find(['/', '?', '#'])?);
+    let plain = |s: &str| !s.contains(|c: char| c.is_whitespace() || c.is_control());
+    (!host.is_empty() && !host.contains(['%', '@']) && path.contains("%s") && plain(rest)).then(|| host.strip_prefix("www.").unwrap_or(host))
+}
+
+impl SearchCfg {
+    /// What searches the web, and its address for `q`. Without a usable address of one's own it is the first of the known ones.
+    pub fn web(&self, q: &str) -> (&str, String) {
+        let known = Engine::KNOWN.iter().find(|k| k.0 == self.engine).map(|k| (k.1, k.2));
+        let own = || site(&self.own).map(|name| (name, self.own.as_str()));
+        let (name, address) = known.or_else(own).unwrap_or((Engine::KNOWN[0].1, Engine::KNOWN[0].2));
+        (name, address.replace("%s", &crate::search::encode(q)))
     }
 }
 
@@ -334,6 +350,8 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Win+S opens our search, not that of Windows.
+    pub search_key: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -399,6 +417,8 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// The menu of an app has what the app offers there: recent folders, things to do.
+    pub jumps: bool,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub disk: DiskShows,
@@ -409,6 +429,7 @@ pub struct Bar {
     pub always_show: Vec<String>,
     pub icons: BTreeMap<String, String>,
     /// Start follows the bar until its first edit.
+    pub start_button: StartButton,
     pub start_pins: Option<crate::start::StartPins>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
@@ -824,16 +845,26 @@ pub struct WeatherCfg {
 #[serde(default)]
 pub struct SearchCfg {
     pub engine: Engine,
+    /// The address of a search of one's own, with `%s` in it.
+    pub own: String,
     pub files: bool,
+    /// Ask the program Everything for them while it is running.
+    pub everything: bool,
+    /// The Windows key and the button open the Start menu of Windows.
+    pub windows_start: bool,
     pub start_at: StartAt,
     pub start_size: StartSize,
     pub pinned: bool,
     pub recent: bool,
+    /// Buttons for the user's own folders at the bottom of Start.
+    pub places: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
     pub apps_as: AppsAs,
     /// The list has the folders of the Start menu of Windows.
     pub folders: bool,
+    /// App ids that are not among them; the search still finds those.
+    pub hidden: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -903,6 +934,7 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
+            search_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
@@ -953,12 +985,14 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            jumps: true,
             peek: false,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
+            start_button: StartButton::Smooth,
             start_pins: None,
             tray_pins: vec![],
         }
@@ -994,7 +1028,22 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, start_at: StartAt::Pill, start_size: StartSize::Normal, pinned: true, recent: true, all_apps: true, apps_as: AppsAs::Grid, folders: false }
+        Self {
+            engine: Engine::Google,
+            own: String::new(),
+            files: true,
+            everything: false,
+            windows_start: false,
+            start_at: StartAt::Pill,
+            start_size: StartSize::Normal,
+            pinned: true,
+            recent: true,
+            places: false,
+            all_apps: true,
+            apps_as: AppsAs::Grid,
+            folders: false,
+            hidden: vec![],
+        }
     }
 }
 impl Default for Alerts {
@@ -1641,6 +1690,17 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn the_web_is_searched_with_what_was_chosen() {
+        assert_eq!(SearchCfg::default().web("a b"), ("Google", "https://www.google.com/search?q=a%20b".into()));
+        let own = |address: &str| SearchCfg { engine: Engine::Own, own: address.into(), ..Default::default() };
+        assert_eq!(own("https://www.find.example/s?q=%s&l=en").web("50%s"), ("find.example", "https://www.find.example/s?q=50%25s&l=en".into()));
+        for wrong in ["", "find.example/?q=%s", "https://find.example/", "https://%s/", "javascript:alert('%s')", "file:///c:/%s", "https://find.example/? %s", "https://me@find.example/?%s"] {
+            assert_eq!(own(wrong).web("x").0, "Google", "{wrong}");
+        }
+        assert!(Engine::KNOWN.iter().all(|k| site(k.2).is_some()));
+        assert_eq!(Engine::KNOWN.len() + 1, Engine::ALL.len());
     }
     #[test]
     fn values_are_clamped() {

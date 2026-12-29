@@ -47,6 +47,7 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Device Manager", "drivers", "devmgmt.msc", g::CPU),
     ("Computer Management", "", "compmgmt.msc", g::SCREEN),
     ("Disk Management", "partitions, drive letters", "diskmgmt.msc", g::DISK),
+    ("Services", "", "services.msc", g::SETTINGS),
     ("Windows features", "turn Windows features on or off", "OptionalFeatures.exe", g::ADD),
     ("Event Viewer", "", "eventvwr.msc", g::TODO),
     ("Task Scheduler", "", "taskschd.msc", g::TIMER),
@@ -139,7 +140,15 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     }
     let mut v = vec![];
     let comma = smooth_platform::util::decimal_comma();
-    if let Some(x) = calc::eval(q, comma, smooth_platform::util::thousand_points()) {
+    // `2027-02-01 - 2026-12-24` would also be a calculation.
+    let days = quickadd::sum(q, smooth_core::date::Date::of(st.now));
+    if let Some(sum) = days {
+        let (title, sub, copy) = match sum {
+            quickadd::Sum::Day(d) => (smooth_core::i18n::capital(&smooth_core::i18n::long_date(d)), d.key(), d.key()),
+            quickadd::Sum::Days(n) => (smooth_core::i18n::plural(n, "day", "days"), q.to_string(), n.to_string()),
+        };
+        v.push(hit(&title, &sub, IconRef::Glyph(g::CALENDAR), tr("Result"), Act::Copy(copy), 1000));
+    } else if let Some(x) = calc::eval(q, comma, smooth_platform::util::thousand_points()) {
         let s = calc::show(x, comma);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
@@ -163,7 +172,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, a, s + known + habit(&a.id)));
         }
     }
-    let commands: [(&'static str, char, Act); 14] = [
+    let commands: [(&'static str, char, Act); 16] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -177,6 +186,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url(smooth_platform::util::system("taskmgr.exe"))),
+        ("Run", g::WINDOW, Act::RunDialog),
+        ("Show desktop", g::HIDE, Act::ShowDesktop),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
@@ -226,8 +237,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some(u) = search::as_url(q) {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
-    let e = st.cfg.search.engine;
-    v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
+    let (name, url) = st.cfg.search.web(q);
+    v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
     sort(&mut v);
     v
 }
@@ -365,6 +376,26 @@ mod tests {
         // Some have it in their Start menu.
         (st.apps[0].name, st.apps[0].target) = ("Device Manager".into(), r"C:\Windows\system32\devmgmt.msc".into());
         assert!(matches!(&hits(&st)[..], [Hit { act: Act::Launch(_), .. }]));
+    }
+    #[test]
+    fn what_win_x_offers_is_found_by_its_name() {
+        let st = state();
+        for name in [
+            "Installed apps",
+            "Power options",
+            "Event Viewer",
+            "About this PC",
+            "Device Manager",
+            "Network connections",
+            "Disk Management",
+            "Computer Management",
+            "Services",
+            "Task Manager",
+            "Run",
+            "Show desktop",
+        ] {
+            assert_eq!(results(&st, name)[0].title, name);
+        }
     }
     #[test]
     fn hibernate_is_found_only_while_windows_has_it() {

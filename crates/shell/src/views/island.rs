@@ -2,7 +2,7 @@
 //! right-click, so the two cannot offer different things.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::config::{AppsOn, AtRest, Bar, Config, DateShows, DiskShows, Edge, Island, MusicColor, Percentage, Shows, Status, Symbol, Zone};
+use smooth_core::config::{AppsOn, AtRest, Bar, Config, DateShows, DiskShows, Edge, Island, MusicColor, Percentage, Shows, StartButton, Status, Symbol, Zone};
 use smooth_core::i18n::tr;
 use smooth_core::stand::{has_summary, Rest};
 use smooth_core::tasks::Aside;
@@ -290,6 +290,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         }
         Island::Pill => v.extend(pill(st)),
         Island::Apps => {
+            v.push(start_button(st));
             if bar.all_screens {
                 let items = [(tr("All"), AppsOn::Everywhere), (tr("All on main"), AppsOn::MainAndOwn), (tr("Only its own"), AppsOn::Own)];
                 let items = items.map(|(label, on)| (label.to_string(), bar.apps_on == on, set(move |c| c.bar.apps_on = on)));
@@ -300,6 +301,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             v.push(Row::Slide { title: tr("App icon size"), value, shown: format!("{} px", bar.icon_size as u32), slide: Slide::IconSize });
             v.push(switch(tr("Magnify icons"), "", bar.magnify, |c| c.bar.magnify ^= true));
             v.push(switch(tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true));
+            v.push(switch(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), bar.jumps, |c| c.bar.jumps ^= true));
             v.push(switch(tr("Peek at windows"), tr("Shows a window whole while pointing at its preview"), bar.peek, |c| c.bar.peek ^= true));
             v.extend(bar.hidden_apps.iter().map(|id| {
                 let gone = id.clone();
@@ -339,6 +341,20 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
     v
 }
 
+/// What the button of Start looks like. It stands on the island of the apps, and is a matter of Start as well.
+pub fn start_button(st: &State) -> Row {
+    let (now, win) = (st.cfg.bar.start_button, st.cfg.general.win_key);
+    let look = |label: &str, to: StartButton| (label.to_string(), now == to, set(move |c| c.bar.start_button = to));
+    let mut items = vec![look(smooth_core::APP, StartButton::Smooth), look(tr("Squares"), StartButton::Squares)];
+    // Choosing it again is the way to another one.
+    items.push((tr("Picture…").into(), now == StartButton::Picture, Act::ChooseIcon(super::bar::START.into())));
+    if win {
+        items.push(look(tr("No button"), StartButton::Hidden));
+    }
+    let sub = if now == StartButton::Hidden && win { tr("The Windows key still opens Start") } else { "" };
+    Row::Pick { part: Part::StartButton, sub: sub.into(), items }
+}
+
 /// What a choice that opens by itself is called.
 pub fn part_name(p: Part) -> &'static str {
     match p {
@@ -350,6 +366,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Date => tr("Date"),
         Part::Keyboard => tr("Keyboard language"),
         Part::AtRest => tr("The pill at rest"),
+        Part::StartButton => tr("Start button"),
         Part::Music => tr("Music"),
         Part::Players => tr("Music players"),
         Part::Disk => tr("On the disk island"),
@@ -452,7 +469,9 @@ pub mod tests {
         let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
         let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 32] = [
+        let old: [(&str, Get); 34] = [
+            ("start button", |c| format!("{:?}", c.bar.start_button)),
+            ("menus of the apps", |c| format!("{}", c.bar.jumps)),
             ("new songs", |c| format!("{}", c.home.new_songs)),
             ("colour of the music", |c| format!("{:?}", c.bar.music_color)),
             ("music at the top", |c| format!("{}", c.bar.music_top)),

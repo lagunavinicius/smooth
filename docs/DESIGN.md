@@ -172,6 +172,9 @@ Start, whatever we do. But it also tells everybody which window comes to the fro
 command its button has, and ours opens (`shell/start.rs`). While theirs is open, Windows gives the keyboard to nobody else, so it has to go first. If
 ours was open already, the key was meant to close it, and it stays closed. Win+E and the like, and Alt+Tab, are left to Windows there.
 
+Who wants the Start menu of Windows can have it. Then the hook leaves Win alone and Ctrl+Esc to Windows, nothing is closed any more, and our button
+presses Ctrl+Esc: a hidden taskbar may not listen to its own command.
+
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business, such as a program that sets the volume by itself.
@@ -465,8 +468,19 @@ only match what was typed right. `core/habits.rs` lifts what was chosen before f
 
 Pages of the settings and tools of Windows are one short table in `shell/search.rs`, with more words for each in every language. Windows keeps a
 longer list for its own search, but it took 17 seconds to read the first time and is full of things this computer does not have.
+Files come from the index of Windows. If wanted, they come from Everything instead while that program runs: it is asked with a message to its window and
+answers with one (`platform/files/everything.rs`). We never start it, and when it does not answer, the index does.
+
 Shortcuts on the desktop count as apps when they start a program and the Start menu does not have it. The names of files that programs keep for
 themselves, such as `node_modules`, are left out.
+
+## What Windows knows about apps
+
+- The pins of its Start menu come from `Export-StartLayout`, once, when the user asks for them. Folders are not in there, only the apps in them. Windows
+  keeps its own file encrypted, and we leave it alone.
+- The folders of its menu are the folders the shortcuts are in (`apps::sort_into_folders`).
+- What an app offers in its menu is in a file named after its id (`platform/jumps.rs`). Microsoft does not document what it looks like. So it is read only when
+  that menu opens, and the first thing in it that is not a shortcut ends the reading.
 
 ## Limits and faces
 

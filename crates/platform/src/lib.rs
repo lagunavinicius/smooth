@@ -13,6 +13,7 @@ mod headset;
 pub mod hotspot;
 pub mod image;
 pub mod indicator;
+pub mod jumps;
 pub mod keyboard;
 pub mod keys;
 pub mod media;
