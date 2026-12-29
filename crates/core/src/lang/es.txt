@@ -421,6 +421,7 @@ Hide by itself = Ocultar automáticamente
 Thin line while hidden = Línea fina mientras está oculta
 Shows where the bar comes out, and turns amber when a program wants you = Muestra por dónde sale la barra y se vuelve ámbar cuando un programa te reclama
 Touch the screen edge to bring it back = Toca el borde para mostrarla
+Glow at the screen edge = Resplandor en el borde de la pantalla
 Never = Nunca
 When in the way = Cuando estorbe
 Always = Siempre

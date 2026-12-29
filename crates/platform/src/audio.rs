@@ -44,6 +44,8 @@ pub enum Cmd {
     Volume(f32),
     /// Change by hundredths.
     Step(i32),
+    /// Let hear how loud it is now.
+    Chime,
     ToggleMute,
     Device(String),
     Session(String, f32),
@@ -256,12 +258,12 @@ impl Ears {
     }
 }
 
-/// Runs until the sender is dropped.
 /// The sound Windows plays for a new volume. Whoever has chosen none there hears none.
-pub fn chime() {
-    let _ = unsafe { PlaySoundW(w!("SystemDefault"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT) };
+fn chime() {
+    let _ = unsafe { PlaySoundW(w!("SystemDefault"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM) };
 }
 
+/// Runs until the sender is dropped.
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
@@ -308,6 +310,11 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let x = ((now * 100.0).round() + *n as f32) / 100.0;
                         let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
                         let _ = v.SetMute(x <= 0.001, std::ptr::null());
+                    }
+                    Cmd::Chime => {
+                        if v.GetMute().is_ok_and(|m| !m.as_bool()) {
+                            chime();
+                        }
                     }
                     Cmd::ToggleMute => {
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());

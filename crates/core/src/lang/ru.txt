@@ -415,6 +415,7 @@ Hide by itself = Скрывать автоматически
 Thin line while hidden = Тонкая линия, пока панель скрыта
 Shows where the bar comes out, and turns amber when a program wants you = Показывает, где появится панель, и желтеет, когда программа зовёт вас
 Touch the screen edge to bring it back = Коснитесь края экрана, чтобы вернуть
+Glow at the screen edge = Свечение у края экрана
 Never = Никогда
 When in the way = Когда мешает
 Always = Всегда

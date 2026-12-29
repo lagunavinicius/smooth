@@ -63,8 +63,9 @@ Three backdrops: *live* (blurred windows behind, from the host backdrop brush), 
 cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
-blur between backdrop and tint that takes care of those (`Glass::over`). And each live backdrop that opens above the bar or closes again makes all of the
-bar flash, so labels and previews, which come and go with the pointer, have a plain one.
+blur between backdrop and tint that takes care of those (`Glass::over`). And Windows blurs live glass together with what lies around it, but only as far
+as there is glass in the window: whatever opens above the bar would make all of it brighter or darker. So one point of glass lies there at all times
+(`Overlay::feel`).
 
 What hangs on the edge of the screen is no glass (`Glass::join`, `compose/seam.rs`): one colour, a line of one unit along its outline, no tint and no shadow.
 It widens in a soft curve where it meets the edge and is round on the other side. A mark, an island and a panel are the same shape in
@@ -126,7 +127,7 @@ the compositor on the graphics card either way. The device can be lost at any ti
 
 Icons are taken straight from the files they are in. The usual way, `IShellItemImageFactory`, leaves every icon it has touched in a list of the shell's, at
 256×256 and for as long as the process lives, which made 48 MB for some 230 apps.
-A program with no icon in its file is asked for the one its window shows.
+A program with no icon in its file is asked for the one its window shows, and so is a shortcut to one.
 
 ## The loop
 

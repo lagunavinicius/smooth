@@ -74,7 +74,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Drop | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         What::Music => Some(Island::Music),
-        _ => None,
+        _ => layout::widget_owner(w),
     }
 }
 /// The island a panel belongs to, wherever it opens.
@@ -246,6 +246,8 @@ pub struct Overlay {
     music_region: Vec<Patch>,
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
+    /// A point of glass above the bar, see `feel`.
+    feeler: SpriteVisual,
     /// One piece of glass from side to side, under the islands.
     band: Option<Glass>,
     /// A window fills this screen, up to the bar.
@@ -335,6 +337,9 @@ impl Overlay {
         pin(&desk, st.cfg.bar.edge, m.h)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), Self::glow(st))?;
+        let feeler = c.CreateSpriteVisual()?;
+        feeler.SetSize(Vector2 { X: 1.0, Y: 1.0 })?;
+        desk.Children()?.InsertAtTop(&feeler)?;
         desk.Children()?.InsertAtTop(&touch.visual)?;
         desk.Children()?.InsertAtTop(&bars)?;
         desk.Children()?.InsertAtTop(&panels)?;
@@ -354,6 +359,7 @@ impl Overlay {
             music_region: vec![],
             gfx: gfx.clone(),
             _target: target,
+            feeler,
             band: None,
             line: None,
             filled: false,
@@ -446,6 +452,7 @@ impl Overlay {
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), st.cfg.bar.edge == Edge::Top)?;
+        self.feel(st)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         // As in `refresh`, one that fails does not keep the others from it.
@@ -597,6 +604,20 @@ impl Overlay {
     /// a part of the edge, and the music.
     fn lies_in(&self, st: &State, i: Island, what: &What, h: f32) -> bool {
         i != Island::Music && matches!(what, What::Island(_) | What::Brief(_)) && h * self.scale <= self.band_place(st).h
+    }
+    /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
+    /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
+    fn feel(&self, st: &State) -> Result<()> {
+        let live = matches!(self.style.backdrop, Backdrop::Live) && self.side == Side::Here;
+        if live {
+            let (r, far) = (self.band_place(st), (REACH - 2.0) * self.scale);
+            let y = if st.cfg.bar.edge == Edge::Bottom { r.y - far } else { r.bottom() + far };
+            self.feeler.SetOffset(Vector3 { X: self.m.w as f32 / 2.0, Y: y.round(), Z: 0.0 })?;
+            if let (Err(_), Ok(b)) = (self.feeler.Brush(), self.gfx.compositor.CreateHostBackdropBrush()) {
+                self.feeler.SetBrush(&b)?;
+            }
+        }
+        self.feeler.SetIsVisible(live)
     }
     /// One strip of glass with everything on it, or a piece for each island.
     fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>) -> Result<()> {
@@ -827,6 +848,7 @@ impl Overlay {
 
         self.unite(st, motion, held.map(|h| h.0))?;
         self.trace(st, motion)?;
+        self.feel(st)?;
         if first {
             self.carry(st, motion, None, |i| self.shows(i).then_some(true));
         }
@@ -854,7 +876,6 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
-                    s.make_ready(&cx, &self.style, &p.what)?;
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
@@ -1495,8 +1516,7 @@ impl Overlay {
             // A surface on its way out lives until its glass is hidden.
             let keep = s.glass.leaving();
             if !keep {
-                // What comes and goes all the time has no blur of its own.
-                gone |= !crate::surface::fleeting(&s.what);
+                gone = true;
                 let _ = match c {
                     Some(c) => self.bars.Children().and_then(|k| k.Remove(&c.visual)),
                     None => self.panels.Children().and_then(|k| k.Remove(&s.glass.root)),
@@ -1754,8 +1774,14 @@ mod tests {
             for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Drop, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
-            assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
-            assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
+            for what in [What::Quick(Quick::Main), What::Weather] {
+                assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Status));
+            }
+            for i in [Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
+                assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(i), "{i:?}");
+            }
+            assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None);
+            assert_eq!(grows_from(&st, &What::Windows("app".into())), None);
         }
     }
     #[test]
@@ -1826,7 +1852,7 @@ mod tests {
             assert_eq!((grows_from(&st, &What::Music), floats(&st, &What::Music)), (Some(Island::Music), false));
             assert_eq!((grows_from(&st, &What::Home), floats(&st, &What::Home)), ((!on).then_some(Island::Pill), on));
         }
-        assert!(!floats(&st, &What::Widget(Island::Cpu)));
+        assert!(floats(&st, &What::Widget(Island::Cpu)) && !floats(&st, &What::Widget(Island::Apps)));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

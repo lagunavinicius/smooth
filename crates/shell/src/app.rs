@@ -2697,7 +2697,7 @@ impl App {
         }
     }
 
-    /// Programs draw them for the taskbar of Windows, and some only in black or only in white.
+    /// Programs draw them for the taskbar of Windows, sometimes only in black or only in white.
     fn tray_pictures(&self) {
         let mut icons = self.st.icons.borrow_mut();
         icons.retain(|k, _| !k.starts_with("tray:"));

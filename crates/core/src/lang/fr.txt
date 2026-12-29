@@ -415,6 +415,7 @@ Hide by itself = Masquer automatiquement
 Thin line while hidden = Fine ligne quand elle est masquée
 Shows where the bar comes out, and turns amber when a program wants you = Montre où la barre apparaît et devient ambre quand un programme vous demande
 Touch the screen edge to bring it back = Touchez le bord de l'écran pour la faire revenir
+Glow at the screen edge = Lueur au bord de l’écran
 Never = Jamais
 When in the way = Si recouverte
 Always = Toujours

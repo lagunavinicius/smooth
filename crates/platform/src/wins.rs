@@ -235,13 +235,11 @@ pub fn minimized(h: isize) -> bool {
 pub fn activate(h: isize) {
     unsafe {
         let w = hwnd(h);
-        if waiting_prompt(h) {
-            // What the taskbar sends it. It takes nothing else from an ordinary program.
-            let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
-        }
         // Windows refuses this for programs that run as administrator, but lets us switch to them,
-        // which brings them back as well.
-        if IsIconic(w).as_bool() && !ShowWindowAsync(w, SW_RESTORE).as_bool() {
+        // which brings them back as well. The question of Windows about an administrator takes neither, only the
+        // command of its own menu.
+        if IsIconic(w).as_bool() && (waiting_prompt(h) || !ShowWindowAsync(w, SW_RESTORE).as_bool()) {
+            let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
             crate::util::foreground(w);
             SwitchToThisWindow(w, true);
         }

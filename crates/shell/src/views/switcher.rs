@@ -139,7 +139,7 @@ mod tests {
         drawn(&mut st, &[(1, "a", false), (2, "b", false)]);
         let mut asked: Vec<String> = st.wanted.borrow_mut().drain().collect();
         asked.sort();
-        assert_eq!(asked, [r"C:\a.png", "b"]);
+        assert_eq!(asked, [r"C:\a.png", "a", "b"], "its own one as well, until the chosen one is there");
     }
 
     #[test]

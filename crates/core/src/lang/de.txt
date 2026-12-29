@@ -414,6 +414,7 @@ Hide by itself = Automatisch ausblenden
 Thin line while hidden = Dünne Linie, solange sie ausgeblendet ist
 Shows where the bar comes out, and turns amber when a program wants you = Zeigt, wo die Leiste herauskommt, und wird gelb, wenn ein Programm etwas von dir will
 Touch the screen edge to bring it back = Bildschirmrand berühren, um sie einzublenden
+Glow at the screen edge = Leuchten am Bildschirmrand
 Never = Nie
 When in the way = Wenn im Weg
 Always = Immer

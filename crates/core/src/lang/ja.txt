@@ -417,6 +417,7 @@ Hide by itself = 自動的に隠す
 Thin line while hidden = 隠れている間は細い線を表示
 Shows where the bar comes out, and turns amber when a program wants you = バーが出てくる場所を示し、プログラムに呼ばれると琥珀色になります
 Touch the screen edge to bring it back = 画面の端に触れると戻ります
+Glow at the screen edge = 画面端の光の効果
 Never = しない
 When in the way = 重なるとき
 Always = 常に

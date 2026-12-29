@@ -419,6 +419,7 @@ Hide by itself = Tự động ẩn
 Thin line while hidden = Đường mảnh khi đang ẩn
 Shows where the bar comes out, and turns amber when a program wants you = Cho biết thanh sẽ hiện ra ở đâu và chuyển màu hổ phách khi có chương trình cần bạn
 Touch the screen edge to bring it back = Chạm cạnh màn hình để hiện lại
+Glow at the screen edge = Hiệu ứng phát sáng ở cạnh màn hình
 Never = Không bao giờ
 When in the way = Khi vướng cửa sổ
 Always = Luôn luôn

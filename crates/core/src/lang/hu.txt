@@ -416,6 +416,7 @@ Hide by itself = Automatikus elrejtés
 Thin line while hidden = Vékony vonal, amíg rejtve van
 Shows where the bar comes out, and turns amber when a program wants you = Megmutatja, hol jön elő a sáv, és borostyánsárga lesz, ha egy program hívja
 Touch the screen edge to bring it back = Érintsd meg a képernyő szélét a visszahozáshoz
+Glow at the screen edge = Fényhatás a képernyő szélén
 Never = Soha
 When in the way = Ha útban van
 Always = Mindig

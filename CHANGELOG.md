@@ -53,6 +53,7 @@ Not released yet. This is what is in so far; more is on its way.
 - Batteries of Bluetooth devices: levels for headphones, mice, keyboards and controllers in the quick settings, and, if you like, up to
   three small rings next to the clock that turn orange and red when a battery runs low.
 - Airplane mode has its own symbol in the bar.
+- The glow at the edge of the screen that shows when you call a hidden bar with the mouse can be switched off.
 
 ### Better
 
@@ -95,6 +96,10 @@ Not released yet. This is what is in so far; more is on its way.
 - The symbols next to the clock say what they mean when the pointer rests on them: the name of the network, the volume, the time the battery
   lasts.
 - The search in the settings says in which section a result is.
+- With floating panels switched off, the panels of the islands grow out of them, too.
+- Win+E and the folders in Smooth open with the file manager you use, if it has registered itself for folders.
+- A right click on another app goes straight to its menu, without a click to close the first one.
+- The highlight glides over the gaps between two rows instead of going out and coming back.
 
 ### Fixed
 
@@ -142,6 +147,14 @@ Not released yet. This is what is in so far; more is on its way.
 - Wi-Fi networks with other than plain English letters in their name can be joined.
 - The switches for Wi-Fi and Bluetooth no longer jump back for a moment after a click.
 - Headphones count as connected only when sound can reach them.
+- The glass of the bar no longer flashes when something opens above it.
+- Windows' question whether a program may make changes comes to the front, instead of waiting behind other windows.
+- Smooth starts with Windows again after its file was moved.
+- White tray icons turn dark on light glass, so that they can be seen.
+- When the picture you chose as the icon of an app is gone, the app has its own icon again, and shortcuts to programs without an icon show
+  that of their window.
+- The sound after changing the volume plays at the new volume, and not at all while the sound is off.
+- Events in calendars that write the time with a small "z" are at the right hour.
 
 ## 0.6.0
 

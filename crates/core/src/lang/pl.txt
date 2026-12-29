@@ -413,6 +413,7 @@ Hide by itself = Chowaj automatycznie
 Thin line while hidden = Cienka linia, gdy jest schowany
 Shows where the bar comes out, and turns amber when a program wants you = Pokazuje, gdzie wysunie się pasek, i żółknie, gdy jakiś program czegoś chce
 Touch the screen edge to bring it back = Dotknij krawędzi ekranu, żeby wrócił
+Glow at the screen edge = Poświata na krawędzi ekranu
 Never = Nigdy
 When in the way = Gdy przeszkadza
 Always = Zawsze

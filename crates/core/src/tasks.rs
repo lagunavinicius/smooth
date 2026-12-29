@@ -65,6 +65,11 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// A click outside a menu only closes it, unless it asks for a different app's menu.
+pub fn switch_menu(open: Option<&str>, requested: Option<&str>) -> bool {
+    matches!((open, requested), (Some(a), Some(b)) if a != b)
+}
+
 /// Window `h` is in use now. `recent` are the windows by when they were used, the last one first.
 pub fn used(recent: &mut Vec<isize>, h: isize) {
     if recent.first() != Some(&h) {
@@ -309,6 +314,16 @@ pub fn pinned_as<'a>(app: &'a str, pins: &'a [String], shortcuts: &[Shortcut]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_click_can_replace_an_app_menu_but_not_reopen_it() {
+        let discord = Some("discord");
+        let spotify = Some("spotify");
+        assert!(switch_menu(discord, spotify));
+        assert!(!switch_menu(spotify, spotify));
+        assert!(!switch_menu(spotify, None));
+        assert!(!switch_menu(None, discord));
+    }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }

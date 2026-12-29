@@ -419,6 +419,7 @@ Hide by itself = Otomatik gizle
 Thin line while hidden = Gizliyken ince çizgi
 Shows where the bar comes out, and turns amber when a program wants you = Çubuğun nereden çıkacağını gösterir ve bir program sizi çağırınca kehribar rengine döner
 Touch the screen edge to bring it back = Göstermek için ekran kenarına gidin
+Glow at the screen edge = Ekran kenarında parlama
 Never = Asla
 When in the way = Pencere örtünce
 Always = Her zaman

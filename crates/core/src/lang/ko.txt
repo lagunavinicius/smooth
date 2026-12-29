@@ -416,6 +416,7 @@ Hide by itself = 자동 숨기기
 Thin line while hidden = 숨어 있을 때 가는 선 표시
 Shows where the bar comes out, and turns amber when a program wants you = 바가 나올 자리를 보여 주고, 프로그램이 부르면 호박색으로 바뀝니다
 Touch the screen edge to bring it back = 가장자리로 가면 다시 나타납니다
+Glow at the screen edge = 화면 가장자리 빛 효과
 Never = 사용 안 함
 When in the way = 창과 겹칠 때
 Always = 항상

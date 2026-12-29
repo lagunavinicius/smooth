@@ -105,6 +105,9 @@ fn run(trial: bool) {
     taskbar::give_back(PATIENCE);
     if !trial {
         guard::start();
+        if !how.hands_off {
+            install::mend_autostart();
+        }
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {

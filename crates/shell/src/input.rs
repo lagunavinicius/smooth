@@ -127,7 +127,9 @@ impl App {
         if matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(i), _)) if self.st.cfg.bar.hides(i)) {
             return;
         }
-        self.screens[n].touched(&self.st, self.motion, x);
+        if self.st.cfg.bar.edge_glow {
+            self.screens[n].touched(&self.st, self.motion, x);
+        }
         self.after(Tick::Reveal, 30);
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
@@ -517,10 +519,22 @@ impl App {
         self.end_peek();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
-        if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
-            self.leave_menu();
-            // The menu was in the way of whatever is under it: this click only closed it.
-            return;
+        if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu, _)))) {
+            let open = match &menu.what {
+                What::Menu(Menu::App(id)) => Some(id.as_str()),
+                _ => None,
+            };
+            let requested = match (button, hit) {
+                (Button::Right, Some((slot @ Slot::Bar(Island::Apps), Some(place)))) => self.screens[n].spot(slot, place).and_then(|(spot, _)| match &spot.alt {
+                    Act::Open(What::Menu(Menu::App(id))) => Some(id.as_str()),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            // Keep the keyboard until the release replaces the menu.
+            if !smooth_core::tasks::switch_menu(open, requested) {
+                return self.leave_menu();
+            }
         }
         let Some((slot, place)) = hit else {
             // Between the islands of a bar in one piece. Next to a panel this is outside, as anywhere else.
@@ -769,7 +783,9 @@ impl App {
             }
             // And so are the windows that end above the bar.
             (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
-            (Slide::Volume, _) if self.st.cfg.quick.chime => audio::chime(),
+            (Slide::Volume, _) if self.st.cfg.quick.chime => {
+                let _ = self.to.audio.send(audio::Cmd::Chime);
+            }
             _ => {}
         }
     }
@@ -1469,7 +1485,7 @@ impl App {
             VK_G => "ms-gamebar:".into(),
             VK_I => "ms-settings:".into(),
             VK_P => util::system("DisplaySwitch.exe"),
-            VK_E => util::explorer(),
+            VK_E => util::files(),
             VK_R => return self.run_dialog(),
             VK_D | VK_M => return self.show_desktop(),
             _ => return,

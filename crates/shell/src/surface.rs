@@ -6,7 +6,7 @@ use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
-use smooth_compose::{Backdrop, Gfx, Glass, GlassStyle, Layer, Shape};
+use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::Edge;
 use smooth_core::date::Date;
@@ -775,7 +775,7 @@ impl Page {
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
-        let near = |f: &Frame, r: Rect| spring.filter(|_| f.at().is_some_and(|a| hover_neighbors(a, r)));
+        let near = |f: &Frame, r: Rect| spring.filter(|_| f.seen().is_some_and(|a| hover_neighbors(a, r)));
         match glow {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
@@ -796,14 +796,16 @@ impl Page {
             None => {}
         }
         let on = glow.map(|g| g.0);
+        // Over nothing it may only be on its way to the next one.
+        let wait = if on.is_some() { Duration::ZERO } else { time.mul_f32(0.5) };
         if let Some(f) = self.hover.as_ref().filter(|_| !matches!(on, Some(Place::Chrome(_)))) {
-            f.hide(time)?;
+            f.hide_after(time, wait)?;
         }
         if let Some(b) = self.body.as_ref().filter(|_| !matches!(on, Some(Place::Body(_)))) {
-            b.hover.hide(time)?;
+            b.hover.hide_after(time, wait)?;
         }
         if let Some(b) = self.day.as_ref().filter(|_| !matches!(on, Some(Place::Day(_)))) {
-            b.hover.hide(time)?;
+            b.hover.hide_after(time, wait)?;
         }
         Ok(())
     }
@@ -925,24 +927,6 @@ pub struct Surface {
     pub rect: Rect,
 }
 
-/// Labels and previews come and go with the pointer.
-pub fn fleeting(what: &What) -> bool {
-    matches!(what, What::Tip(_) | What::Windows(_))
-}
-/// What lies behind it. Each live backdrop that opens above the bar or closes again makes all of the bar flash, so what comes
-/// and goes has a plain one.
-fn behind(b: &Backdrop, what: &What) -> Backdrop {
-    match b {
-        Backdrop::Live if fleeting(what) => Backdrop::Solid,
-        b => b.clone(),
-    }
-}
-fn made_of(style: &GlassStyle, what: &What) -> GlassStyle {
-    let mut own = style.clone();
-    own.backdrop = behind(&style.backdrop, what);
-    own
-}
-
 impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
@@ -951,7 +935,7 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
-        glass.style(&made_of(style, what), &cx.pal)?;
+        glass.style(style, &cx.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -960,13 +944,6 @@ impl Surface {
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
-    }
-    /// Something else is about to be shown on this glass, which may be made of something else.
-    pub fn make_ready(&self, cx: &Cx, style: &GlassStyle, what: &What) -> Result<()> {
-        if fleeting(&self.what) != fleeting(what) {
-            self.glass.style(&made_of(style, what), &cx.on(what).pal)?;
-        }
-        Ok(())
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -1032,7 +1009,7 @@ impl Surface {
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         let cx = &cx.on(&self.what);
-        self.glass.style(&made_of(style, &self.what), &cx.pal)?;
+        self.glass.style(style, &cx.pal)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
@@ -1075,12 +1052,6 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn only_what_comes_and_goes_is_plain() {
-        let live = |what: What| matches!(behind(&Backdrop::Live, &what), Backdrop::Live);
-        assert!(!live(What::Tip("Editor".into())) && !live(What::Windows("editor".into())));
-        assert!(live(What::Island(smooth_core::config::Island::Apps)) && live(What::Start) && live(What::Menu(crate::state::Menu::System)));
-    }
     #[test]
     fn tray_hover_slides_in_both_directions_at_110_dpi() {
         let [a, b, c] = [5.0, 37.0, 69.0].map(|x| px(rect(x, 0.0, 32.0, 32.0), 110.0 / 96.0));

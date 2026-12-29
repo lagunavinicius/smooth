@@ -318,6 +318,8 @@ pub struct Bar {
     /// For all that hide.
     pub finish: Finish,
     pub music_color: MusicColor,
+    /// The edge lights up under the pointer that calls the bar.
+    pub edge_glow: bool,
     /// A thin line stays at the edge while the bar is hidden.
     pub line: bool,
     /// Only while the bar never hides.
@@ -842,6 +844,7 @@ impl Default for Bar {
             rest: BTreeMap::new(),
             finish: Finish::Curve,
             music_color: MusicColor::Black,
+            edge_glow: true,
             line: false,
             reserve_space: true,
             distance: 8.0,

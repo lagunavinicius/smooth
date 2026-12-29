@@ -668,7 +668,7 @@ pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();
     thread("icon", move || {
         if let Some(p) = crate::pick::picture() {
-            link.send(Msg::ChosenIcon(id, p));
+            link.send(os::image::load(&p, 16).map_or_else(|e| Msg::Kept(Err(e.message())), |_| Msg::ChosenIcon(id, p)));
         }
     });
 }

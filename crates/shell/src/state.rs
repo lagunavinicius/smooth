@@ -837,9 +837,9 @@ impl State {
             }
         }
     }
-    /// The picture for an app: the one chosen for it, or its own.
+    /// The picture for an app: the one chosen for it, or its own as long as that one is not there.
     pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
-        self.icon(self.cfg.bar.icons.get(id).map_or(id, |p| p))
+        self.cfg.bar.icons.get(id).and_then(|p| self.icon(p)).or_else(|| self.icon(id))
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
@@ -1072,6 +1072,19 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
         st
+    }
+    #[test]
+    fn an_app_keeps_its_own_icon_until_the_chosen_one_is_there() {
+        let mut st = with(vec![]);
+        st.cfg.bar.icons.insert("app".into(), "chosen.png".into());
+        let (own, chosen) = (Bitmap::new(1, 1, vec![0; 4]), Bitmap::new(1, 1, vec![255; 4]));
+        st.icons.borrow_mut().insert("app".into(), Some(own.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("app").unwrap(), &own));
+        assert!(st.wanted.borrow().contains("chosen.png"));
+        for (file, seen) in [(None, &own), (Some(chosen.clone()), &chosen)] {
+            st.icons.borrow_mut().insert("chosen.png".into(), file);
+            assert!(Rc::ptr_eq(&st.app_icon("app").unwrap(), seen));
+        }
     }
     #[test]
     fn a_program_is_not_taken_for_an_app_without_one() {
