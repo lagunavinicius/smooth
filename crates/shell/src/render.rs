@@ -1,12 +1,14 @@
 //! Draws any view into a file, without touching the screen: `smooth --render home out.png`.
 //! Used to look at the interface while working on it, and for the pictures in the docs.
+use crate::layout::{self, Joint};
 use crate::state::*;
 use crate::ui::*;
-use crate::{layout, views};
-use smooth_compose::{Bitmap, Gfx, Painter};
+use crate::views;
+use smooth_compose::notch::{self, Outline};
+use smooth_compose::{Bitmap, Gfx, Painter, Sides};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Island};
+use smooth_core::config::{Agents, Config, Edge, Finish, Island, MusicColor};
 use smooth_core::date::Date;
 use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
@@ -30,7 +32,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [top] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
+/// `what out.png [light] [top] [capsule] [music-bar] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -45,6 +47,12 @@ pub fn run(args: &[String]) -> Result<()> {
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         if has("top") {
             st.cfg.bar.edge = Edge::Top;
+        }
+        if has("capsule") {
+            st.cfg.bar.finish = Finish::Capsule;
+        }
+        if has("music-bar") {
+            st.cfg.bar.music_color = MusicColor::Bar;
         }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
@@ -100,7 +108,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         // What is left of the islands at the edge: `-over` with windows under them, `-out` with the pointer on the first.
-        "bar-details" | "bar-summaries" | "bar-summaries-over" | "bar-summaries-out" | "bar-mixed" | "bar-merged" | "bar-merged-out" => {
+        "bar-detail" | "bar-detail-out" | "bar-summary" | "bar-summary-out" => {
+            // One between others that are as ever.
+            let how = if name.starts_with("bar-detail") { Rest::Detail } else { Rest::Summary };
+            st.cfg.bar.rest.insert(Island::Memory, how);
+            return Some(vec![]);
+        }
+        "bar-details" | "bar-summaries" | "bar-summaries-over" | "bar-summaries-out" | "bar-mixed" | "bar-two" | "bar-two-out" | "bar-merged" | "bar-merged-out" => {
             let order = st.cfg.bar.order.clone();
             let all = |r: Rest| order.iter().map(|i| (*i, r)).collect::<Vec<_>>();
             st.cfg.bar.rest.extend(match name {
@@ -113,6 +127,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     (Island::Ai, Rest::Detail),
                     (Island::ShowDesktop, Rest::Detail),
                 ],
+                "bar-two" | "bar-two-out" => vec![(Island::Cpu, Rest::Detail), (Island::Memory, Rest::Detail)],
                 "bar-merged" | "bar-merged-out" => vec![(Island::Cpu, Rest::Detail), (Island::Memory, Rest::Detail), (Island::Status, Rest::Detail)],
                 _ => all(Rest::Summary),
             });
@@ -668,9 +683,9 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    for i in (1..=14).rev() {
-        let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+    for i in (1..=SHADE.0).rev() {
+        let g = i as f32 * SHADE.1;
+        p.fill(rect(r.x - g, r.y - g + SHADE.2, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shade(st)));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, 1.0, st.pal.rim);
@@ -718,7 +733,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                     p.fill(c, 0.8, st.pal.accent);
                 }
             });
-            if *w == What::Music {
+            if *w == What::Music && st.cfg.bar.black(Island::Music) {
                 // The compositor fades what is there; on black that looks the same as this. At its beginning nothing fades.
                 let (ink, soft) = (Color::BLACK, if out.follow.is_some() { views::music::SOFT } else { 26.0 });
                 if out.follow.is_some() {
@@ -734,6 +749,14 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 /// Whether it is shown on the upper edge of the screen.
 fn hangs(w: &What) -> bool {
     matches!(w, What::Line(_) | What::Brief(_) | What::Music | What::Island(Island::Music))
+}
+/// How the island stands that shows this.
+fn how(w: &What) -> Stand {
+    match w {
+        What::Line(_) => Stand::Detail,
+        What::Brief(_) => Stand::Summary,
+        _ => Stand::Out,
+    }
 }
 /// How the islands of a bar stand in the picture of that name.
 fn resting(st: &State, name: &str) -> layout::Stands {
@@ -752,9 +775,81 @@ fn resting(st: &State, name: &str) -> layout::Stands {
     }
     layout::Stands { now, rest }
 }
+/// How many steps the shadow has here, how far apart they are and how much further down it lies.
+const SHADE: (i32, f32, f32) = (14, 1.6, 5.0);
+fn shade(st: &State) -> f32 {
+    if st.pal.dark {
+        0.018
+    } else {
+        0.007
+    }
+}
+/// Glass that hangs on an edge of the picture, or can be small beside it. `up` as for `Outline`.
+#[allow(clippy::too_many_arguments)]
+fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32, up: f32, sides: Sides, k: f32) {
+    let r = crate::surface::px(r, k);
+    let radius = (radius * k).min(r.h / 2.0);
+    let outline = Outline::new(r, radius, k, up, sides.times(k));
+    let small = r.h <= 7.0 * k;
+    let ((fill, ink), thick) = (st.pal.mark(), if small { k } else { 1.0 });
+    let over = |top: Color, a: f32, below: [f32; 4]| {
+        let a = top.a * a;
+        [top.r, top.g, top.b, 1.0].iter().zip(below).map(|(t, b)| t * a + b * (1.0 - a)).collect::<Vec<_>>().try_into().unwrap_or(below)
+    };
+    // What lies under the edge of the screen throws a shadow too.
+    let beyond = if up == 0.0 { 0.0 } else { radius };
+    let whole = rect(r.x, r.y - beyond * up.max(0.0), r.w, r.h + beyond);
+    let shadow = |x: f32, y: f32| {
+        let (dx, dy) = ((x - whole.cx()).abs() - whole.w / 2.0 + radius, (y - SHADE.2 * k - whole.cy()).abs() - whole.h / 2.0 + radius);
+        let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
+        let steps = (1..=SHADE.0).filter(|i| !small && d < *i as f32 * SHADE.1 * k).count();
+        [0.0, 0.0, 0.0, 1.0 - (1.0 - shade(st)).powi(steps as i32)]
+    };
+    const N: u32 = 4;
+    let part = |i: u32| (i as f32 + 0.5) / N as f32;
+    let mut out = vec![0; (pw * ph * 4) as usize];
+    let reach = SHADE.0 as f32 * SHADE.1 * k + 40.0 * k;
+    let (from, to) = ((r.x - reach).max(0.0) as u32, ((r.right() + reach) as u32).min(pw));
+    for (x, y) in (0..ph).flat_map(|y| (from..to).map(move |x| (x, y))) {
+        let mut sum = [0.0f32; 4];
+        for i in 0..N * N {
+            let (x, y) = (x as f32 + part(i % N), y as f32 + part(i / N));
+            let mut c = shadow(x, y);
+            if outline.inside(x, y) {
+                // As much shade as shines through the others here. The compositor shows none of it.
+                c = [0.0, 0.0, 0.0, if small { 0.0 } else { 1.0 - (1.0 - shade(st)).powi(SHADE.0) }];
+                let t = ((y - r.y) / r.h).clamp(0.0, 1.0);
+                c = over(st.pal.tint.0.mix(st.pal.tint.1, t), 1.0, c);
+                if small {
+                    c = over(fill, 1.0, c);
+                }
+                if outline.line(x, y, thick) {
+                    c = over(if small { ink } else { st.pal.rim }, 1.0, c);
+                }
+            }
+            (0..4).for_each(|n| sum[n] += c[n]);
+        }
+        let at = ((y * pw + x) * 4) as usize;
+        for (n, v) in [sum[2], sum[1], sum[0], sum[3]].into_iter().enumerate() {
+            out[at + n] = (v / (N * N) as f32 * 255.0).round() as u8;
+        }
+    }
+    p.image(&Bitmap::new(pw, ph, out), p.area(), 0.0, 1.0);
+}
+/// The glass of an island, whatever that is.
+#[allow(clippy::too_many_arguments)]
+fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, bottom: bool, sides: Sides, scale: f32) {
+    let up = if bottom { -1.0 } else { 1.0 };
+    match joint {
+        Joint::Plain => glass(p, st, r, radius),
+        Joint::Black => black(p, size, r, radius, bottom, scale),
+        Joint::Edge => seam(p, size, st, r, radius, up, sides, scale),
+        Joint::Near => seam(p, size, st, r, radius, 0.0, sides, scale),
+    }
+}
 /// The shape of something that is one with an edge of the picture, which is as large as the painter's.
-fn joined(p: &mut Painter, (pw, ph): (u32, u32), r: Rect, radius: f32, bottom: bool, scale: f32) {
-    let mut shape = smooth_compose::notch::picture(pw, ph, crate::surface::px(rect(r.x, 0.0, r.w, r.h), scale), radius * scale, scale);
+fn black(p: &mut Painter, (pw, ph): (u32, u32), r: Rect, radius: f32, bottom: bool, scale: f32) {
+    let mut shape = notch::picture(pw, ph, crate::surface::px(rect(r.x, 0.0, r.w, r.h), scale), radius * scale, scale);
     if bottom {
         shape = shape.chunks_exact(pw as usize * 4).rev().flatten().copied().collect();
     }
@@ -767,7 +862,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
         None => (1920.0, 130.0),
         Some(x) if hangs(x) => {
             let s = views::size(st, sh, ctx, x);
-            (s.0 + 80.0, s.1 + 40.0)
+            (s.0 + 80.0, layout::music(st, ctx, how(x), s).bottom() + 40.0)
         }
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -783,20 +878,19 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
         match list.first() {
             None => {
                 let bottom = st.cfg.bar.edge == Edge::Bottom;
-                for (i, r) in layout::standing(st, sh, &mut ctx, None, stands).places {
+                let places = layout::standing(st, sh, &mut ctx, None, stands).places;
+                let sides = layout::sides(st, ctx, &places);
+                for ((i, r), sides) in places.into_iter().zip(sides) {
                     let r = if bottom { r.offset(0.0, h - ctx.h) } else { r };
                     let what = stands.what(st, i);
-                    if layout::joined(st, i) {
-                        joined(p, (pw, ph), r, views::radius(&what, r.h), bottom, scale);
-                    } else {
-                        glass(p, st, r, views::radius(&what, r.h));
-                    }
+                    island(p, (pw, ph), st, r, views::radius(&what, r.h), layout::joint(st, i, stands.of(st, i)), bottom, sides, scale);
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) if hangs(x) => {
-                let r = rect(40.0, 0.0, w - 80.0, h - 40.0);
-                joined(p, (pw, ph), r, views::radius(x, r.h), false, scale);
+                let s = views::size(st, sh, ctx, x);
+                let r = rect(40.0, layout::music(st, ctx, how(x), s).y, s.0, s.1);
+                island(p, (pw, ph), st, r, views::radius(x, r.h), layout::joint(st, Island::Music, how(x)), false, Sides::FREE, scale);
                 view(p, st, ctx, x, r);
             }
             Some(x) => {

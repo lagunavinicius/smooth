@@ -555,7 +555,7 @@ impl App {
         crate::uia::publish(self);
     }
 
-    /// Does an island show anything on some screen? A curve does not.
+    /// Does an island show anything on some screen? A detail does not.
     fn seen(&self, i: Island) -> bool {
         self.visible && !self.game && self.screens.iter().any(|s| matches!(s.stand(i), Stand::Out | Stand::Summary))
     }
@@ -567,7 +567,7 @@ impl App {
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || Island::ALL.iter().any(|i| measured(i) && self.seen(*i));
-        // What comes out of a curve is looked at now, and its numbers are from when it was last out.
+        // What comes out of a detail is looked at now, and its numbers are from when it was last out.
         let late = begins(&mut self.measuring, stats) && Island::ALL.iter().any(|i| measured(i) && self.seen(*i) && self.st.cfg.bar.hides(*i));
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -1918,7 +1918,7 @@ impl App {
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
             let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
-            // While only a curve is left of the island, its buttons are not there.
+            // While only a detail is left of the island, its buttons are not there.
             Some(button.filter(|_| matches!(bar.what, What::Island(_))).map_or_else(|| s.place(&self.st, island).unwrap_or(bar.rect), |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         if self.game && matches!(what, What::Start | What::Switcher) {
@@ -2456,7 +2456,9 @@ impl App {
             self.follow();
             self.look_around();
         }
-        if was.bar.rest != now.bar.rest || !now.bar.rest.is_empty() && was.bar.order != now.bar.order {
+        // What hides stands elsewhere then, and can be reached there.
+        let looks = |c: &Config| (c.bar.finish, c.bar.music_color);
+        if looks(&was) != looks(&now) || was.bar.rest != now.bar.rest || !now.bar.rest.is_empty() && was.bar.order != now.bar.order {
             self.called = None;
             self.reserve();
             self.look_around();

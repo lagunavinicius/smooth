@@ -29,7 +29,7 @@ pub enum What {
     Island(Island),
     /// An island at the edge of the screen, with only the one thing that matters of it.
     Brief(Island),
-    /// All that is left of an island at the edge of the screen: a curve.
+    /// All that is left of an island at the edge of the screen: a mark without words.
     Line(Island),
     /// The island of the music, opened: its player.
     Music,
@@ -432,7 +432,7 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
-    /// The same on black, for what grows out of the frame of the screen.
+    /// The same on black, for what looks like a part of the frame of the screen.
     pub black: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,

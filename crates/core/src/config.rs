@@ -1,7 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
-use crate::stand::Rest;
+use crate::stand::{Form, Rest};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -25,6 +25,14 @@ choice!(
 choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
+);
+choice!(
+    /// What an island that hides is at the edge of the screen: joined to it with soft ends, or a capsule that floats near it.
+    Finish { Curve, Capsule }
+);
+choice!(
+    /// The colour of the island of the music: black like the frame of the screen, or that of the bar.
+    MusicColor { Black, Bar }
 );
 choice!(
     /// Which limit of an account stands for all of them.
@@ -204,6 +212,9 @@ pub struct Bar {
     /// What is seen of an island while nobody needs it. One that is not in here hides with the bar.
     #[serde(deserialize_with = "crate::stand::each")]
     pub rest: BTreeMap<Island, Rest>,
+    /// For all that hide.
+    pub finish: Finish,
+    pub music_color: MusicColor,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
@@ -285,6 +296,27 @@ impl Bar {
     pub fn hides(&self, i: Island) -> bool {
         matches!(self.rest_of(i), Some(Rest::Summary | Rest::Detail))
     }
+    /// Can it become something small there? The music always can, over a window.
+    pub fn shrinks(&self, i: Island) -> bool {
+        i == Island::Music || self.hides(i)
+    }
+    /// Is it black, whatever the bar looks like?
+    pub fn black(&self, i: Island) -> bool {
+        i == Island::Music && self.music_color == MusicColor::Black
+    }
+    /// What of an island hangs on the edge of the screen. What is black always does, as if it were a part of the frame.
+    pub fn form(&self, i: Island) -> Form {
+        match self.finish {
+            _ if self.black(i) => Form::JOINED,
+            _ if !self.shrinks(i) => Form::FLOATS,
+            Finish::Curve => Form::JOINED,
+            Finish::Capsule => Form::FLOATS,
+        }
+    }
+    /// Does the finish show anywhere?
+    pub fn finish_matters(&self) -> bool {
+        self.order.iter().any(|i| self.hides(*i)) || self.music_apart() && !self.black(Island::Music)
+    }
     /// Does any island that is there?
     pub fn any_hides(&self) -> bool {
         self.order.iter().any(|i| self.hides(*i)) || self.music_apart() && self.hides(Island::Music)
@@ -300,7 +332,8 @@ impl Bar {
     }
     /// How much of the edge is kept free of windows, out of the `full` strip of a whole bar.
     pub fn strip(&self, full: f32) -> f32 {
-        crate::stand::strip(self.order.iter().map(|i| self.rest_of(*i)), full)
+        let brief = self.order.iter().map(|i| if self.rest_of(*i) == Some(Rest::Summary) { self.form(*i).brief() } else { 0.0 }).fold(0.0, f32::max);
+        crate::stand::strip(self.order.iter().map(|i| self.rest_of(*i)), full, brief)
     }
 }
 
@@ -430,6 +463,8 @@ impl Default for Bar {
             lyrics: false,
             hide: Hide::Never,
             rest: BTreeMap::new(),
+            finish: Finish::Curve,
+            music_color: MusicColor::Black,
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -643,6 +678,33 @@ mod tests {
         assert!(!c.bar.leaves() && c.bar.strip(58.0) == crate::stand::BRIEF);
     }
 
+    #[test]
+    fn what_hides_is_glass_and_the_music_black() {
+        // A file from before, and one with something nobody knows, which costs nothing else.
+        for old in ["[bar]\nmagnify = false\n", "[bar]\nmagnify = false\nfinish = \"bubble\"\nmusic_color = 3\n"] {
+            let c = Config::parse(old);
+            assert_eq!((c.bar.finish, c.bar.music_color, c.bar.magnify), (Finish::Curve, MusicColor::Black, false));
+        }
+        let mut c = Config::parse("[bar]\nfinish = \"capsule\"\nmusic_color = \"bar\"\n[bar.rest]\ncpu = \"detail\"\n");
+        assert_eq!((c.bar.finish, c.bar.music_color), (Finish::Capsule, MusicColor::Bar));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        for (finish, color) in Finish::ALL.iter().flat_map(|f| MusicColor::ALL.iter().map(move |m| (*f, *m))) {
+            (c.bar.finish, c.bar.music_color) = (finish, color);
+            let curve = if finish == Finish::Curve { Form::JOINED } else { Form::FLOATS };
+            let black = color == MusicColor::Black;
+            assert_eq!((c.bar.form(Island::Cpu), c.bar.form(Island::Pill)), (curve, Form::FLOATS), "only one of them hides");
+            // Black is a part of the frame, whatever the others are.
+            assert_eq!(c.bar.form(Island::Music), if black { Form::JOINED } else { curve });
+            assert_eq!((c.bar.black(Island::Music), c.bar.black(Island::Cpu)), (black, false));
+            // It shows with one that hides, and with the music in the same glass.
+            assert!(c.bar.finish_matters());
+            let none = Bar { rest: BTreeMap::from([(Island::Music, Rest::Detail)]), ..c.bar.clone() };
+            assert_eq!(none.finish_matters(), !black);
+            assert!(!Bar { edge: Edge::Top, ..none }.finish_matters());
+            let brief = Bar { rest: c.bar.order.iter().map(|i| (*i, Rest::Summary)).collect(), ..c.bar.clone() };
+            assert_eq!(brief.strip(58.0), if finish == Finish::Curve { 27.0 } else { 35.0 });
+        }
+    }
     #[test]
     fn lyrics_are_only_asked_for_by_those_who_want_them() {
         // Neither a new file nor one from before this switch turns it on.

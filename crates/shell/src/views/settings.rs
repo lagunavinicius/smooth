@@ -331,6 +331,11 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.lead(Some(g::TILES), tr("What is on the bar"), tr("Switch islands on or off and choose what each one shows"), Act::Open(What::Settings(Page::Islands)));
+            // With nothing small it would change nothing.
+            if cfg.bar.finish_matters() {
+                let sub = tr("How they look at the edge of the screen");
+                l.pick(tr("Hidden islands"), sub, picks!(cfg.bar.finish, bar.finish; tr("Curve") => Finish::Curve, tr("Capsule") => Finish::Capsule));
+            }
             l.note(tr("Drag islands along the bar to arrange them."));
         }
         Page::Islands => {

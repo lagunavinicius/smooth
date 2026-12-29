@@ -18,6 +18,14 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// All that is left of an island at the edge of the screen, without the soft ends, which make it longer by half of each.
 pub const LINE: (f32, f32) = (stand::FLAT + stand::END, stand::HIGH);
+/// The same for one that hangs on the edge or not.
+pub fn mark(joined: bool) -> (f32, f32) {
+    if joined {
+        LINE
+    } else {
+        stand::CAPSULE
+    }
+}
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -90,7 +98,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
 
-/// All of what is left of an island is one button. As a curve the glass is all there is to see: whoever cannot see it
+/// All of what is left of an island is one button. As a detail the glass is all there is to see: whoever cannot see it
 /// hears what is there, and can press it.
 pub fn button(ui: &mut Ui, i: Island) {
     if let Some((label, act)) = main(ui.st, i) {
@@ -960,7 +968,7 @@ mod tests {
     }
 
     #[test]
-    fn every_island_has_a_name_and_something_to_do_as_a_curve_too() {
+    fn every_island_has_a_name_and_something_to_do_as_a_detail_too() {
         use super::*;
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
