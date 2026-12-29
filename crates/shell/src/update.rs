@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
 
 /// Whether this copy looks for new versions. Not in a build of our own: the releases are those of the original, and one
-/// of them would take its place.
+/// of them would take its place. Whoever shows something about it asks here, and `look` and `fetch` ask again themselves, so
+/// that a place that forgets to cannot bring anything in.
 pub const ON: bool = false;
 
 /// What came of looking for a new version.
@@ -58,6 +59,9 @@ fn gh(args: &[&str]) -> Option<Vec<u8>> {
 }
 
 pub fn look(link: &Link) {
+    if !ON {
+        return link.send(Msg::Release(Answer::Nothing));
+    }
     let link = link.clone();
     thread("update", move || {
         let path = format!("repos/{REPO}/releases/latest");
@@ -74,6 +78,9 @@ pub fn look(link: &Link) {
 
 /// Fetch it and put it in place. When that has worked, this program only has to end.
 pub fn fetch(link: &Link, r: Release, trial: bool) {
+    if !ON {
+        return link.send(Msg::Updated(Err(tr("That did not work").into())));
+    }
     let link = link.clone();
     thread("update", move || {
         let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r, trial));
@@ -198,6 +205,17 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The answer is there before the call has ended: nobody has asked the network or written a file.
+    #[test]
+    fn nothing_is_looked_for_or_fetched_while_it_is_off() {
+        const { assert!(!ON, "the releases are those of the original program") };
+        let (link, rx) = Link::new(0);
+        look(&link);
+        assert!(matches!(rx.try_recv(), Ok(Msg::Release(Answer::Nothing))));
+        let r = Release { version: Default::default(), notes: vec![], url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+        fetch(&link, r, false);
+        assert!(matches!(rx.try_recv(), Ok(Msg::Updated(Err(_)))));
+    }
     #[test]
     fn names_of_the_files() {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");
