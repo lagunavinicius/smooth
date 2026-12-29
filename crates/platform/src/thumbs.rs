@@ -70,7 +70,14 @@ impl Row {
     /// Tell the program that a button was clicked. Not for one that takes no clicks by now.
     pub fn press(&self, id: u32) -> bool {
         let (m, w, l) = click(id);
-        self.buttons.iter().any(|b| b.id == id && b.works()) && self.there() && unsafe { PostMessageW(Some(hwnd(self.window)), m, w, l) }.is_ok()
+        if !self.buttons.iter().any(|b| b.id == id && b.works()) || !self.there() {
+            return false;
+        }
+        unsafe {
+            // Some come forward then. The click was not theirs, so Windows would not let them.
+            let _ = AllowSetForegroundWindow(self.pid);
+            PostMessageW(Some(hwnd(self.window)), m, w, l).is_ok()
+        }
     }
 }
 /// What a program hears of a click. There is only room for the lower half of the id.
