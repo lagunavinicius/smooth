@@ -90,7 +90,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
-| middle click on an app | new window by default. Turn on *Settings → Islands → Apps → Middle-click to close an app* to close all its windows instead |
+| middle click on an app | new window by default. Turn on *Settings → Apps and windows → Middle-click to close an app* to close all its windows instead |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | right click | menu; on an island, what can be chosen for it; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
@@ -129,11 +129,14 @@ smooth.exe              the real thing
 smooth.exe --install    copies it to your programs, with a shortcut
 ```
 
+The last one is also a button under *Settings → General* while Smooth is not installed.
+
 The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
+`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
+*Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 

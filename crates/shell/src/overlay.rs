@@ -624,6 +624,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) => layout::aside(cx.ctx, s, st.settings_at).0,
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, 9.0),
@@ -671,6 +672,19 @@ impl Overlay {
         }
         self.mask(st);
         Ok(())
+    }
+
+    /// Take the settings along with the pointer, without a spring. Returns how far from the middle they are now.
+    pub fn move_settings(&mut self, st: &State, motion: Motion, by: (f32, f32)) -> (f32, f32) {
+        let Some(s) = self.sheet.as_mut().filter(|s| matches!(s.what, What::Settings(_))) else { return by };
+        let (r, by) = layout::aside(self.ctx, (s.rect.w, s.rect.h), by);
+        if r != s.rect {
+            let what = s.what.clone();
+            let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+            let _ = s.update(&cx, &what, r, 0, None);
+            self.mask(st);
+        }
+        by
     }
 
     /// The picture of a carried window, if any of it is on this screen.

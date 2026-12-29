@@ -9,6 +9,7 @@ use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
 use windows::Media::MediaPlaybackAutoRepeatMode as Mode;
 use windows::Storage::Streams::*;
+use windows_future::{AsyncStatus, IAsyncOperation};
 
 type Session = GlobalSystemMediaTransportControlsSession;
 type Manager = GlobalSystemMediaTransportControlsSessionManager;
@@ -230,24 +231,36 @@ fn gather(first: Cmd, rx: &Receiver<Cmd>) -> (News, Option<Cmd>) {
     }
 }
 
+/// The answer of a player or of Windows. One that hangs must not keep this thread for ever.
+fn answer<T: RuntimeType + 'static>(asked: Result<IAsyncOperation<T>>) -> Result<T> {
+    let (asked, until) = (asked?, Instant::now() + Duration::from_secs(3));
+    while asked.Status()? == AsyncStatus::Started {
+        if Instant::now() > until {
+            let _ = asked.Cancel();
+            return Err(Error::from_hresult(windows::Win32::Foundation::E_ABORT));
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    asked.GetResults()
+}
 /// Windows refuses while players come and go. Without another try there would be no music until the next start.
 fn manager() -> Option<Manager> {
     [0, 1, 2, 5, 15, 60, 300].into_iter().find_map(|wait| {
         std::thread::sleep(Duration::from_secs(wait));
-        Manager::RequestAsync().and_then(|a| a.join()).ok()
+        answer(Manager::RequestAsync()).ok()
     })
 }
 
 const TICKS: f64 = 1e7;
 
 fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
-    let s = r.OpenReadAsync().ok()?.join().ok()?;
+    let s = answer(r.OpenReadAsync()).ok()?;
     let n = s.Size().ok()?;
     if n == 0 || n > 20_000_000 {
         return None;
     }
     let rd = DataReader::CreateDataReader(&s.GetInputStreamAt(0).ok()?).ok()?;
-    rd.LoadAsync(n as u32).ok()?.join().ok()?;
+    answer::<u32>(rd.LoadAsync(n as u32).and_then(|a| a.cast())).ok()?;
     let mut b = vec![0u8; n as usize];
     rd.ReadBytes(&mut b).ok()?;
     image::decode(&b, 400).ok()
@@ -412,7 +425,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     _ => Ok(()),
                 };
                 if news.song {
-                    if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
+                    if let Ok(p) = answer(s.TryGetMediaPropertiesAsync()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
                         let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
                         let new = p.Thumbnail().ok().and_then(|t| cover(&t));
@@ -478,9 +491,9 @@ mod tests {
     #[test]
     fn news_come_together_and_wishes_at_once() {
         let (tx, rx) = channel();
-        [Cmd::Players, Cmd::Changed, Cmd::Song, Cmd::Changed].into_iter().for_each(|c| tx.send(c).unwrap());
+        [Cmd::Players, Cmd::Changed, Cmd::Song, Cmd::Changed].iter().for_each(|c| tx.send(*c).unwrap());
         assert_eq!(gather(Cmd::Changed, &rx), (News { players: true, song: true, sessions: false }, None));
-        [Cmd::Toggle, Cmd::Changed].into_iter().for_each(|c| tx.send(c).unwrap());
+        [Cmd::Toggle, Cmd::Changed].iter().for_each(|c| tx.send(*c).unwrap());
         assert_eq!(gather(Cmd::Sessions, &rx), (News { sessions: true, ..Default::default() }, Some(Cmd::Toggle)));
         assert_eq!(rx.try_recv(), Ok(Cmd::Changed), "what came later is still there");
     }

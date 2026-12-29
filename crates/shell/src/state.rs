@@ -301,6 +301,11 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    /// Copy this program to the user's programs and go on from there.
+    Install,
+    /// Write the settings into a file of the user's choice, or take them from one.
+    KeepSettings,
+    LoadSettings,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -551,6 +556,10 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// This is the copy that `--install` made.
+    pub installed: bool,
+    /// How far the settings were moved from the middle of the screen.
+    pub settings_at: (f32, f32),
 }
 
 impl State {
@@ -641,6 +650,8 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            installed: false,
+            settings_at: (0.0, 0.0),
         }
     }
     pub fn device_batteries(&self) -> &[smooth_core::battery::Peripheral] {

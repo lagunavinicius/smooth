@@ -591,6 +591,18 @@ impl Config {
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
+    /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
+    /// must not throw away what is in use.
+    pub fn changed(text: &str) -> Option<Config> {
+        let t = text.trim_start_matches('\u{feff}');
+        (!t.trim().is_empty() && t.parse::<toml::Table>().is_ok()).then(|| Config::parse(t))
+    }
+    /// Settings from a file that the user picked. `None` if there are none in it, so that a wrong file does not reset everything.
+    pub fn given(text: &str) -> Option<Config> {
+        let t: toml::Table = text.trim_start_matches('\u{feff}').parse().ok()?;
+        let ours = toml::Table::try_from(Config::default()).ok()?;
+        t.iter().any(|(k, v)| v.is_table() && ours.contains_key(k)).then(|| Config::parse(text.trim_start_matches('\u{feff}')))
+    }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
         if t.parse::<toml::Table>().is_err() {
@@ -616,6 +628,41 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn a_file_that_is_not_whole_changes_nothing() {
+        for t in ["", " \n", "[bar", "[bar]\nhide = "] {
+            assert_eq!(Config::changed(t), None, "{t:?}");
+        }
+        assert_eq!(Config::changed("\u{feff}[bar]\nhide = \"always\"").unwrap().bar.hide, Hide::Always);
+        let c = Config::default();
+        assert_eq!(Config::changed(&toml::to_string_pretty(&c).unwrap()), Some(c));
+    }
+
+    /// The settings can be written into a file for somebody else. What gives access to an account is kept apart, such as that to
+    /// Spotify in `platform/spotify.rs`.
+    #[test]
+    fn nothing_secret_is_in_the_settings() {
+        fn names(t: &toml::Table, out: &mut Vec<String>) {
+            for (k, v) in t {
+                out.push(k.clone());
+                v.as_table().into_iter().for_each(|t| names(t, out));
+            }
+        }
+        let mut all = vec![];
+        names(&toml::Table::try_from(Config::default()).unwrap(), &mut all);
+        assert!(all.len() > 50);
+        for n in &all {
+            assert!(!["token", "secret", "password", "refresh", "session"].iter().any(|s| n.contains(s)), "{n}");
+        }
+    }
+    #[test]
+    fn a_file_of_another_program_holds_no_settings() {
+        for t in ["", "[package]\nname = \"smooth\"", "bar = 3", "[bar"] {
+            assert_eq!(Config::given(t), None, "{t:?}");
+        }
+        assert_eq!(Config::given("[bar]\nhide = \"always\"").unwrap().bar.hide, Hide::Always);
     }
 
     #[test]

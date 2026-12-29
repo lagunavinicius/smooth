@@ -43,6 +43,8 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
+    Sheet((f32, f32), (f32, f32)),
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -185,6 +187,10 @@ impl App {
                 self.drag_island(n, i, x);
             }
             Grab::Window => {}
+            Grab::Sheet(from, was) => {
+                let by = (was.0 + x - from.0, was.1 + y - from.1);
+                self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
+            }
         }
     }
 
@@ -396,13 +402,23 @@ impl App {
         let Some((slot, place)) = hit else { return };
         let early = button == Button::Left && meant_for_island(slot, self.soft.then(|| self.softly.elapsed()));
         let Some((spot, r)) = place.filter(|_| !early).and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+            if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
+                self.resume_tray_input(h);
+                self.set_field(None);
+                if wins::foreground() != h {
+                    self.keep_open(h);
+                }
+                win::capture(Some(h));
+                self.grab = Grab::Sheet((x, y), self.st.settings_at);
+                return;
+            }
             // On an empty part of the bar the right button still means the bar's menu.
             if let (Slot::Bar(i), true, Button::Right) = (slot, self.is_island(n, slot), button) {
                 self.open_menu(What::Menu(Menu::Island(i)), self.screens[n].m.id, x, y);
             } else if self.soft && self.panel() == Some(&What::Music) && button == Button::Left {
                 self.keep_open(h);
             } else {
-                self.set_field(self.home_field());
+                self.set_field(self.home_field().filter(|f| *f != Field::Find));
             }
             return;
         };
@@ -554,7 +570,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::Sheet(..) => {}
         }
     }
 

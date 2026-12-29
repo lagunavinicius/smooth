@@ -142,8 +142,9 @@ const CLEAR: PCWSTR = w!("Smooth.Clear");
 const WAS_PLAIN: isize = 1;
 const WAS_LAYERED: isize = 2;
 
-/// Explorer shows its taskbars again now and then, such as when a game loses the screen. They are hidden again at once,
-/// but a frame or two of them would be seen, unless they are see-through as well. Waits for Explorer.
+/// Out of sight: a window that is entirely see-through also lets the mouse through. To Windows it stays a window that is shown, and it has to.
+/// Programs that change the keyboard layout stop working without a taskbar, and Explorer has nothing to show again.
+/// Waits for Explorer.
 fn clear(h: HWND) {
     unsafe {
         let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
@@ -164,6 +165,27 @@ fn clear(h: HWND) {
             solid(h);
         }
     }
+}
+fn is_clear(h: HWND) -> bool {
+    alpha(h) == Some(0)
+}
+/// Every taskbar that can be seen goes: at once, and see-through as soon as Explorer has answered. One that cannot be made so stays hidden.
+fn clear_all() {
+    for h in explorer_bars() {
+        cover_one(h);
+        clear(h);
+        if is_clear(h) && !unsafe { IsWindowVisible(h) }.as_bool() {
+            let _ = unsafe { ShowWindowAsync(h, SW_SHOWNA) };
+        }
+    }
+}
+/// Not waiting: if Explorer hangs, the bar must not hang with it.
+fn cover_one(h: HWND) -> bool {
+    let seen = !is_clear(h) && unsafe { IsWindowVisible(h) }.as_bool();
+    if seen {
+        let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
+    }
+    seen
 }
 fn alpha(h: HWND) -> Option<u8> {
     let (mut a, mut how) = (255, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
@@ -200,24 +222,25 @@ pub fn hide() {
         }
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
-        cover();
-        explorer_bars().into_iter().for_each(clear);
+        for h in explorer_bars() {
+            cover_one(h);
+        }
+        clear_all();
         set_state(ABS_AUTOHIDE);
-        cover();
+        clear_all();
     });
 }
-/// Hide what Explorer has shown again.
+/// Hide what Explorer has made anew, such as the taskbar of another screen.
 pub fn cover() {
     if RETURNED.load(SeqCst) || !hidden() {
         return;
     }
-    for h in explorer_bars() {
-        unsafe {
-            if IsWindowVisible(h).as_bool() {
-                // Not waiting: if Explorer hangs, the bar must not hang with it.
-                let _ = ShowWindowAsync(h, SW_HIDE);
+    if explorer_bars().into_iter().filter(|h| cover_one(*h)).count() > 0 {
+        ask(|| {
+            if !RETURNED.load(SeqCst) && hidden() {
+                clear_all();
             }
-        }
+        });
     }
 }
 /// After Explorer restarted: its new taskbar knows nothing of the old one.
@@ -225,12 +248,12 @@ pub fn cover_again() {
     cover();
     ask(|| {
         if !RETURNED.load(SeqCst) && hidden() {
-            explorer_bars().into_iter().for_each(clear);
+            clear_all();
             // Being told makes Explorer arrange its taskbars anew, and it may show one of them again over that.
             if state() & ABS_AUTOHIDE == 0 {
                 set_state(ABS_AUTOHIDE);
+                clear_all();
             }
-            cover();
         }
     });
 }
