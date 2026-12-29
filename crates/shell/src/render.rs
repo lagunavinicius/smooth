@@ -8,7 +8,7 @@ use smooth_compose::notch::Outline;
 use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Finish, Island, MusicColor};
+use smooth_core::config::{Agents, Config, Edge, Finish, Island, Layout, MusicColor};
 use smooth_core::date::Date;
 use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
@@ -125,9 +125,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         | "bar-merged-out" => {
             if name.starts_with("bar-summaries") {
                 // One that is always whole would keep the others up on its line.
-                st.cfg.bar.order.retain(|i| smooth_core::stand::has_summary(*i));
+                st.cfg.bar.put(Island::Wallpaper, None);
+                st.cfg.bar.put(Island::ShowDesktop, None);
             }
-            let order = st.cfg.bar.order.clone();
+            let order: Vec<_> = st.cfg.bar.islands().collect();
             let all = |r: Rest| order.iter().map(|i| (*i, r)).collect::<Vec<_>>();
             st.cfg.bar.rest.extend(match name {
                 "bar-details" | "bar-details-over" => all(Rest::Detail),
@@ -143,6 +144,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "bar-merged" | "bar-merged-out" => vec![(Island::Cpu, Rest::Detail), (Island::Memory, Rest::Detail), (Island::Status, Rest::Detail)],
                 _ => all(Rest::Summary),
             });
+            return Some(vec![]);
+        }
+        "bar-windows" | "bar-windows-details" | "bar-windows-summaries" | "bar-windows-out" => {
+            st.cfg.bar.put(Island::Wallpaper, None);
+            st.cfg.bar.arrange(Layout::Windows);
+            if name != "bar-windows" {
+                // Islands hide in all three rows.
+                let how = if name == "bar-windows-details" { Rest::Detail } else { Rest::Summary };
+                st.cfg.bar.rest = st.cfg.bar.islands().map(|i| (i, how)).collect();
+            }
             return Some(vec![]);
         }
         "home" => What::Home,
@@ -798,13 +809,14 @@ fn resting(st: &State, name: &str) -> layout::Stands {
         Some(Rest::Summary | Rest::Detail) => Stand::Detail,
         _ => Stand::Out,
     };
-    let rest: std::collections::BTreeMap<_, _> = st.cfg.bar.order.iter().map(|i| (*i, how(*i))).collect();
+    let order: Vec<_> = st.cfg.bar.islands().collect();
+    let rest: std::collections::BTreeMap<_, _> = order.iter().map(|i| (*i, how(*i))).collect();
     let mut now = rest.clone();
     if name.ends_with("-out") {
         // Those that share a curve come out together.
-        let first = st.cfg.bar.order.iter().position(|i| st.cfg.bar.hides(*i)).unwrap_or(0);
-        let run = st.cfg.bar.order[first..].iter().take_while(|i| rest[i].small()).count().max(1);
-        now.extend(st.cfg.bar.order[first..first + run].iter().map(|i| (*i, Stand::Out)));
+        let first = order.iter().position(|i| st.cfg.bar.hides(*i)).unwrap_or(0);
+        let run = order[first..].iter().take_while(|i| rest[i].small()).count().max(1);
+        now.extend(order[first..first + run].iter().map(|i| (*i, Stand::Out)));
     }
     layout::Stands { now, rest }
 }
