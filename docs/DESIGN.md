@@ -264,9 +264,11 @@ archives, because the `tar` of Windows crashes on names in Japanese.
    If Explorer is down at that moment, the guard keeps trying for ten minutes. After a crash it starts Smooth again, but not when it
    crashed within a minute, and not after the third crash in a row with less than an hour between them. Then the taskbar stays with Windows.
 3. If both die, the next start (or `smooth --restore`) finds the file.
-4. The release does not go back up the stack after a panic, because the code for that made up a third of the program. A thread of ours ends where it
-   stands, so one feature stops and the rest goes on; each thread needs a name for that. After a panic on the main one the files are still written and
-   the taskbar is given back, then the program ends and the guard does its part (`panicked` in `shell/main.rs`).
+4. A panic goes back up the stack, in the release too: that closes the port of a sign-in, frees what others wait for, and tells whoever listened that
+   nobody speaks any more. So a thread of ours ends alone; one feature stops and the rest goes on. The exceptions end the program: the main thread, those
+   of Windows, which have no name, and the ones that catch the keys and hold the icons, because without them there would be no way back to the taskbar
+   that is hidden. The same goes for a panic that Windows is waiting behind, which cannot go up. Then the files are still written, the taskbar is given
+   back, and the guard does its part (`ends_all` in `shell/main.rs`).
 5. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again. It is told to hide itself only if it does not already:
    being told makes Explorer arrange its taskbars anew, and it may show one of them again over that.
 

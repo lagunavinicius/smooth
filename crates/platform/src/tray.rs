@@ -617,12 +617,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 fn allowed(elevated: bool) -> impl Iterator<Item = u32> {
     [WM_COPYDATA].into_iter().chain((WM_USER..WM_USER + 1024).filter(move |_| elevated))
 }
+/// The thread that collects the icons. The program ends with it.
+pub const NAME: &str = "tray";
 /// Start collecting icons. Programs are asked to send theirs again.
 pub fn start(post: Post<Event>) {
     if WINDOW.load(Relaxed) != 0 {
         return;
     }
-    crate::util::thread("tray", move || unsafe {
+    crate::util::thread(NAME, move || unsafe {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);

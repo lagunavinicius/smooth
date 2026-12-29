@@ -530,13 +530,15 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
+/// The thread that catches the keys. The program ends with it.
+pub const NAME: &str = "keys";
 /// Install the hook. Does nothing if it is already there. If Windows refuses, the next call tries again.
 pub fn start(post: Post<Key>) {
     if THREAD.load(Relaxed) != 0 {
         return;
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    crate::util::thread("keys", move || unsafe {
+    crate::util::thread(NAME, move || unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
         let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) else { return };

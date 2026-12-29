@@ -25,7 +25,7 @@ mod update;
 mod views;
 mod win;
 
-use smooth_platform::{taskbar, util};
+use smooth_platform::{keys, taskbar, tray, util};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -114,22 +114,59 @@ fn run(trial: bool) {
         let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
-        panicked()
+        thread_local!(static AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+        if ends_all(std::thread::current().name(), AGAIN.replace(true)) {
+            panicked()
+        }
     }));
-    if let Err(e) = app::start(how) {
-        taskbar::give_back(PATIENCE);
-        install::failed(&e);
-        std::process::exit(1);
+    match std::panic::catch_unwind(|| app::start(how)) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            taskbar::give_back(PATIENCE);
+            install::failed(&e);
+            std::process::exit(1);
+        }
+        Err(_) => panicked(),
     }
 }
 
-/// Ends what cannot go on, without going back up the stack: the code for that would be a third of the program.
+/// Whether a panic ends the program where it stands. Otherwise it goes back up the stack, which closes and frees what the thread
+/// had: our own threads have names, and each does one thing. That one stops then, the rest goes on.
+fn ends_all(thread: Option<&str>, again: bool) -> bool {
+    // Without the icons or the keys nothing would be left of the bar that is hidden. One of the threads of Windows has no name, and
+    // the second panic is about the first not getting any further, because Windows is waiting for an answer.
+    again || thread.is_none_or(|n| [tray::NAME, keys::NAME].contains(&n))
+}
+/// The end after a panic. Nothing that was to be written is lost, and the guard starts another one.
 fn panicked() -> ! {
-    // Our own threads have names, and each does one thing. That one stops then, the rest goes on.
-    if std::thread::current().name().is_some_and(|n| n != "main") {
-        util::end_thread();
-    }
     smooth_core::store::finish_writing();
     taskbar::give_back(PATIENCE);
     util::end_process(guard::PANIC)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_panic_ends_the_program_only_where_nothing_would_be_left() {
+        for name in ["main", "weather", "spotify", "writer", "taskbar"] {
+            assert!(!ends_all(Some(name), false) && ends_all(Some(name), true), "{name}");
+        }
+        assert!([Some("tray"), Some("keys"), None].iter().all(|n| ends_all(*n, false)));
+        // Everything above relies on it.
+        assert!(!include_str!("../../../Cargo.toml").contains("panic = \"abort\""));
+    }
+    #[test]
+    fn a_thread_that_panics_leaves_its_doors_closed() {
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = door.local_addr().unwrap();
+        let (to, news) = std::sync::mpsc::channel::<()>();
+        util::thread("weather", move || {
+            let _held = (door, to);
+            panic!("a test");
+        });
+        // Whoever waits for it hears that it is gone, and the port is free.
+        assert!(news.recv_timeout(Duration::from_secs(10)).is_err_and(|e| e == std::sync::mpsc::RecvTimeoutError::Disconnected));
+        assert!(std::net::TcpListener::bind(at).is_ok());
+    }
 }

@@ -433,10 +433,6 @@ pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Ends the thread this runs on, here and now. What it holds stays as it is.
-pub fn end_thread() -> ! {
-    unsafe { ExitThread(0) }
-}
 /// Ends the program, here and now, without the goodbyes of the libraries: after a panic nobody knows what state they are in.
 pub fn end_process(code: u32) -> ! {
     unsafe {
