@@ -567,10 +567,12 @@ unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
     if m < WM_USER {
         return unsafe { DefWindowProcW(h, m, w, l) };
     }
+    // Windows does not look at the upper half. Whoever puts something there would have the same window many times.
+    let window = w.0 as i32 as isize;
     if let DONE | PACE = m {
         let news = HOST.with_borrow_mut(|host| {
             let host = host.as_mut()?;
-            put_progress(&mut host.progress, w.0 as isize, m, l.0).then(|| (host.post.clone(), host.progress.clone()))
+            put_progress(&mut host.progress, window, m, l.0).then(|| (host.post.clone(), host.progress.clone()))
         });
         if let Some((post, all)) = news {
             post(Event::Progress(all));
@@ -579,11 +581,11 @@ unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
     if m == OVERLAY {
         // The icon belongs to the program and may be gone once it has its answer.
         let image = if badges_wanted() { thumbs::picture(l.0) } else { None };
-        badges(|all| put_badge(all, w.0 as isize, image));
+        badges(|all| put_badge(all, window, image));
     }
     if let thumbs::ADD | thumbs::UPDATE = m {
         // The same goes for these icons, and for the block they are named in.
-        buttons(|all| thumbs::hear(all, m, w.0 as isize, l.0));
+        buttons(|all| thumbs::hear(all, m, window, l.0));
     }
     real_tasks().map_or(LRESULT(0), |real| pass(real, m, w, l))
 }
@@ -1313,6 +1315,25 @@ mod tests {
             forget_closed();
             assert_eq!(told(&rx), (1, vec![]), "once is enough");
             DestroyWindow(real).unwrap();
+        }
+    }
+    #[test]
+    fn a_window_has_one_number() {
+        host();
+        let other = Other::new();
+        let lent = other.lend(&block(1, "x"));
+        unsafe {
+            let h = CreateWindowExW(Default::default(), w!("Static"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap();
+            // In place of Explorer's list, so that nothing goes to the real one.
+            KNOWN.set(id(h));
+            for more in [0, 1 << 32, 1 << 40, -1 << 32] {
+                for (m, l) in [(DONE, 1), (thumbs::ADD, lent.number())] {
+                    tasks_proc(h, m, WPARAM((id(h) | more) as usize), LPARAM(l));
+                }
+            }
+            let (progress, rows) = HOST.with_borrow(|host| host.as_ref().map(|h| (h.progress.clone(), h.buttons.clone()))).unwrap();
+            assert_eq!((progress.into_keys().collect::<Vec<_>>(), rows.into_keys().collect::<Vec<_>>()), (vec![id(h)], vec![id(h)]));
+            DestroyWindow(h).unwrap();
         }
     }
     #[test]
