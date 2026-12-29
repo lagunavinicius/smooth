@@ -105,6 +105,8 @@ pub enum Tick {
     Banner,
     /// What is being dragged hangs straight again.
     Level,
+    /// A list has stopped, so readers of the screen can be told where everything is now.
+    Rested,
     /// Icons that blinked may have stopped.
     Blinks,
     /// What was plugged in has had time to get its letter.
@@ -1060,6 +1062,7 @@ impl App {
                 }
             }
             Tick::Level => self.level(),
+            Tick::Rested => crate::uia::publish(self),
             Tick::Windows => {
                 self.windows();
                 self.look_around();
