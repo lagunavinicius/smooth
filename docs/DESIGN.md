@@ -260,6 +260,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 - A pill that comes out alone takes the middle of the screen itself, or the end of the bar it is at, and slides to its place in the row if the
   rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
+  The thin line that can be left in its place keeps the window there, though never next to something full screen,
+  nor while the pill is there or its mark, which stand in the same place.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away. At the top, the thread ends before the buttons of a window in the right corner.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about

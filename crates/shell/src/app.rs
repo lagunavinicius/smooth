@@ -2030,7 +2030,9 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
-            self.screens[n].keep_off(&self.st, full);
+            if self.screens[n].keep_off(&self.st, full) {
+                self.dirty |= topic::CLOCK;
+            }
             let s = &self.screens[n];
             let away = full || self.st.hide_on(id) == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.

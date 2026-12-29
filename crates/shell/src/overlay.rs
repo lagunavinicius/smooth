@@ -250,6 +250,8 @@ pub struct Overlay {
     band: Option<Glass>,
     /// A window fills this screen, up to the bar.
     pub filled: bool,
+    /// The thin line where a hidden bar is, and its colour.
+    line: Option<(Frame, Color)>,
     /// The islands, and what opens above them.
     bars: ContainerVisual,
     panels: ContainerVisual,
@@ -306,6 +308,8 @@ pub struct Overlay {
     /// What a tray icon has opened, while this is to stay below it.
     guest: isize,
     hide_at: Option<Instant>,
+    /// The showing window is gone from the screen.
+    dark: bool,
 }
 
 impl Overlay {
@@ -351,6 +355,7 @@ impl Overlay {
             gfx: gfx.clone(),
             _target: target,
             band: None,
+            line: None,
             filled: false,
             bars,
             panels,
@@ -391,6 +396,7 @@ impl Overlay {
             spared: 0,
             guest: 0,
             hide_at: None,
+            dark: covered,
         };
         if !covered {
             win::visible(show, true);
@@ -453,6 +459,9 @@ impl Overlay {
             b.style(&self.style, &st.pal)?;
         }
         self.target = None;
+        if let Some((l, _)) = self.line.take() {
+            self.bars.Children()?.Remove(&l.visual)?;
+        }
         done.and(self.touch.tint(Self::glow(st)))
     }
 
@@ -622,6 +631,40 @@ impl Overlay {
         Ok(())
     }
 
+    /// Leave a thin line where the bar went, or take it away. The window stays with it.
+    fn trace(&mut self, st: &State, motion: Motion) -> Result<()> {
+        // Where the pill still is, or its mark, nothing has to stand for it.
+        let (wanted, time) = (st.cfg.bar.line && !self.kept_off && !self.shows(Island::Pill), motion.popover());
+        if !self.out() {
+            if !wanted {
+                self.hide_at = self.hide_at.or((!self.dark).then(|| Instant::now() + time));
+            } else if self.dark {
+                self.wake();
+            } else {
+                self.hide_at = None;
+            }
+        }
+        if !wanted {
+            return self.line.as_ref().map_or(Ok(()), |l| l.0.hide(time));
+        }
+        // The island that would turn amber is away, so the line does.
+        let alert = st.tasks_on(self.m.id).iter().any(|t| st.alert(t));
+        let color = if alert { st.pal.warn } else { st.pal.accent.alpha(0.8) };
+        if self.line.is_none() {
+            let f = Frame::new(&self.gfx, (self.m.w as f32, self.m.h as f32), 0.0, color)?;
+            self.bars.Children()?.InsertAtBottom(&f.visual)?;
+            self.line = Some((f, color));
+        }
+        let Some((line, was)) = &mut self.line else { return Ok(()) };
+        if std::mem::replace(was, color) != color {
+            line.color(&self.gfx, color)?;
+        }
+        // Where the pill comes out.
+        const SIZE: (f32, f32) = (120.0, 3.0);
+        let y = if st.cfg.bar.edge == Edge::Bottom { self.ctx.h - 2.0 * SIZE.1 } else { SIZE.1 };
+        line.go(px(rect(layout::alone(st, self.ctx, SIZE.0), y, SIZE.0, SIZE.1), self.scale), SIZE.1 * self.scale / 2.0, None, time)
+    }
+
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
@@ -783,6 +826,7 @@ impl Overlay {
         self.joints = joints;
 
         self.unite(st, motion, held.map(|h| h.0))?;
+        self.trace(st, motion)?;
         if first {
             self.carry(st, motion, None, |i| self.shows(i).then_some(true));
         }
@@ -1272,16 +1316,20 @@ impl Overlay {
     }
     fn wake(&mut self) {
         self.hide_at = None;
+        self.dark = false;
         win::visible(self.show, true);
         self.lift_up(self.show);
         self.lift_up(self.input);
         self.lift_up(self.music_input);
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
-    pub fn keep_off(&mut self, st: &State, on: bool) {
-        if std::mem::replace(&mut self.kept_off, on) != on {
+    /// Returns whether that is news.
+    pub fn keep_off(&mut self, st: &State, on: bool) -> bool {
+        let news = std::mem::replace(&mut self.kept_off, on) != on;
+        if news {
             self.mask(st);
         }
+        news
     }
     /// The part of the strip at the top that lies over the buttons of a window in the right corner.
     pub fn corner(&self) -> (i32, i32, i32, i32) {
@@ -1305,7 +1353,8 @@ impl Overlay {
         if time.is_zero() || self.side == Side::Here {
             return;
         }
-        if !self.out() {
+        // With a line there the window is up anyway, and stays.
+        if !self.out() && (self.dark || self.hide_at.is_some()) {
             self.wake();
             self.hide_at = Some(Instant::now() + time);
         }
@@ -1475,6 +1524,7 @@ impl Overlay {
         soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
+            self.dark = true;
             win::visible(self.show, false);
         }
         soon(self.hide_at);
@@ -1482,11 +1532,13 @@ impl Overlay {
         next
     }
     pub fn raise(&self) {
-        if self.out() {
+        if !self.dark {
             self.lift_up(self.show);
-            self.lift_up(self.input);
+        }
+        if self.out() {
             self.lift_up(self.music_input);
-        } else if !self.kept_off {
+        }
+        if self.out() || !self.kept_off {
             self.lift_up(self.input);
         }
     }
