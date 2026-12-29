@@ -363,6 +363,7 @@ Screen {} = Ekran {}
 Bar on this screen = Pasek na tym ekranie
 One screen always keeps its bar = Na jednym ekranie pasek zawsze zostaje
 On the bar of this screen = Na pasku tego ekranu
+Not enough room on this screen = Za mało miejsca na tym ekranie
 All on main = Główny: wszystko
 Only its own = Tylko własne
 Floating panels = Pływające panele

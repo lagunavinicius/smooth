@@ -364,6 +364,7 @@ Screen {} = Obrazovka {}
 Bar on this screen = Lišta na této obrazovce
 One screen always keeps its bar = Na jedné obrazovce lišta vždy zůstane
 On the bar of this screen = Na liště této obrazovky
+Not enough room on this screen = Na této obrazovce není dost místa
 All on main = Vše na hlavním
 Only its own = Pouze vlastní
 Floating panels = Plovoucí panely

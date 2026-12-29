@@ -281,6 +281,13 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
     };
     places.iter().find(|p| p.0 == island).map_or(from, |p| p.1)
 }
+
+/// Islands that are switched on and find no room on a screen.
+pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
+    let there = islands(st, sh, &mut ctx, None);
+    let empty = |i: Island| i == Island::Tray && bar::size(st, sh, ctx, i).0 == 0.0;
+    st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
+}
 /// Where a pill of that width goes when it comes out without the others: into the middle, or to its end of the bar.
 pub fn alone(st: &State, ctx: Ctx, w: f32) -> f32 {
     match st.cfg.bar.zone(Island::Pill) {
@@ -982,6 +989,16 @@ mod tests {
             assert_eq!(follow_island(click, old, new), new.x + 24.0);
             assert_eq!(follow_island(new.x + 24.0, new, new), new.x + 24.0);
         }
+    }
+    #[test]
+    fn what_finds_no_room_is_told() {
+        let sh = shared();
+        let (ctx, mut st) = screen(2560.0, 1440.0);
+        st.cfg.bar.toggle_tray_pin("app:chat:1");
+        assert_eq!(no_room(&st, &sh, ctx), [], "an empty group of tray icons does not count");
+        st.cfg.bar.order = Island::ALL.to_vec();
+        let lost = no_room(&st, &sh, screen(800.0, 600.0).0);
+        assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
     }
     #[test]
     fn the_bar_keeps_its_distance() {

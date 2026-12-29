@@ -99,7 +99,7 @@ pub fn finding(st: &State) -> bool {
 }
 /// The rows of a page, or those of all pages that have to do with what is looked for. Returns the height that is left.
 fn fill(ui: &mut Ui, a: Rect, dry: bool, p: Page) -> f32 {
-    let mut l = List { ui, a, dry, find: None };
+    let mut l = List { ui, a, dry, warn: false, lost: None, find: None };
     if !finding(l.ui.st) {
         rows(&mut l, p);
         return l.a.h;
@@ -115,6 +115,10 @@ struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    /// What the next row says below its title is a warning.
+    warn: bool,
+    /// The islands without room on the screen the settings are on, once somebody has asked.
+    lost: Option<Vec<Island>>,
     /// Set while only the rows are wanted that have to do with what is looked for.
     find: Option<Find>,
 }
@@ -165,6 +169,7 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        let warn = std::mem::take(&mut self.warn);
         if !self.wanted(title, sub) {
             return None;
         }
@@ -180,9 +185,19 @@ impl List<'_, '_, '_> {
             self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
         } else {
             self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
-            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
+            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, if warn { c.warn } else { c.faint });
         }
         Some(r)
+    }
+    /// What to say about an island on the screen the settings are on: nothing, or that it has no room there.
+    fn room(&mut self, i: Island) -> &'static str {
+        let ui = &self.ui;
+        self.warn = self.lost.get_or_insert_with(|| crate::layout::no_room(ui.st, ui.p.shared(), ui.ctx)).contains(&i);
+        if self.warn {
+            tr("Not enough room on this screen")
+        } else {
+            ""
+        }
     }
     fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Rc::new(f)));
@@ -249,6 +264,8 @@ impl List<'_, '_, '_> {
         if self.dry {
             return;
         }
+        let lost = if on { self.room(i) } else { "" };
+        let (state, warn) = if std::mem::take(&mut self.warn) { (lost, true) } else { (state, false) };
         let c = self.ui.c;
         self.ui.p.fill(r, ROW_RADIUS, c.card);
         self.ui.spot(r, island_name(i), ROW_RADIUS, Act::Open(What::Settings(Page::of(i)))).detail = state.into();
@@ -257,14 +274,22 @@ impl List<'_, '_, '_> {
         q.cut_right(12.0);
         self.ui.p.icon(island::glyph(i), q.cut_left(18.0), 16.0, if on { c.accent } else { c.faint });
         q.cut_left(13.0);
-        self.ui.right(state, q, 12.5, 400, if on { c.dim } else { c.faint });
+        let color = match (warn, on) {
+            (true, _) => c.warn,
+            (_, true) => c.dim,
+            _ => c.faint,
+        };
+        self.ui.right(state, q, 12.5, 400, color);
         q.cut_right(self.ui.p.measure(state, 12.5, 400) + 14.0);
         self.ui.text(island_name(i), q, 13.5, 400, if on { c.text } else { c.dim });
     }
     /// One of the choices for an island.
     fn put(&mut self, i: Island, row: Row) {
         match row {
-            Row::There { title, sub, on, act, .. } => self.switch(title, sub, on, act),
+            Row::There { title, sub, on, act, .. } => {
+                let lost = if on { self.room(i) } else { "" };
+                self.switch(title, if self.warn { lost } else { sub }, on, act)
+            }
             Row::Switch { title, sub, on, act, .. } => self.switch(&title, sub, on, act),
             Row::Head(s) => self.section(s),
             // Four of them side by side would not fit in every language.
@@ -510,7 +535,9 @@ fn islands(l: &mut List) {
                     s.without.extend(on.then_some(i));
                 })
             }));
-            l.switch(island_name(i), "", on, act);
+            let here = st.only().is_some_and(|d| d.monitor == l.ui.ctx.monitor);
+            let sub = if here { l.room(i) } else { "" };
+            l.switch(island_name(i), sub, on, act);
         }
         return;
     }
@@ -685,7 +712,8 @@ fn ai(l: &mut List) {
     l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
     l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
     let on = cfg.bar.zone(Island::Ai).is_some();
-    l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| c.bar.show(Island::Ai, !on))));
+    let sub = l.room(Island::Ai);
+    l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.show(Island::Ai, !on))));
     l.section(tr("Notifications"));
     l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
 }

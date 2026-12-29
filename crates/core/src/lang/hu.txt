@@ -366,6 +366,7 @@ Screen {} = {}. képernyő
 Bar on this screen = Sáv ezen a képernyőn
 One screen always keeps its bar = Egy képernyőn mindig marad sáv
 On the bar of this screen = E képernyő sávján
+Not enough room on this screen = Nincs elég hely ezen a képernyőn
 All on main = Mind a főn
 Only its own = Csak a sajátjai
 Floating panels = Lebegő panelek
