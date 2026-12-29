@@ -102,6 +102,17 @@ pub enum Role {
     Radio(bool),
     Slider,
     Field,
+    /// A line of a song, and whether it is being sung.
+    Line(bool),
+    /// Only there to be read out.
+    Text,
+}
+
+impl Role {
+    /// Does the keyboard stop there? Of a song only at the line that is being sung, or nobody would ever get past it.
+    pub fn stops(self) -> bool {
+        !matches!(self, Role::Line(false) | Role::Text)
+    }
 }
 
 #[derive(Clone)]
@@ -165,6 +176,8 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// The scrolled part goes there by itself: this height of it is at the top.
+    pub follow: Option<f32>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
@@ -432,4 +445,14 @@ pub fn bytes(n: u64) -> String {
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_keyboard_stops_once_in_a_song() {
+        assert!(Role::Line(true).stops() && !Role::Line(false).stops() && !Role::Text.stops());
+        assert!(Role::Button.stops() && Role::Radio(false).stops() && Role::Toggle(false).stops());
+    }
 }

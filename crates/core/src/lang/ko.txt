@@ -295,6 +295,8 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = 화면 위치
 Music at the top of the screen = 화면 위쪽에 음악 표시
 On an island of its own instead of in the pill = 캡슐 대신 전용 섬에 표시합니다
+Lyrics beside the player = 플레이어 옆에 가사 표시
+Sends title, artist and length of each song to lrclib.net = 각 곡의 제목, 아티스트, 길이를 lrclib.net으로 보냅니다
 Bottom = 아래쪽
 Top = 위쪽
 On every screen = 모든 화면에 표시
@@ -379,8 +381,8 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = 복사한 항목 기억
 Passwords from password managers are always skipped = 암호 관리자의 암호는 항상 제외합니다.
 What goes online = 인터넷으로 전송되는 데이터
-GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 업데이트 확인을 끄지 않으면 GitHub에서 새 버전을 확인합니다. 날씨(Open-Meteo), 추가한 주소의 캘린더, GitHub 공개 기여 내역은 각 기능을 켠 경우에만 가져옵니다. 웹 검색은 브라우저에서 열립니다.
-Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 날씨(Open-Meteo), 추가한 주소의 캘린더, GitHub 공개 기여 내역은 각 기능을 켠 경우에만 가져옵니다. 웹 검색은 브라우저에서 열립니다.
+GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 업데이트 확인을 끄지 않으면 GitHub에서 새 버전을 확인합니다. 날씨(Open-Meteo), 가사(lrclib.net), 추가한 주소의 캘린더, GitHub 공개 기여 내역은 각 기능을 켠 경우에만 가져옵니다. 웹 검색은 브라우저에서 열립니다.
+Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 날씨(Open-Meteo), 가사(lrclib.net), 추가한 주소의 캘린더, GitHub 공개 기여 내역은 각 기능을 켠 경우에만 가져옵니다. 웹 검색은 브라우저에서 열립니다.
 Your data = 내 데이터
 Open folder = 폴더 열기
 Version = 버전

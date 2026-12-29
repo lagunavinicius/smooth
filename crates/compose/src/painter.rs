@@ -51,8 +51,31 @@ pub struct Shared {
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
 
-/// The size of a line of text, by its text, size and weight.
-type Widths = HashMap<(String, u32, u16), (f32, f32)>;
+/// The size of a text and in how many rows it is, by its text, size, weight, the width it is broken to, and whether that
+/// may be inside of a word.
+type Widths = HashMap<(String, u32, u16, u32, bool), (f32, f32, u32)>;
+
+/// Where the byte `to` of a text is in UTF-16. One inside of a letter counts as the end of that letter.
+fn wide(s: &str, to: usize) -> u32 {
+    let end = (to.min(s.len())..=s.len()).find(|i| s.is_char_boundary(*i)).unwrap_or(s.len());
+    s[..end].encode_utf16().count() as u32
+}
+/// `to`, or the end of the cluster it falls into. Of an emoji or of a letter with its marks nothing can be lit alone.
+fn whole(clusters: impl IntoIterator<Item = u16>, to: u32) -> u32 {
+    let mut end = 0;
+    for c in clusters {
+        if end >= to {
+            break;
+        }
+        end += c as u32;
+    }
+    end
+}
+/// Does a text run from right to left? The first letter that has a direction decides.
+fn leftwards(s: &str) -> bool {
+    let other = |c: char| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}');
+    s.chars().find(|c| c.is_alphabetic()).is_some_and(other)
+}
 
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
@@ -139,20 +162,35 @@ impl Shared {
     }
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
-        let key = (text.to_string(), (size * 100.0) as u32, weight);
-        if let Some(m) = self.widths.borrow().get(&key).filter(|_| wrap.is_none()) {
+        let m = self.extent(text, size, weight, wrap, false);
+        (m.0, m.1)
+    }
+    /// How high a `verse` is and in how many rows.
+    pub fn rows(&self, text: &str, size: f32, weight: u16, w: f32) -> (f32, u32) {
+        let m = self.extent(text, size, weight, Some(w), true);
+        (m.1, m.2)
+    }
+    fn extent(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, anywhere: bool) -> (f32, f32, u32) {
+        let key = (text.to_string(), (size * 100.0) as u32, weight, wrap.map_or(u32::MAX, |w| (w * 100.0) as u32), anywhere);
+        if let Some(m) = self.widths.borrow().get(&key) {
             return *m;
         }
         let mut m = DWRITE_TEXT_METRICS::default();
-        let Ok(()) = self.layout(text, size, weight, wrap).and_then(|l| unsafe { l.GetMetrics(&mut m) }) else { return (0.0, 0.0) };
-        let out = (m.widthIncludingTrailingWhitespace, m.height);
-        if wrap.is_none() {
-            let mut w = self.widths.borrow_mut();
-            if w.len() > 2000 {
-                w.clear();
+        let measured = self.layout(text, size, weight, wrap).and_then(|l| unsafe {
+            if anywhere {
+                l.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
             }
-            w.insert(key, out);
+            l.GetMetrics(&mut m)
+        });
+        if measured.is_err() {
+            return (0.0, 0.0, 0);
         }
+        let out = (m.widthIncludingTrailingWhitespace, m.height, m.lineCount);
+        let mut w = self.widths.borrow_mut();
+        if w.len() > 5000 {
+            w.clear();
+        }
+        w.insert(key, out);
         out
     }
     /// Which character is at `x`.
@@ -370,6 +408,38 @@ impl<'a> Painter<'a> {
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
+    /// A paragraph whose beginning, as far as the byte `lit.0`, is in the colour `lit.1`. It keeps to the side its
+    /// script begins on, and what does not fit into `a` ends with an ellipsis. Only a word wider than that is broken.
+    pub fn verse(&self, s: &str, a: Rect, t: TextStyle, lit: (usize, Color)) {
+        if s.is_empty() || a.w <= 0.0 || !self.sees(a) {
+            return;
+        }
+        let (Some(rest), Some(bright)) = (self.brush(t.color), self.brush(lit.1)) else { return };
+        unsafe {
+            let sh = &self.gfx.shared;
+            let Ok(f) = sh.format(t.size, t.weight, t.align, true, false) else { return };
+            let utf: Vec<u16> = s.encode_utf16().collect();
+            let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
+            let _ = l.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
+            if leftwards(s) {
+                let _ = l.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+            }
+            let mut n = 0;
+            // Asked without room for them, it only says how many there are.
+            let _ = l.GetClusterMetrics(None, &mut n);
+            let mut clusters = vec![DWRITE_CLUSTER_METRICS::default(); n as usize];
+            let to = match l.GetClusterMetrics(Some(&mut clusters), &mut n) {
+                Ok(()) => whole(clusters.iter().map(|c| c.length), wide(s, lit.0)),
+                Err(_) => wide(s, lit.0),
+            };
+            if to > 0 {
+                let _ = l.SetDrawingEffect(&bright, DWRITE_TEXT_RANGE { startPosition: 0, length: to });
+            }
+            // The colours of emoji take no notice of the brush. Where nothing is lit they are drawn like letters.
+            let colours = if to > 0 { D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT } else { D2D1_DRAW_TEXT_OPTIONS_NONE };
+            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &rest, colours | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
         self.gfx.shared.measure(s, size, weight, None).0
     }
@@ -478,5 +548,30 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bytes_become_places_in_utf16() {
+        // An accent takes two bytes, a letter of Japanese three, an emoji four and two places.
+        let s = "né 光😀!";
+        assert_eq!([0, 1, 3, 4, 7, 11, 12].map(|b| wide(s, b)), [0, 1, 2, 3, 4, 6, 7]);
+        // Half a letter is none, and there is nothing behind the end.
+        assert_eq!([2, 5, 9, 99].map(|b| wide(s, b)), [2, 4, 6, 7]);
+    }
+    #[test]
+    fn a_cluster_is_lit_whole() {
+        // A letter, one with a mark on it, a family of emoji.
+        let c = [1, 2, 8];
+        assert_eq!([0, 1, 2, 3, 4, 10, 11, 50].map(|to| whole(c, to)), [0, 1, 3, 3, 11, 11, 11, 11]);
+        assert_eq!(whole([], 3), 0);
+    }
+    #[test]
+    fn the_first_letter_gives_the_direction() {
+        assert!(leftwards("שלום") && leftwards("… 12 سلام OK"));
+        assert!(!leftwards("Hello שלום") && !leftwards("光") && !leftwards("♪ 12") && !leftwards(""));
     }
 }

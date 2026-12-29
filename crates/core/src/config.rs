@@ -195,6 +195,8 @@ pub struct Bar {
     pub floating_panels: bool,
     /// The music has an island of its own at the top of the screen, instead of a turn in the pill.
     pub music_top: bool,
+    /// Look for the words of the song on lrclib.net and show them beside the player of that island.
+    pub lyrics: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -232,6 +234,10 @@ impl Bar {
     /// and keeps the music.
     pub fn music_apart(&self) -> bool {
         self.music_top && self.edge == Edge::Bottom
+    }
+    /// Is anybody asked for the words of a song? Only the player at the top has room for them.
+    pub fn lyrics_wanted(&self) -> bool {
+        self.lyrics && self.music_apart()
     }
     /// The edge an island hangs on.
     pub fn edge_of(&self, i: Island) -> Edge {
@@ -366,6 +372,7 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             music_top: true,
+            lyrics: false,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
@@ -541,6 +548,22 @@ mod tests {
         // It is never one of the islands in the row, whatever somebody wrote into the file.
         let odd = Config::parse("[bar]\norder = [\"music\", \"status\", \"pill\", \"apps\"]");
         assert_eq!(odd.bar.order, [Island::Status, Island::Pill, Island::Apps]);
+    }
+
+    #[test]
+    fn lyrics_are_only_asked_for_by_those_who_want_them() {
+        // Neither a new file nor one from before this switch turns it on.
+        for old in ["", "[bar]\nmusic_top = true"] {
+            assert!(!Config::parse(old).bar.lyrics && !Config::parse(old).bar.lyrics_wanted());
+        }
+        let mut c = Config::parse("[bar]\nlyrics = true");
+        assert!(c.bar.lyrics_wanted());
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // Without the player at the top there is no place to show them, so nobody is asked either.
+        c.bar.music_top = false;
+        assert!(!c.bar.lyrics_wanted());
+        (c.bar.music_top, c.bar.edge) = (true, Edge::Top);
+        assert!(!c.bar.lyrics_wanted());
     }
 
     #[test]

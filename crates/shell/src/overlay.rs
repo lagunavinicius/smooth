@@ -780,6 +780,11 @@ impl Overlay {
         self.bar.iter().any(|b| self.shows(b.0) && b.1.page.has_wave())
     }
 
+    /// Does it show words that move with the song?
+    pub fn sings(&self) -> bool {
+        self.surface(Slot::Bar(Island::Music)).is_some_and(|s| s.page.out.follow.is_some())
+    }
+
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {

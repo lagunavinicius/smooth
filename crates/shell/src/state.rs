@@ -1,4 +1,5 @@
 //! Everything the interface can show, and everything it can ask for.
+use crate::lyrics::{Id, Lyrics, Words};
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
@@ -421,6 +422,7 @@ pub struct State {
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
+    pub lyrics: Lyrics,
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
@@ -518,6 +520,7 @@ impl State {
             players: vec![],
             cover: None,
             levels: Default::default(),
+            lyrics: Lyrics::default(),
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
@@ -656,6 +659,13 @@ impl State {
     /// What the island of the music says, if it is there. Its width depends on that.
     pub fn music_words(&self) -> Option<(String, String)> {
         self.track.as_ref().filter(|_| self.music_shown()).map(|t| (t.title.clone(), t.artist.clone()))
+    }
+    /// The song whose words are of interest, if any are.
+    pub fn song(&self) -> Option<Id> {
+        self.track.as_ref().filter(|_| self.cfg.bar.lyrics_wanted()).and_then(Id::of)
+    }
+    pub fn words(&self) -> Words {
+        self.song().map_or(Words::None, |id| self.lyrics.words(&id))
     }
     /// Does the time of a song move on? Streams have none.
     pub fn song_runs(&self) -> bool {

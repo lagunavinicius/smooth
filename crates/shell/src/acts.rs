@@ -140,12 +140,14 @@ impl App {
             }
 
             Act::Media(c) => {
-                if c == media::Cmd::Toggle {
-                    // Do not wait for the player to answer.
-                    if let Some(t) = &mut self.st.track {
-                        (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
-                        self.dirty |= topic::MEDIA;
+                // Do not wait for the player to answer.
+                if let Some(t) = &mut self.st.track {
+                    match c {
+                        media::Cmd::Toggle => (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing),
+                        media::Cmd::Seek(to) => (t.position, t.at) = (to, Instant::now()),
+                        _ => {}
                     }
+                    self.dirty |= topic::MEDIA;
                 }
                 let _ = self.to.media.send(c);
             }

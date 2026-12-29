@@ -55,6 +55,8 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
+    /// The words of a song, `None` if there are none, or that asking has come to nothing.
+    Lyrics(crate::lyrics::Id, Result<Option<smooth_core::lyrics::Song>, ()>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),

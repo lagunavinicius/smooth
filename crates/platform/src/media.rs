@@ -13,6 +13,9 @@ use windows::Storage::Streams::*;
 type Session = GlobalSystemMediaTransportControlsSession;
 type Manager = GlobalSystemMediaTransportControlsSessionManager;
 
+/// A clock that is wrong by more seconds than this is put right. Words that light up as they are sung show less than that.
+const WRONG: f64 = 0.3;
+
 #[derive(Clone, Debug)]
 pub struct Track {
     pub app: String,
@@ -56,7 +59,7 @@ impl PartialEq for Track {
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
             && (self.shuffle, self.repeat, self.can_shuffle, self.can_repeat) == (o.shuffle, o.repeat, o.can_shuffle, o.can_repeat)
-            && (self.now() - o.now()).abs() < 1.5
+            && (self.now() - o.now()).abs() < WRONG
     }
 }
 
@@ -410,6 +413,31 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_wrong_clock_is_put_right() {
+        let at = |position| Track {
+            app: String::new(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing: false,
+            position,
+            duration: 200.0,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            shuffle: None,
+            repeat: None,
+            can_shuffle: false,
+            can_repeat: false,
+            sources: 1,
+        };
+        // What it takes to ask, and the rounding of players, is no news.
+        assert_eq!(at(50.0), at(50.1));
+        assert_ne!(at(50.0), at(50.5));
+        assert_ne!(at(50.0), at(49.5));
+    }
     #[test]
     fn repeat_goes_round() {
         assert_eq!([Repeat::Off, Repeat::All, Repeat::One].map(Repeat::next), [Repeat::All, Repeat::One, Repeat::Off]);

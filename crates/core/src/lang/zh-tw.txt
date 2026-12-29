@@ -296,6 +296,8 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = 螢幕上的位置
 Music at the top of the screen = 在螢幕頂端顯示音樂
 On an island of its own instead of in the pill = 使用獨立的區塊，而不是顯示在膠囊列中
+Lyrics beside the player = 在播放器旁顯示歌詞
+Sends title, artist and length of each song to lrclib.net = 會將每首歌曲的標題、歌手和長度傳送到 lrclib.net
 Bottom = 底部
 Top = 頂端
 On every screen = 在每個螢幕上顯示
@@ -380,8 +382,8 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = 記住我複製的內容
 Passwords from password managers are always skipped = 一律略過來自密碼管理工具的密碼
 What goes online = 會連上網路的功能
-GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Smooth 會向 GitHub 查詢新版本，你可以關閉這項功能。其餘功能只有在你開啟後才會連線：天氣（Open-Meteo）、你所新增網址的行事曆，以及 GitHub 的公開貢獻。網頁搜尋會在你的瀏覽器中開啟。
-Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 只有你開啟的功能才會連線：天氣（Open-Meteo）、你所新增網址的行事曆，以及 GitHub 的公開貢獻。網頁搜尋會在你的瀏覽器中開啟。
+GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Smooth 會向 GitHub 查詢新版本，你可以關閉這項功能。其餘功能只有在你開啟後才會連線：天氣（Open-Meteo）、歌詞（lrclib.net）、你所新增網址的行事曆，以及 GitHub 的公開貢獻。網頁搜尋會在你的瀏覽器中開啟。
+Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 只有你開啟的功能才會連線：天氣（Open-Meteo）、歌詞（lrclib.net）、你所新增網址的行事曆，以及 GitHub 的公開貢獻。網頁搜尋會在你的瀏覽器中開啟。
 Your data = 你的資料
 Open folder = 開啟資料夾
 Version = 版本

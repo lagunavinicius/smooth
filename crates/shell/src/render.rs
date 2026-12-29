@@ -13,6 +13,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::lyrics::{Line, Song, Word};
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
@@ -28,7 +29,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -65,11 +66,12 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        let screen = val("screen").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1920.0, 1080.0));
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, screen, scale)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -241,9 +243,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         _ => match name.split_once('-') {
             // The island of the music, and its player in every state it can be in.
             Some(("music", mode)) => {
+                if mode.starts_with("words") {
+                    sing(st, mode)?;
+                }
                 let t = st.track.as_mut()?;
                 match mode {
                     "island" | "line" => {}
+                    _ if mode.starts_with("words") => {}
                     "modes" => (t.shuffle, t.repeat) = (Some(true), Some(os::media::Repeat::One)),
                     "paused" | "rest" => t.playing = false,
                     "one" => (t.sources, t.can_shuffle, t.can_repeat) = (1, false, false),
@@ -303,6 +309,66 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// A song with words, none of which has ever been sung.
+fn sing(st: &mut State, mode: &str) -> Option<()> {
+    let lines = [
+        "The kettle sings a quarter tone",
+        "",
+        "Seven boats and a yellow door",
+        "We count the lamps along the quay",
+        "One for the baker, one for the clock on the wall",
+        "Nobody asks what the tide has to say",
+        "Turn the page and leave it there",
+        "The morning is late again",
+    ];
+    let long = [
+        "A short one first",
+        "This is a line that somebody forgot to break anywhere, so it goes on over the edge and into the next row",
+        "And this one never ends: it names every station between the harbour and the hills, the price of the ticket, the colour of the seats, who got off and who stayed, and what the weather was like at each of them",
+        "Wirklichkeitswahrnehmungsverschiebungsgeschichten",
+        "Then all is well",
+    ];
+    let scripts = ["光の駅で青い傘を三つ数えて角の時計がまた遅れるのを見ていた", "الباب الأصفر قرب البحر", "שבע סירות ודלת צהובה", "Naïve café 👩‍👩‍👧‍👦 and a flag 🇵🇹 too", "ประตูสีเหลืองริมทะเล"];
+    let (text, now): (&[&str], usize) = match mode {
+        "words" | "words-lines" | "words-plain" | "words-pause" | "words-first" | "words-paused" | "words-coming" => (&lines, 4),
+        "words-long" => (&long, 1),
+        "words-longer" => (&long, 2),
+        "words-longest" => (&long, 3),
+        "words-cjk" => (&scripts, 0),
+        "words-arabic" => (&scripts, 1),
+        "words-hebrew" => (&scripts, 2),
+        "words-emoji" => (&scripts, 3),
+        "words-thai" => (&scripts, 4),
+        _ => return None,
+    };
+    let now = if mode == "words-pause" { 1 } else { now };
+    let mut song = Song { duration: 214.0, lines: vec![], plain: vec![], instrumental: false };
+    if mode == "words-plain" {
+        song.plain = text.iter().map(|l| l.to_string()).collect();
+    } else {
+        song.lines = text.iter().enumerate().map(|(n, l)| Line { at: 20.0 + n as f64 * 10.0, text: l.to_string(), words: vec![] }).collect();
+    }
+    if !matches!(mode, "words-lines" | "words-pause") {
+        for l in &mut song.lines {
+            // Where nobody puts spaces, two letters at a time.
+            let ends: Vec<usize> = if l.text.contains(' ') { l.text.match_indices(' ').map(|m| m.0 + 1).collect() } else { l.text.char_indices().step_by(2).skip(1).map(|c| c.0).collect() };
+            let starts = std::iter::once(0).chain(ends.iter().copied());
+            l.words = starts.zip(ends.iter().copied().chain([l.text.len()])).enumerate().map(|(n, (a, b))| Word { at: l.at + n as f64 * 0.8, until: None, text: a..b }).collect();
+        }
+    }
+    let t = st.track.as_mut()?;
+    t.position = if mode == "words-first" { 3.0 } else { 20.0 + now as f64 * 10.0 + 3.5 };
+    t.playing = mode != "words-paused";
+    st.cfg.bar.lyrics = true;
+    let id = st.song()?;
+    st.lyrics.asked(id.clone());
+    if mode != "words-coming" {
+        st.lyrics.answered(id, Ok(Some(song)), Instant::now());
+    }
+    st.lyrics.beside = true;
+    Some(())
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
@@ -402,7 +468,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                     });
                     if let Some((a, h)) = out.body {
                         p.clip(a);
-                        p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
+                        p.inner(rect(a.x, a.y - out.follow.unwrap_or(0.0), a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
                         p.unclip();
                     }
                 })?;
@@ -495,7 +561,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            // What moves by itself is where it has got to.
+            p.inner(rect(r.x, r.y - out.follow.unwrap_or(0.0), r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
@@ -506,6 +573,14 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                     p.fill(c, 0.8, st.pal.accent);
                 }
             });
+            if *w == What::Music {
+                // The compositor fades what is there; on black that looks the same as this. At its beginning nothing fades.
+                let (ink, soft) = (Color::BLACK, if out.follow.is_some() { views::music::SOFT } else { 26.0 });
+                if out.follow.is_some() {
+                    p.fill_gradient(rect(r.x, r.y, r.w, soft), 0.0, &[(0.0, ink), (1.0, ink.alpha(0.0))], false);
+                }
+                p.fill_gradient(rect(r.x, r.bottom() - soft, r.w, soft), 0.0, &[(0.0, ink.alpha(0.0)), (1.0, ink)], false);
+            }
             p.unclip();
         }
     });
@@ -515,9 +590,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 fn hangs(w: &What) -> bool {
     matches!(w, What::Line | What::Music | What::Island(Island::Music))
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
         Some(x) if hangs(x) => {
