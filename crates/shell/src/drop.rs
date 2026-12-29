@@ -23,11 +23,17 @@ pub enum Load {
     Other,
 }
 
+/// Which sign stands before the words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Does {
+    Copy,
+    Link,
+    Move,
+}
 /// What letting go would do, for the words next to the pointer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hint {
-    /// Something is made that leads there; otherwise it gets a copy.
-    pub link: bool,
+    pub does: Does,
     pub text: String,
 }
 thread_local!(static HINT: RefCell<Option<Hint>> = const { RefCell::new(None) });
@@ -81,7 +87,11 @@ fn load(d: &IDataObject) -> Load {
 fn describe(d: &IDataObject, h: Option<&Hint>) {
     let mut say = DROPDESCRIPTION { r#type: DROPIMAGE_INVALID, ..Default::default() };
     if let Some(h) = h {
-        say.r#type = if h.link { DROPIMAGE_LINK } else { DROPIMAGE_COPY };
+        say.r#type = match h.does {
+            Does::Copy => DROPIMAGE_COPY,
+            Does::Link => DROPIMAGE_LINK,
+            Does::Move => DROPIMAGE_MOVE,
+        };
         let mut words = [0u16; 260];
         // A sign of its own there means whatever is filled in.
         let text = h.text.replace('%', "%%");

@@ -595,9 +595,36 @@ new notification explains.
 
 ## Timers and events
 
-A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place and outlive an update. The sound at the end is
-the alarm of Windows, played once. Reminders go with the minute of the clock too, and one that was slept through is still told while its event has not begun. An event
-only gets a button to join when its text holds an `https` address of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
+A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place. Each change is written down at once,
+so they also outlive an update and a restart. The sound at the end is the alarm of Windows, played once. Reminders go with the minute of the clock too,
+and one that was slept through is still told while its event has not begun. An event only gets a button to join when its text holds an `https` address
+of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
+
+## Meters
+
+One thread measures the computer, and only while a meter or its panel can be seen: every two seconds for the bar, every second for a panel, every
+five next to a game. Hidden, it holds nothing open.
+
+The load of the processor is the number the Task Manager of the same Windows shows. Since Windows 11 24H2 that is the part of the time in which it was
+at work. Before, it was how much it got done compared with its normal clock (`% Processor Utility`), which is more when it runs faster than that.
+
+Windows counts for every engine of every graphics card how long it ran for which program (`GPU Engine`), whoever made the card. `platform/counters.rs`
+asks for these counters directly. The library that is meant for it (PDH) gives the same numbers, but takes a third of a second and 6 MB to begin with; a
+reading takes less than a millisecond either way. `core/gpu.rs` adds up the programs on each engine, and the busiest engine stands for the card. With
+several cards the busiest one is shown, and it stays until another has clearly more to do. The temperature comes from the driver through Windows
+(`D3DKMT_ADAPTER_PERFDATA`), where it tells one, and is asked for only of the card that is shown: a card that sleeps in a laptop would wake up for it.
+
+The traffic is that of one adapter, the one that leads to the internet or the one that was chosen: what goes through a VPN goes through the real one too
+and would count twice. Neither an adapter nor a drive that was chosen is forgotten while it is away. The disk island shows the first drive in the meantime,
+the network island nothing, as the numbers of another connection would only mislead.
+
+The list of programs in a panel comes from one answer of Windows about all processes, also those that nobody may open, such as the virus scanner.
+`core/stats.rs` counts each to the app it works for, going from parent to parent. A window of its own makes it an app, and so does being started by the
+desktop, by a service or by Smooth. The number of a process that ended is given to a new one, so a parent has to be older than its child.
+
+A click on one of them offers to end it, after a question. By then the list may be old, so a process is ended only if its number still belongs to the one
+that was started at that moment, and never if Windows cannot go on without it. Neither the desktop nor Smooth can be ended there, nor what belongs to
+Windows, unless it has a window.
 
 ## Uninstalling
 

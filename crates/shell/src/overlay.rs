@@ -705,7 +705,7 @@ impl Overlay {
     }
 
     /// Bring everything on this screen in line with the state.
-    pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+    pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u64) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -1041,7 +1041,7 @@ impl Overlay {
     }
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
-    pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
+    pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u64) -> Result<()> {
         if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
@@ -1943,7 +1943,7 @@ mod tests {
             for what in [What::Quick(Quick::Main), What::Weather] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Status));
             }
-            for i in [Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
+            for i in [Island::Memory, Island::Cpu, Island::Gpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
                 assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(i), "{i:?}");
             }
             assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None);

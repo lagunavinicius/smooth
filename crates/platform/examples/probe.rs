@@ -90,13 +90,14 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample(true, true);
-                s.top(5, false);
+                let ask = stats::Ask { disks: true, disk_activity: true, gpu: true, celsius: true, ..Default::default() };
+                s.sample(&ask);
+                s.top(5, stats::By::Cpu, &Default::default());
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
+                println!("{:?} in {:?}", s.sample(&ask), t.elapsed());
                 let t = Instant::now();
-                println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
+                println!("{:#?} in {:?}", s.top(4, stats::By::Cpu, &Default::default()), t.elapsed());
             }
             "clip" => println!(
                 "{}",

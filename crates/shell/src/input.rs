@@ -1,7 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick, CALLED};
-use crate::drop::{self, Hint, Load};
+use crate::drop::{self, Does, Hint, Load};
 use crate::jobs::Msg;
 use crate::layout::GAP;
 use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
@@ -15,7 +15,7 @@ use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
 use smooth_core::drops::Offer;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{plural, tr};
 use smooth_core::layout::{drop_at, drop_index, move_item, Item};
 use smooth_core::stand::Stand;
 use smooth_core::start::{Drag, Target, Tile};
@@ -99,6 +99,7 @@ enum Goal {
     /// On the bar, behind this app or first of all.
     Pin(Option<String>),
     Open(String),
+    Bin,
 }
 
 /// A finger, and what it came down on.
@@ -592,6 +593,17 @@ impl App {
         if self.shown.tip.take().is_some() {
             self.dirty |= topic::VIEW;
         }
+    }
+    /// What a bubble says can change while it is there, such as the speed an icon tells about. Returns whether it did.
+    pub fn renew_tip(&mut self) -> bool {
+        let Some(What::Tip(old)) = self.shown.tip.as_ref().map(|p| &p.what) else { return false };
+        let now = self.hover.and_then(|(win, slot, place)| self.screens[self.index(win)?].spot(slot, place?)).and_then(|(s, r)| Some((s.tip.clone()?, r)));
+        if now.as_ref().is_some_and(|(t, _)| t == old) {
+            return false;
+        }
+        let tip = self.shown.tip.take();
+        self.shown.tip = tip.zip(now).map(|(p, (t, from))| Panel { what: What::Tip(t), from, ..p });
+        true
     }
     /// The pointer has rested on something long enough.
     pub fn show_tip(&mut self) {
@@ -2219,8 +2231,9 @@ impl App {
                 self.dropping = true;
                 self.point(n, Some((x, y)));
                 drop::hint(self.goal(n, x, y, load, || drop::names().unwrap_or_default()).map(|g| match g {
-                    Goal::Pin(_) => Hint { link: true, text: tr("Pin to the bar").into() },
-                    Goal::Open(id) => Hint { link: false, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
+                    Goal::Bin => Hint { does: Does::Move, text: tr("Recycle Bin").into() },
+                    Goal::Pin(_) => Hint { does: Does::Link, text: tr("Pin to the bar").into() },
+                    Goal::Open(id) => Hint { does: Does::Copy, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
                 }));
                 let over = self.screens[n].hit(&self.st, x, y).map(|h| h.0);
                 let on_pill = load != Load::Other && over == Some(Slot::Bar(Island::Pill)) && self.screens[n].stand(Island::Pill) == Stand::Out;
@@ -2279,13 +2292,26 @@ impl App {
     }
     fn goal(&self, n: usize, x: f32, y: f32, load: Load, names: impl Fn() -> Vec<String>) -> Option<Goal> {
         let (slot, place) = self.screens[n].hit(&self.st, x, y)?;
+        let on = place.and_then(|p| self.screens[n].spot(slot, p)).map(|s| &s.0.act);
+        if load == Load::Files && matches!(on, Some(Act::Url(to)) if to == crate::views::bar::BIN) {
+            return Some(Goal::Bin);
+        }
         if load == Load::Files && slot == Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked && self.screens[n].stand(Island::Apps) == Stand::Out && drop::programs(&names()) {
             let s = self.screens[n].surface(slot)?;
             let before = s.page.out.spots.iter().filter(|p| p.r.cx() + s.rect.x < x).filter_map(|p| p.act.app().cloned());
             return Some(Goal::Pin(before.last()));
         }
-        let act = &self.screens[n].spot(slot, place?)?.0.act;
-        act.app().filter(|id| load == Load::Files && apps::opens_files(id)).map(|id| Goal::Open(id.clone()))
+        on?.app().filter(|id| load == Load::Files && apps::opens_files(id)).map(|id| Goal::Open(id.clone()))
+    }
+    fn recycle(&self, files: Vec<String>) {
+        let name = std::path::Path::new(&files[0]).file_name().map_or(files[0].clone(), |n| n.to_string_lossy().into());
+        let what = if files.len() == 1 { name } else { plural(files.len() as u64, "item", "items") };
+        let link = self.link.clone();
+        util::thread("recycle", move || {
+            if util::recycle(&files) {
+                link.send(Msg::Recycled(what));
+            }
+        });
     }
     pub fn dropped(&mut self, h: isize, load: Load, at: (i32, i32), files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
@@ -2303,6 +2329,7 @@ impl App {
         }
         self.dragged(h, load, None);
         match goal {
+            Some(Goal::Bin) => return self.recycle(files),
             Some(Goal::Open(id)) => return self.open_files(id, files),
             Some(Goal::Pin(after)) => {
                 let link = self.link.clone();

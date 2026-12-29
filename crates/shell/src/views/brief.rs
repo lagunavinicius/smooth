@@ -3,10 +3,11 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, DiskShows, Island, Symbol};
+use smooth_core::config::{AtRest, DiskShows, GpuShows, Island, Symbol};
 use smooth_core::date::{minutes, Date};
 use smooth_core::i18n::{span, tr};
 use smooth_core::stand;
+use smooth_platform::stats::Gpu;
 
 fn high(st: &State, i: Island) -> f32 {
     if st.cfg.bar.black(i) {
@@ -63,14 +64,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Memory => {
             let s = &st.stats;
             glyph(f, g::MEMORY, c.dim);
-            load(f, if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 });
+            load(f, part(s.mem_used, s.mem_total));
         }
         Island::Cpu => {
             glyph(f, g::CPU, c.dim);
             load(f, st.stats.cpu);
         }
+        Island::Gpu => {
+            glyph(f, g::CARD, c.dim);
+            match gpu(st) {
+                (Some(g), GpuShows::Memory) => load(f, part(g.used, g.total)),
+                (Some(Gpu { celsius: Some(t), .. }), GpuShows::Temperature) => f.sized(&celsius(*t), &celsius(88.0), 12.0, 600, c.text),
+                (Some(g), _) => load(f, g.load),
+                (None, _) => f.text("–", 12.0, 600, c.dim),
+            }
+        }
         Island::Disk => {
-            let d = st.stats.disks.first().cloned().unwrap_or_default();
+            let d = disk(st).unwrap_or_default();
             glyph(f, g::DISK, c.dim);
             match st.cfg.bar.disk {
                 DiskShows::Free => f.text(&bytes(d.free), 12.0, 600, c.text),
@@ -82,7 +92,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let (arrow, v) = if s.up > s.down { ("↑", s.up) } else { ("↓", s.down) };
             f.text(arrow, 12.0, 600, c.accent);
             f.gap(4.0);
-            f.sized(&speed(v), "88.8 MB/s", 12.0, 400, c.text);
+            f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.0, 400, c.text);
         }
         Island::Batteries => {
             let all = st.device_batteries();

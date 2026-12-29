@@ -3,7 +3,8 @@
 use crate::state::*;
 use crate::ui::g;
 use smooth_core::config::{
-    AppsOn, AtRest, Bar, Config, DateShows, Desks, DiskShows, Edge, Island, Marks, MotionStyle, MusicColor, Percentage, Previews, Several, Shows, StartButton, Status, Symbol, Wheel, Zone,
+    AppsOn, AtRest, Bar, Config, DateShows, Desks, DiskShows, Edge, GpuShows, Island, Marks, Meters, MotionStyle, MusicColor, Percentage, Previews, Several, Shows, StartButton, Status, Symbol, Wheel,
+    Zone,
 };
 use smooth_core::i18n::{percent, tr};
 use smooth_core::stand::{has_summary, Rest};
@@ -74,6 +75,7 @@ pub fn glyph(i: Island) -> char {
         Island::Apps => g::APPS,
         Island::Memory => g::MEMORY,
         Island::Cpu => g::CPU,
+        Island::Gpu => g::CARD,
         Island::Disk => g::DISK,
         Island::Network => g::NETWORK,
         Island::Batteries => g::BATTERY[8],
@@ -309,6 +311,38 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             let items = [(tr("Free space"), DiskShows::Free), (tr("Activity"), DiskShows::Activity)];
             let items = items.map(|(label, on)| (label.to_string(), bar.disk == on, set(move |c| c.bar.disk = on)));
             v.push(Row::Pick { part: Part::Disk, sub: String::new(), items: items.into() });
+            // Known since the island measures them.
+            let all = &st.stats.disks;
+            if all.len() > 1 {
+                let (shown, together) = (bar.drives(all, |d| d.letter), bar.drive == Bar::ALL_DRIVES);
+                let line = |to: String, label: String, on| (label, on, set(move |c| c.bar.drive = to.clone()));
+                let mut items: Vec<_> = all.iter().map(|d| line(d.letter.into(), d.name(), !together && shown.contains(d))).collect();
+                items.push(line(Bar::ALL_DRIVES.into(), tr("All together").into(), together));
+                v.push(Row::Pick { part: Part::Drive, sub: String::new(), items });
+            }
+        }
+        Island::Gpu if bar.has(i) => {
+            let items = [(tr("Load"), GpuShows::Load), (tr("Video memory"), GpuShows::Memory), (tr("Temperature"), GpuShows::Temperature)];
+            let items = items.map(|(label, on)| (label.to_string(), bar.gpu == on, set(move |c| c.bar.gpu = on)));
+            let silent = bar.gpu == GpuShows::Temperature && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
+            let sub = if silent { tr("This card does not tell its temperature") } else { "" };
+            v.push(Row::Pick { part: Part::Gpu, sub: sub.into(), items: items.into() });
+        }
+        Island::Network if bar.has(i) => {
+            let line = |id: &str, label: &str| {
+                let to = id.to_string();
+                (label.to_string(), bar.adapter == id, set(move |c| c.bar.adapter = to.clone()))
+            };
+            let mut items = vec![line("", tr("Automatic"))];
+            items.extend(st.adapters.iter().map(|a| line(&a.id, &a.name)));
+            // The names are known once somebody wants to choose, and before that from measuring. One that is gone stays chosen.
+            if !items.iter().any(|x| x.1) {
+                items.push(line(&bar.adapter, if st.stats.adapter.is_empty() { tr("Not connected") } else { &st.stats.adapter }));
+            }
+            v.push(Row::Pick { part: Part::Adapter, sub: String::new(), items });
+            let items = [(format!("{}{}", tr("MB"), tr("/s")), false), (tr("Mbps").to_string(), true)];
+            let items = items.map(|(label, bits)| (label, bar.bits == bits, set(move |c| c.bar.bits = bits)));
+            v.push(Row::Pick { part: Part::Speeds, sub: String::new(), items: items.into() });
         }
         // Whoever pins one sees the island come, so this is there without it too.
         Island::Tray => {
@@ -342,7 +376,12 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             }
             v.push(Row::Lead { page: Page::Look, sub: tr("Colour from the album cover") });
         }
-        Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
+        Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
+    }
+    if i.meter() && bar.has(i) {
+        let items = [(tr("Full"), Meters::Full), (tr("Compact"), Meters::Compact), (tr("Only the number"), Meters::Number)];
+        let items = items.map(|(label, how)| (label.to_string(), bar.meters == how, set(move |c| c.bar.meters = how)));
+        v.push(Row::Pick { part: Part::Meters, sub: tr("Memory, processor and the like").into(), items: items.into() });
     }
     v
 }
@@ -369,6 +408,7 @@ fn apps(st: &State) -> Vec<Row> {
     v.push(one(Part::Previews, tr("Peek at windows"), tr("Shows a window while pointing at its preview, and the desktop at its button"), bar.peek, |c| c.bar.peek ^= true));
     let value = bar.recent as f32 / Bar::RECENT_MAX as f32;
     v.push(Row::Slide { part: Some(Part::Symbols), title: tr("Recently used apps"), value, shown: bar.recent.to_string(), slide: Slide::Recent });
+    v.push(one(Part::Symbols, tr("Recycle Bin"), tr("Behind the apps, to drop files on"), bar.recycle_bin, |c| c.bar.recycle_bin ^= true));
     v.push(one(Part::Symbols, tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true));
     v.push(one(Part::Symbols, tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), bar.jumps, |c| c.bar.jumps ^= true));
     v.push(one(Part::Symbols, tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), bar.badges, |c| c.bar.badges ^= true));
@@ -428,7 +468,12 @@ pub fn part_name(p: Part) -> &'static str {
         Part::StartButton => tr("Start button"),
         Part::Music => tr("Music"),
         Part::Players => tr("Music players"),
+        Part::Meters => tr("Meters"),
         Part::Disk => tr("On the disk island"),
+        Part::Drive => tr("Drive"),
+        Part::Gpu => tr("On the graphics card island"),
+        Part::Adapter => tr("Network adapter"),
+        Part::Speeds => tr("Speeds"),
         Part::Desktops => tr("On the desktops island"),
         Part::OpenApps => tr("Open apps"),
         Part::Several => tr("Several windows of an app"),
@@ -465,6 +510,8 @@ pub mod tests {
             st.net.bluetooth = Some(true);
             st.bright = Some(70);
             st.cfg.pill.quiet = vec!["browser".into()];
+            st.stats.disks = ['C', 'D'].map(|letter| smooth_platform::stats::Disk { letter, ..Default::default() }).into();
+            st.adapters = vec![smooth_platform::stats::Adapter { id: "1".into(), name: "VPN".into() }];
             v.push(st);
         }
         v
@@ -537,7 +584,13 @@ pub mod tests {
         let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
         let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 45] = [
+        let old: [(&str, Get); 51] = [
+            ("meters", |c| format!("{:?}", c.bar.meters)),
+            ("drive", |c| c.bar.drive.clone()),
+            ("adapter", |c| c.bar.adapter.clone()),
+            ("bits", |c| format!("{}", c.bar.bits)),
+            ("graphics card", |c| format!("{:?}", c.bar.gpu)),
+            ("recycle bin", |c| format!("{}", c.bar.recycle_bin)),
             ("start button", |c| format!("{:?}", c.bar.start_button)),
             ("menus of the apps", |c| format!("{}", c.bar.jumps)),
             ("badges", |c| format!("{}", c.bar.badges)),

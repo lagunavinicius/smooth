@@ -8,6 +8,8 @@ use std::rc::Rc;
 
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
+    /// A graphics card, for which the font has no sign: see `Ui::sign`.
+    pub const CARD: char = '\u{F0000}';
     pub const SETTINGS: char = '\u{E713}';
     pub const SEARCH: char = '\u{E721}';
     pub const REFRESH: char = '\u{E72C}';
@@ -357,6 +359,20 @@ impl<'a, 'p> Ui<'a, 'p> {
             pic: None,
         });
         self.out.spots.last_mut().unwrap()
+    }
+    /// A sign, also one the font does not have.
+    pub fn sign(&self, glyph: char, r: Rect, size: f32, col: Color) {
+        if glyph != g::CARD {
+            return self.p.icon(glyph, r, size, col);
+        }
+        // A board with two fans, and its connector below.
+        let k = size / 15.0;
+        let (w, line) = (1.2 * k.max(0.8), |x, y, w, h| rect(r.cx() + x * k, r.cy() + y * k, w * k, h * k));
+        self.p.stroke(line(-7.5, -5.0, 15.0, 9.5), 1.8 * k, w, col);
+        for x in [-5.7, 0.7] {
+            self.p.stroke(line(x, -2.8, 5.0, 5.0), 2.5 * k, w, col);
+        }
+        self.p.fill(line(-5.0, 5.3, 6.5, 1.6), 0.5 * k, col);
     }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);

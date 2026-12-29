@@ -1273,12 +1273,14 @@ impl Surface {
         self.glass.fade_out(self.glass.left(Instant::now()))
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
-    pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
+    pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u64, spring: Option<Spring>) -> Result<()> {
         let cx = &cx.on(what);
         let key = views::key(cx.st, what, cx.ctx.monitor);
         let mut change = views::change(&self.key, &key);
         let other = self.what != *what;
-        if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
+        // The words of a bubble that stays where it is simply change.
+        let stays = matches!(what, What::Tip(_)) && (self.rect.cx() - r.cx()).abs() < 1.0 && self.rect.y == r.y;
+        if change == views::Change::InPlace && other && !stays && !views::flows(&self.what, what) {
             change = views::Change::Page;
         }
         self.what = what.clone();

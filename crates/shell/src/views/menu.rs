@@ -11,6 +11,7 @@ use smooth_core::removal::{self, Remove};
 use smooth_core::start::Tile;
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use smooth_platform::stats::{may_end, Process};
 use smooth_platform::util;
 
 struct Item {
@@ -43,6 +44,9 @@ const GAP: f32 = 9.0;
 const QUESTION: char = ' ';
 /// Marks a line that says what those below it are about.
 const HEAD: char = '\u{1}';
+/// And one below it that says more.
+const NOTE: char = '\u{2}';
+const NOTE_H: f32 = 22.0;
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
 /// How wide a slider is, with the space in front of it.
@@ -85,6 +89,9 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         Part::Date | Part::Click => Some(g::CALENDAR),
         Part::Keyboard => Some(g::KEYBOARD),
         Part::AtRest => Some(g::HOME),
+        Part::Meters => Some(g::SPEED),
+        Part::Drive => Some(g::DISK),
+        Part::Adapter => Some(g::NETWORK),
         _ => None,
     };
     for row in island::rows(st, i) {
@@ -172,9 +179,17 @@ fn slider(title: &str, value: f32, slide: Slide) -> Item {
 fn toggle(on: bool, label: &str, act: Act) -> Item {
     Item { role: Role::Toggle(on), ..Item::new(if on { g::CHECK } else { NONE }, label, act) }
 }
+pub fn ending(st: &State, p: &Process) -> String {
+    tr("End {}?").replace("{}", &st.app_name(&p.exe))
+}
+/// What can be done with a program from a list of the hungriest: nothing with most of what belongs to Windows.
+pub fn program(p: &Process) -> Option<Act> {
+    p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
+}
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item::new(glyph, label, act));
     let bad = |glyph, label: &str, act| Some(Item { bad: true, ..Item::new(glyph, label, act) });
+    let says = |glyph, label: String| Some(Item::new(glyph, &label, Act::None));
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -262,6 +277,22 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             vec![i(QUESTION, &question(st, id), Act::None), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
+        Menu::Program(p) => {
+            let mut v = vec![i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone()))];
+            if may_end(p) {
+                v.extend([None, bad(g::STOP, tr("End task"), Act::Open(What::Menu(Menu::End(p.clone()))))]);
+            }
+            v
+        }
+        Menu::Reset(p) => {
+            let (what, keys) = super::settings::reset(*p);
+            let does = Act::Set(std::rc::Rc::new(move |c| *c = c.reset(&keys)));
+            vec![says(QUESTION, what.into()), says(NOTE, tr("What you pinned, hid or named stays").into()), None, bad(g::RESTART, tr("Reset"), does), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
+        Menu::End(p) => {
+            let lost = says(NOTE, tr("What is not saved in it is lost").into());
+            vec![says(QUESTION, ending(st, p)), lost, None, bad(g::STOP, tr("End task"), Act::EndProgram(p.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))];
@@ -365,6 +396,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend(own(st, Island::Desktops));
             v
         }
+        Menu::RecycleBin => {
+            vec![i(g::FOLDER, tr("Open"), Act::Url(super::bar::BIN.into())), None, bad(g::DELETE, tr("Empty Recycle Bin"), Act::EmptyRecycleBin)]
+        }
         Menu::Power => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {
@@ -442,8 +476,15 @@ const SEEN: f32 = 10.5 * ROW;
 fn scrolls(m: &Menu) -> bool {
     *m == Menu::Fonts
 }
+fn tall(i: &Option<Item>, row: f32) -> f32 {
+    match i {
+        None => GAP,
+        Some(i) if i.glyph == NOTE => NOTE_H,
+        Some(_) => row,
+    }
+}
 fn height(items: &[Option<Item>], row: f32) -> f32 {
-    items.iter().map(|i| if i.is_some() { row } else { GAP }).sum()
+    items.iter().map(|i| tall(i, row)).sum()
 }
 /// Long menus get lower rows where the screen is small, down to what can still be read and hit.
 fn row_height(st: &State, ctx: Ctx, items: &[Option<Item>]) -> f32 {
@@ -460,6 +501,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx, m);
     let width = |i: &Item| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
+        NOTE => sh.measure(&i.label, 12.0, 400, None).0 - 28.0,
         HEAD => sh.measure(&i.label, 12.0, 600, None).0 - 28.0,
         _ => {
             sh.measure(&i.label, 13.0, 400, None).0
@@ -497,12 +539,15 @@ pub fn body(ui: &mut Ui, m: &Menu) {
 fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
     let c = ui.c;
     for i in items {
+        let r = a.cut_top(tall(&i, row));
         let Some(i) = i else {
-            let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
             continue;
         };
-        let r = a.cut_top(row);
+        if i.glyph == NOTE {
+            ui.text(&i.label, rect(r.x + 11.0, r.y - 5.0, r.w - 22.0, 18.0), 12.0, 400, c.dim);
+            continue;
+        }
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
@@ -529,7 +574,7 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
         if i.glyph != NONE {
-            ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
+            ui.sign(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);

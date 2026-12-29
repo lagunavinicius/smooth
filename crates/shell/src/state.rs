@@ -121,11 +121,17 @@ pub enum Menu {
     Keyboard,
     /// What the web is searched with.
     Engine,
+    RecycleBin,
+    /// The question before a page of the settings starts over, or with About all of them.
+    Reset(Page),
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
     /// The virtual desktops.
     Desktops,
+    /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
+    Program(os::stats::Process),
+    End(os::stats::Process),
 }
 
 /// A choice for an island that can be opened by itself.
@@ -137,8 +143,16 @@ pub enum Part {
     Rest,
     /// Whether the island of the music is black or like the bar.
     Colour,
-    /// What the island of the disks tells.
+    /// How much the meters say, all of them.
+    Meters,
+    /// What the island of the disks tells, and of which.
     Disk,
+    Drive,
+    /// What the one of the graphics card tells.
+    Gpu,
+    /// What the one of the network measures, and in what it tells it.
+    Adapter,
+    Speeds,
     /// How the virtual desktops look on theirs.
     Desktops,
     /// What the island with the clock shows.
@@ -343,6 +357,7 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    EndProgram(os::stats::Process),
     Window(isize),
     ShowDesktop,
     /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
@@ -350,6 +365,7 @@ pub enum Act {
     NewDesktop,
     CloseDesktop,
     TaskView,
+    EmptyRecycleBin,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -774,7 +790,11 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    /// The load of the graphics card that is shown.
+    pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
+    /// Those to choose from, as they were when somebody last wanted to.
+    pub adapters: Vec<os::stats::Adapter>,
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
@@ -989,7 +1009,9 @@ impl State {
             keyboard_until: None,
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
             traffic: Default::default(),
+            adapters: vec![],
             top: vec![],
             notes: vec![],
             notes_denied: false,

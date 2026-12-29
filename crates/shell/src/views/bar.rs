@@ -7,7 +7,7 @@ use smooth_core::agents::Phase;
 use smooth_core::battery::{rings, Peripheral};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Count, Desks, Detail, DiskShows, Edge, Island, Marks, Percentage, Several, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, StartButton, Status, Symbol};
 use smooth_core::date::{minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr};
@@ -15,6 +15,7 @@ use smooth_core::stand;
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Cmd, Track};
+use smooth_platform::stats::{Disk, Gpu};
 use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
@@ -33,6 +34,7 @@ pub fn line(black: bool) -> (f32, f32) {
 }
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
+pub const BIN: &str = "shell:RecycleBinFolder";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -77,7 +79,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         self.sh.measure(s, size, weight, None).0
     }
     pub(super) fn icon(&mut self, glyph: char, size: f32, col: Color) {
-        self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
+        self.add(size + 2.0, |ui, r| ui.sign(glyph, r, size, col));
     }
 }
 
@@ -110,6 +112,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai | Island::Batteries if !s.detail.is_empty() => Some(s.detail.clone()),
             Island::Batteries | Island::ShowDesktop => Some(s.label.clone()),
+            // What was left out, and which number it is.
+            i if i.meter() && st.cfg.bar.meters != Meters::Full => Some(format!("{} · {}", s.label, s.detail)),
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot && st.pill(ctx.monitor) == Pill::Idle => Some(s.label.clone()),
             _ => None,
         };
@@ -140,10 +144,35 @@ pub fn main(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     })
 }
 
-/// The meters that need no new picture while what they say stays the same.
-pub fn meters(st: &State) -> [(u32, String); 3] {
+/// The meters, which need no new picture while what they say stays the same.
+pub fn meters(st: &State) -> [(u64, String); 5] {
     use super::topic::*;
-    [(MEMORY, Island::Memory), (DISKS, Island::Disk), (TRAFFIC, Island::Network)].map(|(t, i)| (t, detail(st, i, 0)))
+    [(MEMORY, Island::Memory), (CPU, Island::Cpu), (GPU, Island::Gpu), (DISKS, Island::Disk), (TRAFFIC, Island::Network)].map(|(t, i)| (t, detail(st, i, 0)))
+}
+/// Those with a curve. It moves on even then.
+pub fn curves(st: &State) -> u64 {
+    use super::topic::*;
+    match st.cfg.bar.meters {
+        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
+        Meters::Full => CPU,
+        _ => 0,
+    }
+}
+/// The letter of all drives together.
+const ALL: char = '*';
+/// What the disk island is about. Several drives are as busy as the busiest.
+pub fn disk(st: &State) -> Option<Disk> {
+    let mut all = st.cfg.bar.drives(&st.stats.disks, |d| d.letter).iter().cloned();
+    let one = all.next()?;
+    Some(all.fold(one, |a, d| Disk { letter: ALL, free: a.free + d.free, total: a.total + d.total, busy: a.busy.max(d.busy), ..a }))
+}
+/// The graphics card, and what there is to tell about it. Not every one knows its temperature.
+pub fn gpu(st: &State) -> (Option<&Gpu>, GpuShows) {
+    let g = st.stats.gpus.first();
+    (g, if g.is_some_and(|g| g.celsius.is_none()) && st.cfg.bar.gpu == GpuShows::Temperature { GpuShows::Load } else { st.cfg.bar.gpu })
+}
+pub fn celsius(v: f32) -> String {
+    format!("{v:.0} °C")
 }
 /// The downloaded file the pill tells about, in the list of what was copied.
 pub fn offered(st: &State) -> Option<u64> {
@@ -155,13 +184,23 @@ pub fn offered(st: &State) -> Option<u64> {
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
     match i {
-        Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
+        Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(part(s.mem_used, s.mem_total)), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
-        Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
-            DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
-            DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
+        Island::Gpu => match gpu(st) {
+            (None, _) => String::new(),
+            (Some(g), GpuShows::Load) => percent(g.load),
+            (Some(g), GpuShows::Memory) => format!("{}, {}", percent(part(g.used, g.total)), bytes(g.used)),
+            (Some(g), GpuShows::Temperature) => g.celsius.map(celsius).unwrap_or_default(),
+        },
+        Island::Disk => disk(st).map_or(String::new(), |d| {
+            let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
+            which
+                + &match st.cfg.bar.disk {
+                    DiskShows::Free => tr("{} free").replace("{}", &bytes(d.free)),
+                    DiskShows::Activity => tr("{} active").replace("{}", &percent(d.busy)),
+                }
         }),
-        Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        Island::Network => format!("{} {}, {} {}", tr("Download"), speed(&st.cfg.bar, s.down), tr("Upload"), speed(&st.cfg.bar, s.up)),
         Island::Batteries => {
             let one = |d: &Peripheral| [d.name.as_str(), &device_level(d), battery_state(d)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             st.device_batteries().iter().map(one).collect::<Vec<_>>().join(", ")
@@ -206,6 +245,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Music => Some((song(st)?, Act::Toggle(What::Music))),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => w("Graphics card"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Batteries => w("Device batteries"),
@@ -224,6 +264,10 @@ pub(super) fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::P
     st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
 }
 
+/// 0–1, also of nothing.
+pub fn part(used: u64, total: u64) -> f32 {
+    used as f32 / total.max(1) as f32
+}
 pub fn percent(v: f32) -> String {
     smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
@@ -249,16 +293,37 @@ pub fn limit(ai: &Ai, used: f32) -> String {
     let words = if ai.count == Count::Left { tr("{} left") } else { tr("{} used") };
     words.replace("{}", &percent(ai.shown(used / 100.0)))
 }
-pub fn speed(v: f64) -> String {
-    format!("{}{}", bytes(v as u64), tr("/s"))
+/// Bytes in a second, told in bits if that is what is wanted.
+pub fn speed(bar: &Bar, v: f64) -> String {
+    if !bar.bits {
+        return format!("{}{}", bytes(v as u64), tr("/s"));
+    }
+    // Not in steps of 1024: that is how connections are sold and Windows tells their speed.
+    let (v, unit) = match v * 8.0 {
+        v if v >= 1e9 => (v / 1e9, tr("Gbps")),
+        v if v >= 1e6 => (v / 1e6, tr("Mbps")),
+        v => (v / 1e3, tr("Kbps")),
+    };
+    let v = if v >= 100.0 || unit == tr("Kbps") { format!("{v:.0}") } else { tenths(v) };
+    format!("{v} {unit}")
+}
+/// One that is as wide as they usually get, so that the island does not change its size all the time.
+pub fn wide_speed(bar: &Bar) -> String {
+    speed(bar, if bar.bits { 11.1e6 } else { 93.1e6 })
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
     let c = f.c;
     f.add(24.0, |ui, r| {
         ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, load_color(&c, v), c.track);
-        ui.p.icon(glyph, r, 10.0, c.dim);
+        ui.sign(glyph, r, 10.0, c.dim);
     });
+}
+/// The last `n` loads.
+pub fn curve(ui: &Ui, r: Rect, loads: &std::collections::VecDeque<f32>, n: usize, width: f32) {
+    let last = loads.back().copied().unwrap_or(0.0);
+    let all: Vec<f32> = std::iter::repeat_n(0.0, n.saturating_sub(loads.len())).chain(loads.iter().skip(loads.len().saturating_sub(n)).copied()).collect();
+    ui.p.chart(r, &all, width, load_color(&ui.c, last), true);
 }
 
 pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
@@ -476,6 +541,44 @@ fn desks(f: &mut Flow, st: &State) {
     f.gap(8.0);
 }
 
+/// One number with a ring around the sign, or all by itself. Then its colour has to say when it is too much.
+fn short(f: &mut Flow, form: Meters, glyph: char, v: f32, says: &str, like: &str) {
+    let c = f.c;
+    if form == Meters::Number {
+        let w = f.wide(says, 13.0, 600).max(f.wide(like, 13.0, 600)).ceil() + 1.0;
+        return f.add(w, |ui, r| ui.center(says, r, 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text }));
+    }
+    gauge(f, v, glyph);
+    f.gap(6.0);
+    f.sized(says, like, 13.0, 600, c.text);
+}
+/// How much of some memory is taken.
+fn filled(f: &mut Flow, form: Meters, glyph: char, used: u64, total: u64) {
+    let (c, v) = (f.c, part(used, total));
+    if form != Meters::Full {
+        return short(f, form, glyph, v, &percent(v), &percent(1.0));
+    }
+    gauge(f, v, glyph);
+    f.gap(8.0);
+    f.sized(&percent(v), &percent(1.0), 13.0, 600, c.text);
+    f.gap(6.0);
+    // As wide as with a digit after the point, which is not always there.
+    const GB: u64 = 1 << 30;
+    f.sized(&bytes(used), &bytes(total / GB * GB + GB * 4 / 5), 12.5, 400, c.dim);
+}
+/// How hard something works, now and lately. `None`: nobody knows.
+fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std::collections::VecDeque<f32>) {
+    let (c, says) = (f.c, load.map_or("–".into(), percent));
+    if form != Meters::Full {
+        return short(f, form, glyph, load.unwrap_or(0.0), &says, &percent(1.0));
+    }
+    f.add(17.0, |ui, r| ui.sign(glyph, r, 15.0, c.dim));
+    f.gap(7.0);
+    f.sized(&says, &percent(1.0), 13.0, 600, c.text);
+    f.gap(8.0);
+    f.add(52.0, |ui, r| curve(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 30, 1.6));
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -595,38 +698,36 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
-    f.gap(10.0);
+    let form = if i.meter() { st.cfg.bar.meters } else { Meters::Full };
+    // A ring is as far from the round end as from the edges.
+    let (before, after) = match form {
+        Meters::Full => (10.0, 14.0),
+        Meters::Compact if i != Island::Network => (8.0, 11.0),
+        _ => (12.0, 12.0),
+    };
+    f.gap(before);
     match i {
-        Island::Memory => {
-            let s = &st.stats;
-            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
-            gauge(f, v, g::MEMORY);
-            f.gap(8.0);
-            f.sized(&percent(v), &percent(1.0), 13.0, 600, c.text);
-            f.gap(6.0);
-            // As wide as with a digit after the point, which is not always there.
-            const GB: u64 = 1 << 30;
-            f.sized(&bytes(s.mem_used), &bytes(s.mem_total / GB * GB + GB * 4 / 5), 12.5, 400, c.dim);
-        }
-        Island::Cpu => {
-            let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
-            f.gap(7.0);
-            f.sized(&percent(v), &percent(1.0), 13.0, 600, c.text);
-            f.gap(8.0);
-            f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-                while h.len() < 30 {
-                    h.insert(0, 0.0);
+        Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),
+        Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
+        Island::Gpu => match gpu(st) {
+            (Some(g), GpuShows::Memory) => filled(f, form, g::CARD, g.used, g.total),
+            (Some(Gpu { celsius: Some(t), .. }), GpuShows::Temperature) => {
+                if form != Meters::Number {
+                    f.gap(12.0 - before);
+                    f.add(17.0, |ui, r| ui.sign(g::CARD, r, 15.0, c.dim));
+                    f.gap(7.0);
                 }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
-            });
-        }
+                f.sized(&celsius(*t), &celsius(88.0), 13.0, 600, c.text);
+            }
+            (g, _) => busy(f, form, g::CARD, g.map(|g| g.load), &st.gpu),
+        },
         Island::Disk => {
-            let d = st.stats.disks.first().cloned().unwrap_or_default();
+            let d = disk(st).unwrap_or_default();
+            let v = if d.total > 0 { 1.0 - part(d.free, d.total) } else { 0.0 };
             match st.cfg.bar.disk {
+                DiskShows::Free if form != Meters::Full => short(f, form, g::DISK, v, &bytes(d.free), ""),
+                DiskShows::Activity if form != Meters::Full => short(f, form, g::DISK, d.busy, &percent(d.busy), &percent(1.0)),
                 DiskShows::Free => {
-                    let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
                     gauge(f, v, g::DISK);
                     f.gap(8.0);
                     f.text(&bytes(d.free), 13.0, 600, c.text);
@@ -640,11 +741,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             }
         }
+        // One above the other, and the one that comes in at the bottom.
+        Island::Network if form != Meters::Full => {
+            let lines = [('↑', st.stats.up, -14.5), ('↓', st.stats.down, 0.5)].map(|(way, v, y)| (way.to_string(), speed(&st.cfg.bar, v), y));
+            let w = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(f.wide(&wide_speed(&st.cfg.bar), 11.5, 400), f32::max).ceil() + 1.0;
+            f.add(13.0 + w, |ui, r| {
+                for (way, v, y) in &lines {
+                    let l = rect(r.x, r.cy() + y, r.w, 14.0);
+                    ui.text(way, l, 11.5, 600, c.accent);
+                    ui.text(v, rect(l.x + 13.0, l.y, w, l.h), 11.5, 400, c.text);
+                }
+            });
+        }
         Island::Network => {
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
                 f.text(&glyph.to_string(), 13.0, 600, c.accent);
                 f.gap(4.0);
-                f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
+                f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
             }
         }
@@ -738,7 +851,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
-    f.gap(14.0);
+    f.gap(after);
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.
@@ -884,6 +997,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+        });
+    }
+    if st.cfg.bar.recycle_bin {
+        f.add(SLOT, |ui, r| {
+            ui.p.icon(g::DELETE, r, 18.0, c.dim);
+            let s = ui.spot(r.center(38.0, 34.0), tr("Recycle Bin"), 11.0, Act::Url(BIN.into()));
+            s.alt = Act::Open(What::Menu(Menu::RecycleBin));
+            s.tip = st.cfg.bar.labels.then(|| tr("Recycle Bin").into());
         });
     }
     f.gap(5.0);
@@ -1526,6 +1647,70 @@ mod tests {
         let now = meters(&st);
         assert_ne!(now[0], was[0]);
         assert_eq!(now[1..], was[1..]);
+    }
+
+    #[test]
+    fn the_disk_island_is_about_the_drive_that_was_chosen() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        let one = |letter, free: u64, busy| Disk { letter, free: free << 30, total: 500 << 30, busy, ..Default::default() };
+        st.stats.disks = vec![one('A', 4, 0.5), one('D', 60, 0.25)];
+        let mut says = |drive: &str| {
+            st.cfg.bar.drive = drive.into();
+            DiskShows::ALL.iter().map(|shows| (st.cfg.bar.disk = *shows, detail(&st, Island::Disk, 0)).1).collect::<Vec<_>>()
+        };
+        assert_eq!(says(""), ["A: 4 GB free", "A: 50% active"]);
+        assert_eq!(says("D"), ["D: 60 GB free", "D: 25% active"]);
+        assert_eq!(says("all"), ["64 GB free", "50% active"]);
+    }
+
+    #[test]
+    fn a_connection_in_bits_is_what_it_was_sold_as() {
+        use smooth_core::config::Bar;
+        let says = |bits| {
+            let bar = Bar { bits, ..Default::default() };
+            [0.0, 9e4, 1.4e6, 125e6 / 8.0, 312.5e6].map(|v| super::speed(&bar, v))
+        };
+        assert_eq!(says(false), ["0 KB/s", "88 KB/s", "1.3 MB/s", "14.9 MB/s", "298 MB/s"]);
+        assert_eq!(says(true), ["0 Kbps", "720 Kbps", "11.2 Mbps", "125 Mbps", "2.5 Gbps"]);
+        assert_eq!([false, true].map(|bits| super::wide_speed(&Bar { bits, ..Default::default() })), ["88.8 MB/s", "88.8 Mbps"]);
+    }
+
+    #[test]
+    fn the_recycle_bin_stays_when_the_apps_are_many() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.recycle_bin = true;
+        st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
+        let mut ctx = Ctx { apps: 0, monitor: 1, w: 900.0, h: 600.0 };
+        let all = crate::layout::islands(&st, &sh, &mut ctx, None);
+        assert!((4..40).contains(&ctx.apps) && all.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= ctx.w), "{} in {all:?}", ctx.apps);
+        let wide = size(&st, &sh, ctx, Island::Apps).0;
+        st.cfg.bar.recycle_bin = false;
+        assert_eq!(wide - size(&st, &sh, ctx, Island::Apps).0, SLOT);
+    }
+
+    #[test]
+    fn less_to_say_takes_less_room() {
+        use super::*;
+        use smooth_core::config::GpuShows;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        st.stats.gpus = vec![Gpu { celsius: Some(50.0), total: 8 << 30, ..Default::default() }];
+        for shows in GpuShows::ALL {
+            st.cfg.bar.gpu = *shows;
+            for i in Island::ALL.iter().copied().filter(|i| i.meter()) {
+                let mut width = |form| {
+                    st.cfg.bar.meters = form;
+                    size(&st, &sh, ctx, i).0
+                };
+                let [full, compact, number] = [Meters::Full, Meters::Compact, Meters::Number].map(&mut width);
+                assert!(compact < full || *shows == GpuShows::Temperature && i == Island::Gpu, "{i:?} {compact} {full}");
+                assert!(number < compact || i == Island::Network, "{i:?} {number} {compact}");
+            }
+        }
     }
 
     #[test]

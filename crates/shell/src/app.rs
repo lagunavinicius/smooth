@@ -1,7 +1,7 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
-use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
+use crate::jobs::{self, Link, Loader, Msg};
 use crate::layout;
 use crate::lyrics::{Step, Words};
 use crate::overlay::{belongs_to, floats, in_the_middle, orphaned, stand, Known, Overlay, Panel, Scene, Shown, Side, Slot};
@@ -15,7 +15,7 @@ use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -28,7 +28,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, wins};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -205,7 +205,7 @@ pub struct Services {
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub batteries: Sender<os::peripherals::Cmd>,
-    pub stats: Sender<StatsAsk>,
+    pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub loader: Loader,
 }
@@ -239,7 +239,7 @@ pub struct App {
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
-    pub dirty: u32,
+    pub dirty: u64,
     /// How many times something of the network was switched on or off.
     pub switched: u32,
     /// Whether the audio thread keeps an eye on the microphones.
@@ -659,6 +659,9 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
+            if self.renew_tip() {
+                self.refresh(topic::VIEW);
+            }
         }
         if self.peeked.is_some_and(|h| !self.looks_at(h)) {
             self.end_peek();
@@ -682,7 +685,7 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
-    fn refresh(&mut self, dirty: u32) {
+    fn refresh(&mut self, dirty: u64) {
         let was = self.st.lyrics.beside && self.panel() == Some(&What::Music);
         self.st.lyrics.beside = crate::lyrics::beside(was, &self.st.words());
         let mut failed = false;
@@ -767,15 +770,16 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let on_bar = Island::ALL.iter().any(|i| measured(*i) && self.seen(*i));
-        if let Some(ms) = measure_every(on_bar, widget.is_some_and(measured), self.game, self.looks) {
+        let on_bar = Island::ALL.iter().any(|i| i.meter() && self.seen(*i));
+        if let Some(ms) = measure_every(on_bar, widget.is_some_and(Island::meter), self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
         } else {
             self.cancel(Tick::Stats);
-            self.looks = 0;
+            if std::mem::take(&mut self.looks) > 0 {
+                let _ = self.to.stats.send(None);
+            }
         }
         let ring = self.st.cfg.status.devices && self.out(Island::Status);
         let batteries = self.seen(Island::Batteries) || ring;
@@ -917,17 +921,23 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let disk_bar = self.seen(Island::Disk);
-                let ask = StatsAsk {
-                    disks: widget == Some(Island::Disk) || disk_bar,
-                    disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
+                let (disk, gpu) = (self.seen(Island::Disk), self.seen(Island::Gpu));
+                let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
+                let ask = stats::Ask {
+                    disks: disks || disk,
+                    disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
+                    adapter: self.st.cfg.bar.adapter.clone(),
+                    gpu: card || gpu,
+                    celsius: card || gpu && self.st.cfg.bar.gpu == GpuShows::Temperature,
                     top: match widget {
-                        Some(Island::Memory) => Some(true),
-                        Some(Island::Cpu) => Some(false),
+                        Some(Island::Memory) => Some(stats::By::Memory),
+                        Some(Island::Cpu) => Some(stats::By::Cpu),
+                        Some(Island::Gpu) => Some(stats::By::Gpu),
                         _ => None,
-                    },
+                    }
+                    .map(|by| (by, self.st.wins.iter().map(|w| w.pid).collect())),
                 };
-                let _ = self.to.stats.send(ask);
+                let _ = self.to.stats.send(Some(ask));
             }
             Tick::Song => {
                 let t = self.next_track.take();
@@ -1682,8 +1692,14 @@ impl App {
                 let was = views::bar::meters(st);
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
-                while st.cpu.len() > 60 {
-                    st.cpu.pop_front();
+                match s.gpus.first() {
+                    Some(g) => st.gpu.push_back(g.load),
+                    None => st.gpu.clear(),
+                }
+                for load in [&mut st.cpu, &mut st.gpu] {
+                    while load.len() > 60 {
+                        load.pop_front();
+                    }
                 }
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
@@ -1692,11 +1708,11 @@ impl App {
                 if let Some(t) = top {
                     st.top = t;
                 }
-                // The curve of the processor always moves on, and a panel shows more than the bar.
+                // A curve always moves on, and a panel shows more than the bar.
                 self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
                     topic::STATS
                 } else {
-                    views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(topic::CPU, |all, (m, _)| all | m.0)
+                    views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
                 };
             }
             Msg::Copied(c) => self.copied(c),
@@ -1852,7 +1868,6 @@ impl App {
             Msg::Updated(Ok(())) => {
                 st.update.stage = Stage::Ready;
                 self.dirty |= topic::UPDATE;
-                self.keep_timer();
                 self.quit();
             }
             Msg::Updated(Err(e)) => {
@@ -1902,6 +1917,7 @@ impl App {
                 self.say(tr("The settings are loaded"), if left { tr("Without what lies on other computers") } else { "" });
             }
             Msg::Picked(p) => self.picked(p),
+            Msg::Recycled(what) => self.say(tr("Moved to the Recycle Bin"), &what),
         }
     }
 
@@ -2784,7 +2800,7 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
+            What::Widget(i) if i.meter() => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
@@ -2900,8 +2916,10 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.show_focus(None);
-        if what == What::Menu(Menu::Power) {
-            self.st.can_hibernate = util::session::can_hibernate();
+        match what {
+            What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
+            What::Menu(Menu::Part(_, Part::Adapter)) => self.st.adapters = stats::adapters(),
+            _ => {}
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
@@ -3226,7 +3244,6 @@ impl App {
         let kept = file("timer.json");
         if kept.exists() {
             let t: KeptTimer = store::load(&kept);
-            let _ = std::fs::remove_file(kept);
             if let Some(ms) = t.now(util::now()) {
                 let left = Duration::from_millis(ms as u64);
                 let mut timer = Timer { total: t.total, ends: Instant::now(), paused: Some(left), focus: t.focus };
@@ -3234,6 +3251,8 @@ impl App {
                     timer.go_on();
                 }
                 self.st.timer = Some(timer);
+            } else {
+                let _ = std::fs::remove_file(kept);
             }
         }
         let was = self.memory.clone();
@@ -3304,11 +3323,16 @@ impl App {
             self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
-    /// A timer goes on in the next copy.
-    fn keep_timer(&self) {
+    /// Written down at once, so that it goes on after an update, a restart of Windows or a crash.
+    pub fn timer_changed(&mut self) {
+        self.cancel(Tick::Second);
+        self.dirty |= topic::TIMER;
+        let kept = file("timer.json");
         if let Some(t) = &self.st.timer {
             let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
-            let _ = store::save(&file("timer.json"), &t);
+            let _ = store::save(&kept, &t);
+        } else {
+            let _ = std::fs::remove_file(kept);
         }
     }
 
@@ -3355,7 +3379,7 @@ impl App {
             self.st.tab = Tab::Notes;
         }
         self.say_long(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &body, To::Timer(t.focus));
-        self.dirty |= topic::TIMER;
+        self.timer_changed();
     }
 
     // Settings and files.
@@ -3503,7 +3527,13 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if now.bar.zone(Island::Disk).is_some() && (was.bar.zone(Island::Disk).is_none() || was.bar.disk != now.bar.disk) {
+        if was.bar.adapter != now.bar.adapter {
+            self.st.traffic.clear();
+            self.later(Tick::Stats, 0);
+        }
+        let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu));
+        if [Island::Disk, Island::Gpu].into_iter().any(|i| shows(&now, i).is_some() && shows(&now, i) != shows(&was, i)) {
+            self.looks = 0;
             self.later(Tick::Stats, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {

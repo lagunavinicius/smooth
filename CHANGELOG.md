@@ -136,6 +136,16 @@ Not released yet. This is what is in so far; more is on its way.
 - The typeface is picked from a list of those installed.
 - White is among the accent colours.
 - Live glass on Windows 10, from version 2004 on.
+- An island for the graphics card, whoever made it: its load with a small curve, its video memory or its temperature. The panel shows the
+  model, all three, and which apps use it most. With two cards it shows the one that is busier. (Settings → Islands, off)
+- Choose how much memory, processor, graphics card, disks and network show on the bar: everything, a compact form, or only the number.
+- Choose which drive the disk island is about, or all of them together.
+- Choose which network adapter the network island measures, and see speeds in Mbps instead of MB/s.
+- End a program from the lists in the panels of memory, processor and graphics card: click it, choose "End task" and confirm. The same menu
+  shows it in its folder.
+- A button in the panels of memory, processor, graphics card, disks and network opens the Task Manager.
+- A recycle bin at the end of the apps: click to open it, drop files on it, empty it from its menu. (Settings → Apps and windows, off)
+- A page of the settings, or all of them, can be put back to how they were at first. What you pinned, hid or named stays.
 
 ### Better
 
@@ -206,6 +216,10 @@ Not released yet. This is what is in so far; more is on its way.
   Windows.
 - The settings say why the glass is solid when transparency is switched off in Windows.
 - Buttons with nothing but an icon say what they do when you point at them.
+- The lists of the hungriest programs count the helpers of an app to that app, so a browser is one line with all it really uses. Programs
+  Windows keeps closed to others, such as the virus scanner, are counted now too.
+- The panel of the processor tells how long Windows has been running.
+- The GitHub panel shows what you did in the last 7 and the last 30 days.
 
 ### Fixed
 
@@ -271,6 +285,9 @@ Not released yet. This is what is in so far; more is on its way.
 - A second click on the button that opened Start or a panel closes it, also when the panel has grown over that button.
 - An app that is hidden from the bar shows again when you pin it from Start or the search.
 - File Explorer can be pinned and started also where Windows leaves it out of its list of apps.
+- On versions of Windows before 24H2 the load of the processor was a few percent below what the Task Manager shows.
+- A timer goes on after you sign out, restart Windows or Smooth ends in another way.
+- The words next to the pointer follow what they tell about, such as the speed in the tray icon of a VPN.
 
 ## 0.6.0
 

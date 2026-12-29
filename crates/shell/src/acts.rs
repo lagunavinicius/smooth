@@ -14,7 +14,7 @@ use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{feeds, quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -55,6 +55,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProcess(_)
             | Act::StashPin(_)
             | Act::StashDelete(_)
+            | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Only(_)
             | Act::RestartExplorer
@@ -272,6 +273,12 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::EndProgram(p) => {
+                if !stats::end(&p) {
+                    self.say(tr("Windows did not allow it"), &self.st.app_name(&p.exe));
+                }
+                self.later(Tick::Stats, 200);
+            }
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
@@ -282,6 +289,11 @@ impl App {
             Act::NewDesktop => self.at_desks(desks::add),
             Act::CloseDesktop => self.at_desks(desks::close),
             Act::TaskView => self.at_desks(desks::task_view),
+            Act::EmptyRecycleBin => {
+                self.expect();
+                self.close(false);
+                util::thread("empty bin", util::empty_recycle_bin);
+            }
             Act::CloseWindow(h) => self.close_window(h),
 
             Act::Media(c) => {
@@ -310,13 +322,11 @@ impl App {
                         t.paused = Some(t.left());
                     }
                 }
-                self.cancel(Tick::Second);
-                self.dirty |= topic::TIMER;
+                self.timer_changed();
             }
             Act::TimerStop => {
                 self.st.timer = None;
-                self.cancel(Tick::Second);
-                self.dirty |= topic::TIMER;
+                self.timer_changed();
             }
 
             Act::Join(link) => {
@@ -824,8 +834,7 @@ impl App {
     }
     fn timer(&mut self, t: Timer) {
         self.st.timer = Some(t);
-        self.cancel(Tick::Second);
-        self.dirty |= topic::TIMER;
+        self.timer_changed();
         if self.panel() == Some(&What::Start) {
             self.close(true);
         }

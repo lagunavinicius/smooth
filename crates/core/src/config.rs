@@ -103,6 +103,14 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(
+    /// What the island of the graphics card tells.
+    GpuShows { Load, Memory, Temperature }
+);
+choice!(
+    /// How much the meters say: all, a ring with one number, or only the number.
+    Meters { Full, Compact, Number }
+);
+choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
     /// the bar until there is something to say.
     AtRest { Greeting, Date, Weather, Words, Dot, Nothing }
@@ -204,6 +212,7 @@ pub enum Island {
     Apps,
     Memory,
     Cpu,
+    Gpu,
     Disk,
     Network,
     Batteries,
@@ -225,6 +234,7 @@ impl Island {
         Island::Apps,
         Island::Memory,
         Island::Cpu,
+        Island::Gpu,
         Island::Disk,
         Island::Network,
         Island::Batteries,
@@ -237,6 +247,10 @@ impl Island {
         Island::ShowDesktop,
         Island::Music,
     ];
+    /// Those that measure the computer.
+    pub fn meter(self) -> bool {
+        matches!(self, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network)
+    }
     /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -493,6 +507,8 @@ pub struct Bar {
     pub hop: bool,
     /// Icons that are full squares, such as those of many games, get round corners.
     pub round_icons: bool,
+    /// Behind the apps.
+    pub recycle_bin: bool,
     pub middle_click_closes: bool,
     pub several: Several,
     pub wheel: Wheel,
@@ -509,9 +525,17 @@ pub struct Bar {
     pub previews: Previews,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
+    pub meters: Meters,
     pub disk: DiskShows,
+    /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
+    pub drive: String,
+    /// The id of the network adapter to measure. Empty is the one that leads to the internet.
+    pub adapter: String,
+    /// Speeds as those who sell connections tell them, in bits.
+    pub bits: bool,
     pub desktops: Desks,
     pub scrolling: Scrolling,
+    pub gpu: GpuShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -546,6 +570,16 @@ pub struct OnScreen {
 }
 
 impl Bar {
+    pub const ALL_DRIVES: &'static str = "all";
+    /// The drives the disk island is about. One that is not there may come back; until then it is the first.
+    pub fn drives<'a, T>(&self, all: &'a [T], letter: impl Fn(&T) -> char) -> &'a [T] {
+        let one = |d: &T| self.drive.len() == 1 && self.drive.starts_with(letter(d));
+        match all.iter().find(|d| one(d)) {
+            Some(d) => std::slice::from_ref(d),
+            None if self.drive == Self::ALL_DRIVES => all,
+            None => &all[..all.len().min(1)],
+        }
+    }
     /// Which of the screens have a bar, by their place in the list; the main one comes first in it. There is always a
     /// bar, for without any nobody could get to the settings, and which screens are connected changes.
     pub fn bars(&self, all: &[&str]) -> Vec<usize> {
@@ -1193,6 +1227,7 @@ impl Default for Bar {
             growth: Bar::GROWTH,
             hop: true,
             round_icons: false,
+            recycle_bin: false,
             middle_click_closes: false,
             several: Several::Next,
             wheel: Wheel::Nothing,
@@ -1204,9 +1239,14 @@ impl Default for Bar {
             badges: true,
             previews: Previews::Always,
             peek: false,
+            meters: Meters::Full,
             disk: DiskShows::Free,
+            drive: String::new(),
+            adapter: String::new(),
+            bits: false,
             desktops: Desks::Dots,
             scrolling: Scrolling::Volume,
+            gpu: GpuShows::Load,
             pins: None,
             hidden_apps: vec![],
             always_show: vec![],
@@ -1484,6 +1524,28 @@ impl Config {
         }
         Some(Config::parse(&t.to_string()))
     }
+    /// The same with these keys as they are at first. They are written like `bar.hide`, or like `bar.rest.cpu`.
+    pub fn reset(&self, keys: &[impl AsRef<str>]) -> Config {
+        let (Ok(mut t), Ok(first)) = (toml::Table::try_from(self), toml::Table::try_from(Config::default())) else { return self.clone() };
+        for (section, key) in keys.iter().filter_map(|k| k.as_ref().split_once('.')) {
+            let Some(part) = t.get_mut(section).and_then(|s| s.as_table_mut()) else { continue };
+            // What each island has of its own, like `bar.rest.cpu`, has nothing to begin with.
+            if let Some((all, one)) = key.split_once('.') {
+                part.get_mut(all).and_then(|s| s.as_table_mut()).map(|s| s.remove(one));
+                continue;
+            }
+            match first.get(section).and_then(|s| s.get(key)) {
+                Some(v) => part.insert(key.into(), v.clone()),
+                None => part.remove(key),
+            };
+        }
+        let mut c = Config::parse(&t.to_string());
+        if keys.iter().any(|k| k.as_ref() == "bar.order") && c.bar.has_tray() {
+            // What is pinned stays, and has to be somewhere.
+            c.bar.place_tray();
+        }
+        c
+    }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
         if t.parse::<toml::Table>().is_err() {
@@ -1555,6 +1617,19 @@ mod tests {
         assert_eq!(mine.clone().taken(&mine), (mine.clone(), false));
     }
     #[test]
+    fn a_reset_touches_only_what_it_names() {
+        let mut c = Config::default();
+        c.bar.pins = Some(vec!["a".into()]);
+        c.bar.tray_pins = vec!["vpn".into()];
+        (c.bar.hide, c.bar.icon_size, c.look.tint) = (Hide::Always, 30.0, 0.9);
+        let new = c.reset(&["bar.hide", "look.tint"]);
+        assert_eq!(new, Config { look: Look { tint: Look::default().tint, ..c.look.clone() }, bar: Bar { hide: Bar::default().hide, ..c.bar.clone() }, ..c.clone() });
+        assert_eq!(c.reset(&["bar.pins", "bar.none", "none.at_all"]).bar.pins, None);
+        c.bar.rest = [(Island::Cpu, Rest::Detail), (Island::Pill, Rest::Full)].into();
+        assert_eq!(c.reset(&["bar.rest.cpu", "bar.rest.disk"]).bar.rest, [(Island::Pill, Rest::Full)].into());
+        assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Middle)));
+    }
+    #[test]
     fn timers_of_ones_own_stay_sensible() {
         let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");
         assert_eq!((c.home.break_minutes, c.home.timers, c.home.focus_minutes), (60, [1, 45], 25));
@@ -1584,6 +1659,15 @@ mod tests {
         q.toggle(Focus);
         q.toggle(Cast);
         assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
+    }
+    #[test]
+    fn a_drive_that_is_gone_can_come_back() {
+        let shown = |bar: &str, all: &'static str| {
+            let bar = Config::parse(&format!("[bar]\ndrive = '{bar}'")).bar;
+            bar.drives(&all.chars().collect::<Vec<_>>(), |d| *d).iter().collect::<String>()
+        };
+        assert_eq!([shown("", "ACD"), shown("D", "ACD"), shown("all", "ACD")], ["A", "D", "ACD"]);
+        assert_eq!([shown("X", "ACD"), shown("Data", "CD"), shown("D", ""), shown("", "")], ["A", "C", "", ""]);
     }
     #[test]
     fn a_program_stands_in_for_one_of_windows() {

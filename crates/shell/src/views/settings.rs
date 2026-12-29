@@ -276,7 +276,7 @@ impl List<'_, '_, '_> {
         let mut q = r.inset(ROW_PAD, 0.0);
         self.ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.dim);
         q.cut_right(12.0);
-        self.ui.p.icon(island::glyph(i), q.cut_left(18.0), 16.0, if on { c.accent } else { c.faint });
+        self.ui.sign(island::glyph(i), q.cut_left(18.0), 16.0, if on { c.accent } else { c.faint });
         q.cut_left(13.0);
         let color = match (warn, on) {
             (true, _) => c.warn,
@@ -296,8 +296,10 @@ impl List<'_, '_, '_> {
             }
             Row::Switch { title, sub, on, act, .. } => self.switch(&title, sub, on, act),
             Row::Head(s) => self.section(s),
+            // The same choice is on the page of each meter. Once is enough to find it.
+            Row::Pick { part: Part::Meters, .. } if self.find.is_some() && i != Island::Memory => {}
             // Four of them side by side would not fit in every language.
-            Row::Pick { part: part @ (Part::Rest | Part::Date | Part::AtRest), sub, items } => {
+            Row::Pick { part: part @ (Part::Rest | Part::Date | Part::AtRest | Part::Drive | Part::Adapter), sub, items } => {
                 let label = items.iter().find(|x| x.1).map_or("", |x| &x.0);
                 let widest = items.iter().map(|x| self.ui.p.measure(&x.0, 13.0, 600)).fold(0.0, f32::max);
                 self.select(island::part_name(part), &sub, label, widest, Menu::Part(i, part));
@@ -364,6 +366,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
+        Island::Gpu => tr("Graphics card"),
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Batteries => tr("Device batteries"),
@@ -376,7 +379,166 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
+/// The keys whose settings are on a page.
+fn keys_of(p: Page) -> &'static [&'static str] {
+    match p {
+        Page::General => &[
+            "general.language",
+            "general.size",
+            "general.clock",
+            "general.week_starts_monday",
+            "general.replace_taskbar",
+            "games.step_aside",
+            "tools.task_manager",
+            "tools.file_manager",
+            "tools.settings",
+        ],
+        Page::Look => &[
+            "look.theme",
+            "look.glass",
+            "look.tint",
+            "look.shadows",
+            "look.corners",
+            "look.border",
+            "look.accent",
+            "look.font",
+            "look.animations",
+            "look.style",
+            "look.speed",
+            "look.marquee",
+            "look.saving",
+            "look.album_colour",
+        ],
+        Page::Bar => &[
+            "bar.edge",
+            "bar.all_screens",
+            "bar.screens",
+            "bar.floating_panels",
+            "bar.hide",
+            "bar.edge_glow",
+            "bar.line",
+            "bar.reserve_space",
+            "bar.distance",
+            "bar.backing",
+            "bar.finish",
+            "bar.locked",
+            "bar.scrolling",
+        ],
+        Page::Islands => &["bar.order", "bar.left", "bar.right", "bar.music_top", "bar.rest", "bar.meters"],
+        Page::Island(Island::Disk) => &["bar.disk", "bar.drive"],
+        Page::Island(Island::Network) => &["bar.adapter", "bar.bits"],
+        Page::Island(Island::Gpu) => &["bar.gpu"],
+        Page::Island(Island::Desktops) => &["bar.desktops"],
+        Page::Island(Island::Tray) => &["bar.tray_arrow"],
+        Page::Island(Island::Music) => &["bar.music_color", "bar.lyrics"],
+        Page::Island(Island::Status) => {
+            &["status.seconds", "status.date", "status.two_lines", "status.calendar", "status.hidden", "status.battery_percent", "status.devices", "status.keyboard", "status.keyboard_pill"]
+        }
+        Page::Island(Island::Pill) => &["pill.at_rest", "pill.brightness", "pill.changes", "pill.music", "pill.keys", "pill.progress", "pill.player", "pill.lyrics", "home.new_songs"],
+        Page::Island(_) => &[],
+        Page::Apps => &[
+            "bar.apps_on",
+            "bar.icon_size",
+            "bar.magnify",
+            "bar.growth",
+            "bar.hop",
+            "bar.round_icons",
+            "bar.recycle_bin",
+            "bar.middle_click_closes",
+            "bar.several",
+            "bar.wheel",
+            "bar.marks",
+            "bar.recent",
+            "bar.titles",
+            "bar.labels",
+            "bar.jumps",
+            "bar.badges",
+            "bar.previews",
+            "bar.peek",
+            "switcher.place",
+            "switcher.by_click",
+            "switcher.this_screen",
+        ],
+        Page::Home => &[
+            "home.media",
+            "home.timer",
+            "home.stash",
+            "home.todo",
+            "home.notifications",
+            "home.calendar",
+            "home.focus_minutes",
+            "home.break_minutes",
+            "home.timers",
+            "home.remind_minutes",
+            "home.ring",
+        ],
+        Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime"],
+        Page::Search => &[
+            "search.engine",
+            "search.files",
+            "search.everything",
+            "search.windows_start",
+            "search.start_at",
+            "search.start_size",
+            "search.pinned",
+            "search.recent",
+            "search.places",
+            "search.all_apps",
+            "search.apps_as",
+            "search.folders",
+            "bar.start_button",
+        ],
+        Page::Alerts => &[
+            "alerts.do_not_disturb",
+            "alerts.quiet_shared",
+            "alerts.in_pill",
+            "alerts.card",
+            "alerts.only_ours",
+            "alerts.flashing",
+            "alerts.screen",
+            "alerts.codes",
+            "alerts.over_full",
+            "alerts.seconds",
+            "alerts.agents",
+            "alerts.shots",
+            "alerts.downloads",
+        ],
+        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.number", "ai.count", "ai.detail", "ai.warn"],
+        Page::Feeds => &["weather.units", "weather.air"],
+        Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
+        Page::About => &["general.updates"],
+    }
+}
+/// What starts over with a page and what that is called. With About it is everything that is on a page.
+pub fn reset(p: Page) -> (&'static str, Vec<String>) {
+    let mut keys: Vec<String> = match p {
+        Page::About => Page::every().flat_map(keys_of).map(|k| k.to_string()).collect(),
+        p => keys_of(p).iter().map(|k| k.to_string()).collect(),
+    };
+    // What each has of its own is part of what the page of all of them starts over with.
+    if let Some(i) = Island::ALL.iter().copied().find(|i| Page::of(*i) == p) {
+        let name = serde_json::to_value(i).unwrap_or_default();
+        keys.push(format!("bar.rest.{}", name.as_str().unwrap_or_default()));
+        if i.meter() {
+            keys.push("bar.meters".into());
+        }
+    }
+    (if p == Page::About { tr("Reset all settings") } else { tr("Reset this page") }, keys)
+}
+
 fn rows(l: &mut List, p: Page) {
+    page_rows(l, p);
+    let (what, keys) = reset(p);
+    let cfg = &l.ui.st.cfg;
+    // While something is looked for this is done for every page, and then only what is found is worth the time. One of each
+    // island would be too many there.
+    if if l.find.is_some() { !matches!(p, Page::Island(_)) } else { cfg.reset(&keys) != *cfg } {
+        l.a.cut_top(8.0);
+        l.button(what, tr("What you pinned, hid or named stays"), tr("Reset"), Act::Open(What::Menu(Menu::Reset(p))));
+    }
+}
+fn page_rows(l: &mut List, p: Page) {
     match p {
         Page::General => general(l),
         Page::Look => look(l),
@@ -1074,6 +1236,50 @@ mod tests {
         for h in [1080.0, 768.0, 617.0, 512.0] {
             let nav = crate::views::size(&state(), &sh, Ctx { apps: 0, monitor: 0, w: 1366.0, h }, &What::Settings(Page::General)).1 - 28.0 - 92.0;
             assert!((nav / Page::ALL.len() as f32) > sh.measure("Ag", 13.0, 600, None).1, "{h}");
+        }
+    }
+    #[test]
+    fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
+        // What people have put together themselves, or what is not on a page at all.
+        let stays = [
+            "general.name",
+            "general.welcomed",
+            "games.exes",
+            "bar.pins",
+            "bar.start_pins",
+            "bar.hidden_apps",
+            "bar.always_show",
+            "bar.icons",
+            "bar.profiles",
+            "bar.tray_pins",
+            "bar.tray_order",
+            "bar.tray_hidden",
+            "pill.words",
+            "pill.quiet",
+            "search.own",
+            "search.hidden",
+            "alerts.muted",
+            "weather.town",
+            "feeds.github",
+            "feeds.calendars",
+            "ai.sources",
+            "ai.accounts",
+        ];
+        let on_pages = reset(Page::About).1;
+        let mut all: Vec<&str> = on_pages.iter().map(|k| k.as_str()).chain(stays).collect();
+        all.sort();
+        assert!(all.windows(2).all(|w| w[0] != w[1]), "twice: {all:?}");
+        let first = serde_json::to_value(Config::default()).unwrap();
+        for (section, keys) in first.as_object().unwrap() {
+            for key in keys.as_object().unwrap().keys() {
+                let name = format!("{section}.{key}");
+                assert!(all.contains(&name.as_str()), "{name} is on no page, see keys_of");
+            }
+        }
+        // A key that was renamed would not be reset any more.
+        for name in &on_pages {
+            let (section, key) = name.split_once('.').unwrap();
+            assert!(!first[section][key].is_null(), "{name}");
         }
     }
 }
