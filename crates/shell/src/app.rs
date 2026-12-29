@@ -331,6 +331,11 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
 
+/// The names of the apps that share a program with others, for `tasks::match_window`.
+fn shared(apps: &[os::apps::App]) -> Vec<&str> {
+    apps.iter().map(|a| if a.shared { a.name.as_str() } else { "" }).collect()
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
@@ -673,7 +678,8 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        // Also during a game: a screen that it covers shows no wave, and the others are still looked at.
+        let dance = self.visible && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
@@ -1290,12 +1296,15 @@ impl App {
                 if st.apps == v {
                     return;
                 }
-                let gone: Vec<String> = st.apps.iter().map(|a| a.id.clone()).filter(|id| !v.iter().any(|a| a.id == *id)).collect();
-                if !gone.is_empty() {
-                    let mut icons = st.icons.borrow_mut();
-                    for id in &gone {
-                        icons.remove(id);
-                    }
+                let gone = st.apps.iter().filter(|a| !v.iter().any(|b| b.id == a.id));
+                // Before Windows knew a new app there was at best the icon of its window to be had. The first list
+                // is no news, though: only what could not be found comes again.
+                let first = st.apps.is_empty();
+                let new = v.iter().filter(|a| !st.apps.iter().any(|b| b.id == a.id));
+                let new = new.filter(|a| !first || matches!(st.icons.borrow().get(&a.id), Some(None)));
+                let other: Vec<String> = gone.chain(new).map(|a| a.id.clone()).collect();
+                if !other.is_empty() {
+                    st.icons.borrow_mut().retain(|k, _| !other.contains(k));
                     self.dirty |= topic::ICONS;
                 }
                 st.apps = v;
@@ -1474,13 +1483,12 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        let was_dark = self.st.pal.dark;
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
         self.st.black = Palette::new(true, accent, cfg.look.tint);
-        if was_dark != dark && !self.st.tray.is_empty() {
-            self.rebuild_tray_bitmaps();
-            self.dirty |= topic::TRAY;
+        if crate::icons::LIGHT.swap(!dark, Relaxed) == dark {
+            self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
+        self.tray_pictures();
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1681,7 +1689,8 @@ impl App {
     fn mend_pins(&mut self) {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
+        let shared = shared(&st.apps);
+        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps, &shared);
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
         st.taskbar_pins = mend(&st.taskbar_pins);
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
@@ -1692,22 +1701,24 @@ impl App {
         let list = self.lister.list();
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let shared = shared(&st.apps);
+        let pins = st.pins().to_vec();
         let mut owner = HashMap::new();
         for w in &list {
+            let was = st.owner.get(&w.hwnd).map_or("", |o| o);
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
-            let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
-            let id = own.or_else(app).unwrap_or_else(|| {
-                // A pinned program that is not in the app list goes by its path.
-                if !w.exe.is_empty() {
-                    w.exe.clone()
-                } else {
-                    w.aumid.clone()
-                }
+            let id = own.unwrap_or_else(|| {
+                let app = match smooth_core::tasks::match_window(&w.aumid, &w.exe, &w.title, was, &apps, &shared) {
+                    Some(i) => apps[i].0,
+                    // A pinned program that is not in the app list goes by its path.
+                    None if !w.exe.is_empty() => &w.exe,
+                    None => &w.aumid,
+                };
+                smooth_core::tasks::pinned_as(app, &pins, &st.shortcuts).to_string()
             });
             owner.insert(w.hwnd, id);
         }
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
-        let pins = st.pins().to_vec();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
             // of one's own is in the settings.
@@ -1745,6 +1756,13 @@ impl App {
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
+        }
+        // Nor is there anything left when all apps have room on the bar again.
+        if self.panel() == Some(&What::Widget(Island::Apps)) {
+            let sh = &self.gfx.shared;
+            if self.screens.iter().any(|s| s.m.id == self.st.monitor && !crate::layout::more_apps(&self.st, sh, s.ctx)) {
+                self.close(!self.soft);
+            }
         }
         if let Some(p) = &self.passing {
             if let Some(h) = started(&self.st.wins, &p.known, wins::waiting_prompt) {
@@ -2375,19 +2393,18 @@ impl App {
         }
     }
 
-    fn rebuild_tray_bitmaps(&self) {
-        let dark = self.st.pal.dark;
+    /// Programs draw them for the taskbar of Windows, and some only in black or only in white.
+    fn tray_pictures(&self) {
         let mut icons = self.st.icons.borrow_mut();
         icons.retain(|k, _| !k.starts_with("tray:"));
         for (i, t) in self.st.tray.iter().enumerate() {
             let b = t.image.as_ref().map(|p| {
-                let p = os::image::adapt_tray_contrast(p, dark);
-                Bitmap::new(p.w, p.h, p.bgra)
+                let lit = if self.st.pal.dark { os::image::for_dark(p) } else { os::image::for_light(p) };
+                Bitmap::new(p.w, p.h, lit.map_or_else(|| p.bgra.clone(), |l| l.bgra))
             });
             icons.insert(format!("tray:{i}"), b);
         }
     }
-
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(mut v) => {
@@ -2397,7 +2414,7 @@ impl App {
                     i.tip = self.st.app_name(&id);
                 }
                 self.st.tray = v;
-                self.rebuild_tray_bitmaps();
+                self.tray_pictures();
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Balloon { hwnd, title, body, icon } => {

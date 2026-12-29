@@ -87,42 +87,55 @@ pub fn draw(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn minimized_windows_have_a_picture_too() {
+    /// Draw the windows given as (window, app, minimized), and say which have a live picture and
+    /// whether anything is painted in the middle of it.
+    fn drawn(st: &mut State, windows: &[(isize, &str, bool)]) -> Vec<(isize, bool)> {
         use windows::Win32::System::WinRT::*;
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        let mut st = State::new(Default::default(), look);
-        for (hwnd, minimized) in [(1, false), (2, true)] {
-            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 0 });
+        for &(hwnd, id, minimized) in windows {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized, monitor: 0 });
+            st.owner.insert(hwnd, id.into());
             st.switch.push(hwnd);
         }
+        let st = &*st;
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
-        let (w, h) = size(&st, ctx);
+        let (w, h) = size(st, ctx);
+        let mut shown = vec![];
         let gfx = smooth_compose::Gfx::new().unwrap();
-        let look = |st: &State| {
-            let mut shown = vec![];
-            let px = gfx
-                .offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
-                    p.inner(rect(0.0, 0.0, w, h), |p| {
-                        let mut ui = Ui::new(p, st, ctx);
-                        draw(&mut ui);
-                        shown = ui.out.thumbs.clone();
-                    })
+        let px = gfx
+            .offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+                p.inner(rect(0.0, 0.0, w, h), |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    draw(&mut ui);
+                    shown = ui.out.thumbs.clone();
                 })
-                .unwrap();
-            // Whether anything is painted in the middle of each place.
-            let painted: Vec<bool> = shown.iter().map(|(_, r)| px[(r.cy() as usize * w.ceil() as usize + r.cx() as usize) * 4 + 3] > 0).collect();
-            (shown, painted)
-        };
-        let (shown, painted) = look(&st);
-        assert_eq!(shown.iter().map(|t| t.0).collect::<Vec<_>>(), [1, 2]);
-        assert_eq!(painted, [false, false], "it would show at the edges of the picture");
+            })
+            .unwrap();
+        shown.iter().map(|(hwnd, r)| (*hwnd, px[(r.cy() as usize * w.ceil() as usize + r.cx() as usize) * 4 + 3] > 0)).collect()
+    }
+    fn state() -> State {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        State::new(Default::default(), look)
+    }
+    #[test]
+    fn minimized_windows_have_a_picture_too() {
+        let both = [(1, "", false), (2, "", true)];
+        assert_eq!(drawn(&mut state(), &both), [(1, false), (2, false)], "what is painted would show at the edges of the picture");
         // Windows is asked for the same ones when it had none, or it would be asked again and again.
+        let mut st = state();
         st.refused.insert(2);
-        assert_eq!(look(&st), (shown, vec![false, true]));
+        assert_eq!(drawn(&mut st, &both), [(1, false), (2, true)]);
+    }
+    #[test]
+    fn a_chosen_icon_is_shown_here_too() {
+        let mut st = state();
+        st.cfg.bar.icons.insert("a".into(), r"C:\a.png".into());
+        drawn(&mut st, &[(1, "a", false), (2, "b", false)]);
+        let mut asked: Vec<String> = st.wanted.borrow_mut().drain().collect();
+        asked.sort();
+        assert_eq!(asked, [r"C:\a.png", "b"]);
     }
 
     #[test]

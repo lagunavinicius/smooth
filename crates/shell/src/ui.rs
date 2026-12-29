@@ -398,12 +398,14 @@ impl<'a, 'p> Ui<'a, 'p> {
         if !self.p.sees(r) {
             return;
         }
-        match i {
-            IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
-            IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
-                Some(b) => self.p.image_fit(&b, r, 1.0),
-                None => letter(self.p, &self.c, &self.st.app_name(k), r),
-            },
+        let (k, b) = match i {
+            IconRef::Glyph(gl) => return self.p.icon(*gl, r, r.h * 0.56, self.c.text),
+            IconRef::App(k) => (k, self.st.app_icon(k)),
+            IconRef::File(k) => (k, self.st.icon(k)),
+        };
+        match b {
+            Some(b) => self.p.image_fit(&b, r, 1.0),
+            None => letter(self.p, &self.c, &self.st.app_name(k), r),
         }
     }
     /// The title of a notification, and the website it comes from. A website writes the title itself, but not its address, so

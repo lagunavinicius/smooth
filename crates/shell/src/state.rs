@@ -695,6 +695,10 @@ impl State {
             }
         }
     }
+    /// The picture for an app: the one chosen for it, or its own.
+    pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
+        self.icon(self.cfg.bar.icons.get(id).map_or(id, |p| p))
+    }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, &n.app);
