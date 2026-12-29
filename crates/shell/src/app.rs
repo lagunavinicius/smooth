@@ -220,6 +220,9 @@ pub struct App {
     beneath: Vec<(isize, Island)>,
     /// The island the pointer has called out of what was left of it, and on which screen.
     pub called: Option<(isize, Island)>,
+    /// Islands other than the pill that have come out by themselves to tell something, and until when. For the apps the
+    /// window it is about; the music has none.
+    told: Vec<(Island, isize, Instant)>,
     /// The player was closed under the pointer, which has to leave before it opens it again by resting there.
     pub shut: bool,
     /// When a panel last opened by pointing.
@@ -264,6 +267,17 @@ pub struct App {
 
 pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
+}
+
+/// For how long an island comes out by itself when something new happens to it. What does not hide has no need to, and
+/// `quiet` is for everybody. The pill has its own rules.
+fn tells(cfg: &Config, i: Island, quiet: bool) -> Option<Duration> {
+    let secs = match i {
+        Island::Apps => cfg.alerts.seconds as u64,
+        Island::Music => 3,
+        _ => return None,
+    };
+    (cfg.bar.hides(i) && !quiet).then_some(Duration::from_secs(secs))
 }
 
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
@@ -340,6 +354,7 @@ impl App {
             revealed: None,
             beneath: vec![],
             called: None,
+            told: vec![],
             measuring: false,
             shut: false,
             softly: Instant::now(),
@@ -590,7 +605,8 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        self.told.retain(|t| t.2 > now);
+        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.told.iter().map(|t| t.2).min()];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -933,6 +949,7 @@ impl App {
         if code == FLASH {
             if h != self.st.active && self.st.attention.insert(h) {
                 self.dirty |= topic::APPS;
+                self.tell(Island::Apps, h);
                 if let Some(id) = self.st.owner.get(&h).cloned() {
                     self.poke(&id, Poke::Hop(LEAP));
                 }
@@ -1062,6 +1079,10 @@ impl App {
                     }
                     self.follow();
                     self.look_around();
+                    let title = |w: &Option<(String, String)>| w.as_ref().map(|w| w.0.clone());
+                    if has.is_some() && title(&had) != title(&has) && self.st.track.as_ref().is_some_and(|t| t.playing) {
+                        self.tell(Island::Music, 0);
+                    }
                 }
                 if other {
                     self.later(Tick::Lyrics, crate::lyrics::SETTLED);
@@ -1750,7 +1771,7 @@ impl App {
                     covered,
                     pointed: called.is_some_and(|c| s.together(c, i)),
                     open: if music { used } else { open == Some(i) },
-                    news: i == Island::Pill && self.news(full),
+                    news: self.telling(id, i, full),
                     out: s.stand(i) == Stand::Out,
                     // The music is at the other edge, and a row of its own.
                     near: called.is_some_and(|c| (c == Island::Music) == music) && bar.hides(i),
@@ -1771,6 +1792,22 @@ impl App {
                 self.after(Tick::Look, 400);
             }
         }
+    }
+    /// An island that hides comes out for a moment, if it may.
+    fn tell(&mut self, i: Island, window: isize) {
+        if let Some(time) = tells(&self.st.cfg, i, self.quiet()) {
+            self.told.retain(|t| t.0 != i);
+            self.told.push((i, window, Instant::now() + time));
+        }
+    }
+    /// Does an island have something to tell on this screen?
+    fn telling(&self, id: isize, i: Island, full: bool) -> bool {
+        if i == Island::Pill {
+            return self.news(full);
+        }
+        let here = |w: isize| w == 0 || self.st.attention.contains(&w) && self.st.tasks_on(id).iter().any(|t| t.windows.contains(&w));
+        let now = Instant::now();
+        !full && self.told.iter().any(|t| t.0 == i && t.2 > now && here(t.1))
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
@@ -2612,6 +2649,20 @@ mod tests {
         power::Battery { percent, charging, plugged, saver, minutes }
     }
 
+    #[test]
+    fn only_what_hides_comes_out_with_news_and_only_while_that_is_wanted() {
+        use smooth_core::stand::Rest;
+        let mut c = Config::default();
+        assert!(Island::ALL.iter().all(|i| tells(&c, *i, false).is_none()), "nothing changes for those who choose nothing");
+        for how in [Rest::Summary, Rest::Detail] {
+            c.bar.rest = Island::ALL.iter().map(|i| (*i, how)).collect();
+            assert_eq!((tells(&c, Island::Apps, false), tells(&c, Island::Music, false)), (Some(Duration::from_secs(c.alerts.seconds as u64)), Some(Duration::from_secs(3))));
+            assert!(tells(&c, Island::Apps, true).is_none() && tells(&c, Island::Music, true).is_none());
+            assert!(Island::ALL.iter().filter(|i| !matches!(i, Island::Apps | Island::Music)).all(|i| tells(&c, *i, false).is_none()));
+        }
+        c.bar.rest.insert(Island::Music, Rest::Full);
+        assert_eq!(tells(&c, Island::Music, false), None);
+    }
     #[test]
     fn power_source_changed_tracks_ac_saver_and_presence() {
         let dc = Some(bat(80, false, false, false, Some(240)));
