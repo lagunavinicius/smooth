@@ -7,10 +7,10 @@ use smooth_compose::painter::Shared;
 use smooth_core::config::{Config, Engine, Island};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
-use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::start::Tile;
 use smooth_core::stash::StashKind;
+use smooth_core::{rect, Rect};
 use smooth_platform::util;
 
 struct Item {
@@ -308,6 +308,18 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
         }
+        Menu::Fonts => {
+            let now = st.cfg.look.font.as_str();
+            let line = |font: &str, label: &str| {
+                let chosen = font.to_string();
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.look.font = chosen.clone()));
+                Some(Item::choice(now.eq_ignore_ascii_case(font), label, act))
+            };
+            // The one in use comes first, even if it is not installed any more.
+            let used = Some(now).filter(|n| !n.is_empty()).map(|n| line(n, n));
+            let others = st.fonts.iter().filter(|f| !f.eq_ignore_ascii_case(now)).map(|f| line(f, f));
+            [line("", tr("Like Windows"))].into_iter().chain(used).chain([None]).chain(others).collect()
+        }
         Menu::Engine => {
             let now = st.cfg.search.engine;
             let line = |e: Engine, label: &str| Some(Item::choice(now == e, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.engine = e))));
@@ -425,6 +437,14 @@ fn letters(ui: &mut Ui) {
     }
 }
 
+/// So much of a list without end is seen at once. The half row says that there is more.
+const SEEN: f32 = 10.5 * ROW;
+fn scrolls(m: &Menu) -> bool {
+    *m == Menu::Fonts
+}
+fn height(items: &[Option<Item>], row: f32) -> f32 {
+    items.iter().map(|i| if i.is_some() { row } else { GAP }).sum()
+}
 /// Long menus get lower rows where the screen is small, down to what can still be read and hit.
 fn row_height(st: &State, ctx: Ctx, items: &[Option<Item>]) -> f32 {
     let count = items.iter().flatten().count().max(1) as f32;
@@ -453,18 +473,29 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         }
     };
     let w = v.iter().flatten().map(width).fold(120.0, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
-    let row = row_height(st, ctx, &v);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
+    let h = if scrolls(m) { height(&v, ROW).min(SEEN) } else { height(&v, row_height(st, ctx, &v)) };
+    (w.ceil() + 68.0, h + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     if *m == Menu::Letters {
         return letters(ui);
     }
-    let c = ui.c;
-    let mut a = ui.p.area().inset(7.0, 7.0);
+    let a = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx, m);
+    if scrolls(m) {
+        ui.out.body = Some((a, height(&items, ROW)));
+        return;
+    }
     let row = row_height(ui.st, ui.ctx, &items);
+    rows(ui, a, items, row);
+}
+/// The rows of a menu that scrolls.
+pub fn body(ui: &mut Ui, m: &Menu) {
+    rows(ui, ui.p.area(), items(ui.st, ui.ctx, m), ROW);
+}
+fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
+    let c = ui.c;
     for i in items {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
@@ -583,5 +614,19 @@ mod tests {
         assert_eq!(admin, [tr("Terminal (Admin)")]);
         // What a right-click on Start offered before.
         assert!(v.iter().any(|i| matches!(i.act, Act::Open(What::Menu(Menu::Power)))));
+    }
+    #[test]
+    fn the_typeface_in_use_comes_first_and_only_once() {
+        let mut st = crate::ui::tests::state();
+        st.fonts = ["Arial", "Consolas", "Georgia"].map(String::from).into();
+        let mut list = |font: &str| {
+            st.cfg.look.font = font.into();
+            let all = items(&st, crate::ui::tests::screen(1080.0), &Menu::Fonts);
+            let chosen: Vec<_> = all.iter().flatten().filter(|i| i.glyph == g::CHECK).map(|i| i.label.clone()).collect();
+            (chosen, all.into_iter().flatten().skip(1).map(|i| i.label).collect::<Vec<_>>())
+        };
+        assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
+        assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
+        assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
     }
 }

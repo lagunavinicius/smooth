@@ -126,6 +126,16 @@ Not released yet. This is what is in so far; more is on its way.
 - Drag the icons of programs in the background from quick settings onto the bar, put them in the order you like, and drag them off again.
 - Icons in the background that you never need can be hidden, under Settings → Islands → "Tray icons".
 - A small arrow on the bar can open the other icons in the background, instead of quick settings (Settings → Islands, off).
+- A slider for the shadows under Settings → Appearance, from as they were down to none at all.
+- A slider for the corners, from round to square, and a choice for the border of the glass: off, normal or clearer.
+- Animations can be on or off in Smooth, whatever Windows is set to.
+- While Windows saves energy, Smooth does too: the glass is made from the wallpaper, movements are calmer, and nothing keeps moving. Can be
+  switched to always or never.
+- Contrast themes of Windows are followed: their colours, plain backgrounds, and outlines around cards, buttons and fields.
+- A window that is minimised goes to its icon on the bar, and comes back out of it.
+- The typeface is picked from a list of those installed.
+- White is among the accent colours.
+- Live glass on Windows 10, from version 2004 on.
 
 ### Better
 
@@ -194,6 +204,8 @@ Not released yet. This is what is in so far; more is on its way.
 - The settings for the icons of the apps have a group of their own.
 - Scrolling over an icon in the background goes to its program, some of which change the volume that way, and no longer to the volume of
   Windows.
+- The settings say why the glass is solid when transparency is switched off in Windows.
+- Buttons with nothing but an icon say what they do when you point at them.
 
 ### Fixed
 

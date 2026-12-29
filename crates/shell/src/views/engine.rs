@@ -92,7 +92,7 @@ pub fn body(ui: &mut Ui) {
                 match st.engine.picture(w) {
                     Picture::Here(b) => ui.p.image(&b, pic, 12.0, 1.0),
                     p => {
-                        ui.p.fill(pic, 12.0, c.card);
+                        ui.plate(pic, 12.0, c.card);
                         if matches!(p, Picture::None) {
                             ui.p.icon(g::PICTURE, pic, 22.0, c.faint);
                         }

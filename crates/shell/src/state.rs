@@ -3,8 +3,8 @@ use crate::lyrics::{Id, Lyrics, Words};
 use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, AtRest, Bar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Several, Tool, TrayDrop};
+use smooth_core::color::{Color, Contrast, Palette};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Bar, Border, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
@@ -113,6 +113,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The typefaces to choose from.
+    Fonts,
     /// The screens to change the settings for.
     Screens,
     /// The layouts of the keyboard to choose from.
@@ -243,7 +245,6 @@ pub enum Field {
     Name,
     /// What the pill says at rest.
     Words,
-    Font,
     /// The address of a search engine of one's own.
     Engine,
     Filter,
@@ -262,6 +263,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Shadows,
+    Corners,
     IconSize,
     Growth,
     Recent,
@@ -692,6 +695,8 @@ impl TrayDrag {
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
+    /// While a contrast theme is on in Windows, its colours are the ones to use.
+    pub contrast: Option<Contrast>,
     pub pal: Palette,
     /// The same on black, for what looks like a part of the frame of the screen.
     pub black: Palette,
@@ -700,6 +705,8 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    /// The typefaces there are, as of when the list was opened.
+    pub fonts: Vec<String>,
     /// The file of the picture of the account.
     pub user_picture: Option<String>,
 
@@ -750,6 +757,8 @@ pub struct State {
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub peripheral_batteries: Option<Vec<smooth_core::battery::Peripheral>>,
+    /// Not 0 while Windows saves energy, see `Ev::Saver`.
+    pub saver: u8,
     pub can_hibernate: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
@@ -928,9 +937,11 @@ impl State {
             black: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
+            contrast: None,
             accent,
             now,
             user: String::new(),
+            fonts: vec![],
             user_picture: None,
             apps: vec![],
             wins: vec![],
@@ -966,6 +977,7 @@ impl State {
             net: Default::default(),
             battery: None,
             peripheral_batteries: None,
+            saver: 0,
             can_hibernate: false,
             screens: vec![],
             mode: None,
@@ -1056,7 +1068,44 @@ impl State {
     pub fn device_batteries(&self) -> &[smooth_core::battery::Peripheral] {
         self.peripheral_batteries.as_deref().unwrap_or_default()
     }
-
+    /// Whether things move, or are where they belong at once.
+    pub fn moves(&self) -> bool {
+        match self.cfg.look.animations {
+            Animations::Windows => self.look.animations,
+            Animations::On => true,
+            Animations::Off => false,
+        }
+    }
+    /// Whether to go easy on the battery: calm, with the wallpaper as glass, and nothing that keeps moving.
+    pub fn saving(&self) -> bool {
+        match self.cfg.look.saving {
+            Saving::Windows => self.saver != 0,
+            Saving::Always => true,
+            Saving::Never => false,
+        }
+    }
+    /// The colours for everything.
+    pub fn colour(&mut self, dark: bool, accent: Color) {
+        if let Some(c) = self.contrast {
+            self.pal = Palette::contrast(c);
+            // What is black otherwise too: people who need the theme need it everywhere.
+            self.black = self.pal;
+            return;
+        }
+        let look = &self.cfg.look;
+        let made = |dark| {
+            let mut p = Palette::new(dark, accent, look.tint);
+            let line = match look.border {
+                Border::Normal => return p,
+                Border::Clear if dark => Color::WHITE.alpha(0.45),
+                Border::Clear => Color::BLACK.alpha(0.30),
+                Border::Off => Color::WHITE.alpha(0.0),
+            };
+            p.rim = (line, line.alpha(line.a * 0.6));
+            p
+        };
+        (self.pal, self.black) = (made(dark), made(true));
+    }
     pub fn today(&self) -> Date {
         Date::of(self.now)
     }
@@ -1512,6 +1561,20 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
         st
+    }
+    #[test]
+    fn movement_and_saving_follow_windows_unless_told_otherwise() {
+        let mut st = with(vec![]);
+        for windows in [true, false] {
+            (st.look.animations, st.saver) = (windows, if windows { 2 } else { 0 });
+            let mut now = |a, s| {
+                (st.cfg.look.animations, st.cfg.look.saving) = (a, s);
+                (st.moves(), st.saving())
+            };
+            assert_eq!(now(Animations::Windows, Saving::Windows), (windows, windows));
+            assert_eq!(now(Animations::On, Saving::Always), (true, true));
+            assert_eq!(now(Animations::Off, Saving::Never), (false, false));
+        }
     }
     #[test]
     fn an_app_keeps_its_own_icon_until_the_chosen_one_is_there() {

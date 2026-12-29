@@ -287,7 +287,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         let name = if n == 0 { tr("Today").to_string() } else { capital(weekday(d.date.weekday())) };
         let row = rect(r.x - 8.0, r.y + 1.0, r.w + 16.0, r.h - 2.0);
         if n == st.forecast {
-            ui.p.fill(row, 9.0, c.card);
+            ui.plate(row, 9.0, c.card);
         }
         ui.spot(row, &name, 9.0, Act::Forecast(n)).role = Role::Radio(n == st.forecast);
         ui.text(&name, r.cut_left(106.0), 13.0, 400, c.text);
@@ -497,7 +497,7 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     for (d, r) in week.into_iter().zip(t.columns(7, 8.0)) {
         let v = st.screen.total(d) as f32 / max;
         let bar = rect(r.x + 4.0, r.y, r.w - 8.0, r.h - 24.0);
-        ui.p.fill(bar, 8.0, c.card);
+        ui.plate(bar, 8.0, c.card);
         let q = rect(bar.x, bar.bottom() - (bar.h * v).max(if v > 0.0 { 8.0 } else { 0.0 }), bar.w, (bar.h * v).max(8.0));
         if v > 0.0 {
             ui.p.fill(q, 8.0, if d == day { c.accent } else { c.accent.alpha(0.38) });
@@ -539,7 +539,7 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
 
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     let list = st.windows_on(id, ui.ctx.monitor);
     let mut area = ui.p.area();
     let player = preview_player(st, id);
@@ -555,7 +555,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
-            ui.p.fill(r, 15.0, c.accent.alpha(0.18));
+            ui.chosen(r, 15.0, 0.18);
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
         preview(ui, w, r, true, player);
@@ -566,7 +566,7 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
     let x = h.cut_right(26.0);
     if closes {
-        ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd));
+        ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
@@ -579,13 +579,13 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
         (Likeness::Cover, Some(cover)) => {
             let side = (shot.h - 16.0).min(104.0);
             let tint = music_color(ui.st, &ui.c);
-            ui.p.fill(shot, 9.0, ui.c.card);
-            ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
+            ui.plate(shot, 9.0, ui.c.card);
+            ui.wash(shot, 9.0, tint, 0.08);
             ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
             return;
         }
         (Likeness::Icon, _) => {
-            ui.p.fill(shot, 9.0, ui.c.card);
+            ui.plate(shot, 9.0, ui.c.card);
             ui.picture(&IconRef::App(ui.st.owner.get(&w.hwnd).cloned().unwrap_or_default()), shot.center(40.0, 40.0));
         }
         _ => {}
@@ -626,7 +626,7 @@ pub fn body(ui: &mut Ui, w: &What) {
             let r = rect(r.x, r.y, r.w, r.h - 8.0);
             match st.icon(&format!("wall:{p}")) {
                 Some(b) => ui.p.image(&b, r, 12.0, 1.0),
-                None => ui.p.fill(r, 12.0, ui.c.card),
+                None => ui.plate(r, 12.0, ui.c.card),
             }
             let name = smooth_platform::util::file_stem(p);
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));

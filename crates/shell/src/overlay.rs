@@ -418,12 +418,18 @@ impl Overlay {
         }
         Ok(o)
     }
-    fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
-            1.0
-        } else {
-            0.55
-        }
+    /// Where the icon of an app rests, in pixels of the desktop. While the island is small, all of it stands for the icon.
+    pub fn icon(&self, id: &str) -> Option<[i16; 4]> {
+        let bar = self.surface(Slot::Bar(Island::Apps)).filter(|_| self.shows(Island::Apps))?;
+        let r = match self.stand(Island::Apps) {
+            Stand::Out => bar.page.out.sprites.iter().find(|s| s.key == id)?.r.offset(bar.rect.x, bar.rect.y),
+            _ => bar.rect,
+        };
+        pixels(r, self.scale, (self.m.x, self.m.y))
+    }
+    /// How strong the shadows are, and how round.
+    fn shadow(st: &State) -> (f32, f32) {
+        (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0)
     }
     fn glow(st: &State) -> Color {
         st.pal.accent.alpha(0.55)
@@ -1199,7 +1205,7 @@ impl Overlay {
         }
         let islands = self.bar.iter().filter(|b| self.shows(b.0)).map(|b| (Some(b.0), &b.1));
         for (i, s) in islands.chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten().map(|s| (None, s))) {
-            v.push((i, patch(s.rect, views::radius(&s.what, s.rect.h), k, self.ctx.h)));
+            v.push((i, patch(s.rect, views::radius(st, &s.what, s.rect.h), k, self.ctx.h)));
         }
         let (bar, music) = by_window(v);
         take(&self.m, self.input, &mut self.region, &mut self.input_bounds, bar);
@@ -1823,6 +1829,12 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
     ThumbPlan::Wait(now + delay)
 }
 
+/// A place on a screen as pixels of the desktop, the short numbers Windows wants for it.
+fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
+    let at = |from: i32, v: f32| i16::try_from(from + (v * scale).round() as i32).ok();
+    Some([at(x, r.x)?, at(y, r.y)?, at(x, r.right())?, at(y, r.bottom())?])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1875,6 +1887,13 @@ mod tests {
         let low = patch(rect(100.0, 1080.0 - h, w, h), h / 2.0, 1.0, 1080.0);
         assert_eq!(low, (100, 1076, 157, 1082, 2));
         assert_eq!(smooth_core::layout::input_bounds(&[low], 1920, 1080), (100, 1076, 57, 4));
+    }
+    #[test]
+    fn an_icon_has_a_place_on_the_desktop() {
+        let icon = rect(300.0, 20.0, 24.0, 24.0);
+        assert_eq!(pixels(icon, 1.25, (-1920, 120)), Some([-1545, 145, -1515, 175]));
+        assert_eq!(pixels(icon, 1.5, (0, -1080)), Some([450, -1050, 486, -1014]));
+        assert_eq!(pixels(icon, 1.0, (32700, 0)), None, "never at the other end of the desktop");
     }
     #[test]
     fn a_lost_strip_is_asked_for_a_few_times_only() {

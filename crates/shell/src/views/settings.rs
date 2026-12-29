@@ -6,7 +6,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
-use smooth_core::i18n::{english, plural, tr};
+use smooth_core::i18n::{english, percent, plural, tr};
 use smooth_core::release::Version;
 use smooth_core::search::mentions;
 use smooth_core::stash::Stash;
@@ -182,7 +182,7 @@ impl List<'_, '_, '_> {
             return None;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        self.ui.plate(r, ROW_RADIUS, c.card);
         let q = r.inset(ROW_PAD, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
@@ -243,7 +243,7 @@ impl List<'_, '_, '_> {
             return;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        self.ui.plate(r, ROW_RADIUS, c.card);
         self.ui.spot(r, title, ROW_RADIUS, act).detail = sub.into();
         let mut q = r.inset(ROW_PAD, 0.0);
         self.ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.dim);
@@ -271,7 +271,7 @@ impl List<'_, '_, '_> {
         let lost = if on { self.room(i) } else { "" };
         let (state, warn) = if std::mem::take(&mut self.warn) { (lost, true) } else { (state, false) };
         let c = self.ui.c;
-        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        self.ui.plate(r, ROW_RADIUS, c.card);
         self.ui.spot(r, island_name(i), ROW_RADIUS, Act::Open(What::Settings(Page::of(i)))).detail = state.into();
         let mut q = r.inset(ROW_PAD, 0.0);
         self.ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.dim);
@@ -437,26 +437,57 @@ fn look(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Glass"));
-    l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
-    l.pick(
-        tr("Background"),
-        tr("Live blurs what is behind; wallpaper costs less"),
-        picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
-    );
-    if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-        let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-        l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+    // What would change nothing is not there, and the reason is.
+    let own = st.contrast.is_none();
+    if !own {
+        l.note(tr("A contrast theme is switched on in Windows, so its colours are used here too."));
+    } else {
+        l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+        if st.look.transparency {
+            l.pick(
+                tr("Background"),
+                tr("Live blurs what is behind; wallpaper costs less"),
+                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+            );
+            if cfg.look.glass == Glass::Live && st.saving() {
+                l.note(tr("Power is being saved, so the glass is made from the wallpaper for now."));
+            }
+        } else {
+            l.note(tr("Transparency effects are switched off in Windows, so the glass is solid."));
+        }
+        if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
+            let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+            l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+        }
+        l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }
-    accent(l);
-    l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+    l.amount(tr("Round corners"), &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
+    if own {
+        l.pick(tr("Border"), "", picks!(cfg.look.border, look.border; tr("Off") => Border::Off, tr("Normal") => Border::Normal, tr("Clearer") => Border::Clear));
+    }
+    l.pick(
+        tr("Save power"),
+        tr("Calmer, with the wallpaper as glass"),
+        picks!(cfg.look.saving, look.saving; tr("Like Windows") => Saving::Windows, tr("Always") => Saving::Always, tr("Never") => Saving::Never),
+    );
+    if own {
+        accent(l);
+        l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
+    }
+    let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
+    let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
+    l.select(tr("Typeface"), "", font, wide, Menu::Fonts);
     l.section(tr("Motion"));
+    l.pick(tr("Animations"), "", picks!(cfg.look.animations, look.animations; tr("Like Windows") => Animations::Windows, tr("On") => Animations::On, tr("Off") => Animations::Off));
+    if !st.moves() {
+        if cfg.look.animations == Animations::Windows {
+            l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
+        }
+        return;
+    }
     l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
     l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
     l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
-    l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
-    if !st.look.animations {
-        l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
-    }
 }
 
 /// The choice of the screen that the rest of the page is about, if it is one alone. What is looked for is found among the
@@ -772,7 +803,7 @@ fn keys(l: &mut List) {
         if let Some(q) = l.row(t, "", 190.0) {
             let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
             let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
-            l.ui.p.fill(r, 8.0, l.ui.c.track);
+            l.ui.plate(r, 8.0, l.ui.c.track);
             l.ui.center(k, r, 12.5, 600, l.ui.c.dim);
         }
     }
@@ -939,11 +970,11 @@ fn accent(l: &mut List) {
     let cur = st.cfg.look.accent.clone();
     let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#ffffff"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
-        x -= 31.0;
+        x -= 29.0;
         let letter = match *hex {
             "" => "A",
             "windows" => "W",
@@ -952,6 +983,10 @@ fn accent(l: &mut List) {
         let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
         let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
         l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        if *hex == "#ffffff" {
+            // It would be lost on light glass.
+            l.ui.p.ring(r.cx(), r.cy(), 9.6, 1.0, 1.0, c.faint, c.faint);
+        }
         if !letter.is_empty() {
             l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
         }

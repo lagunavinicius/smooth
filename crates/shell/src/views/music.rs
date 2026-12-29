@@ -85,7 +85,7 @@ pub fn draw(ui: &mut Ui) {
     // The house needs its corner of whatever is on the right.
     player(ui, t, left, if beside.is_some() { 0.0 } else { HOUSE + 8.0 });
     let house = rect(a.w - PAD - HOUSE, 20.0, HOUSE, HOUSE);
-    ui.p.fill(house, HOUSE / 2.0, c.track);
+    ui.plate(house, HOUSE / 2.0, c.track);
     ui.p.icon(g::HOME, house, 13.0, c.text);
     ui.spot(house, tr("Home"), HOUSE / 2.0, Act::Open(What::Home));
 }

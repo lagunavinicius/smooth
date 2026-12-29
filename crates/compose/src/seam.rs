@@ -86,8 +86,7 @@ impl Seam {
         let fill = glass.gfx.compositor.CreateSpriteVisual()?;
         let seam = Seam { props, values: RefCell::new([Animated::new(0.0); 2]), told: Cell::new(false), fill, rims: vec![] };
         seam.props.StartAnimation(h!("low"), &seam.expr(glass, &format!("Clamp(({} * g.k - g.h) / ({} * g.k), 0, 1)", MARK.1, MARK.1 - MARK.0))?)?;
-        // What is solid has the same line in all sizes.
-        seam.props.StartAnimation(h!("line"), &seam.expr(glass, "1 + (g.k - 1) * Max(j.low, Abs(g.up))")?)?;
+        seam.thick(glass, 1.0)?;
         let (wide, high) = notch::end_expr();
         seam.props.StartAnimation(h!("high"), &seam.expr(glass, &format!("Abs(g.up) * {high}"))?)?;
         seam.props.StartAnimation(h!("wide"), &seam.expr(glass, &format!("Abs(g.up) * ({wide})"))?)?;
@@ -99,6 +98,10 @@ impl Seam {
             glass.tint.Parent()?.Children()?.InsertAbove(&seam.fill, &glass.tint)?;
         }
         Ok(seam)
+    }
+    /// How thick the line is, `by` so much more than usual. What is solid has the same one in all sizes.
+    pub fn thick(&self, glass: &Glass, by: f32) -> Result<()> {
+        self.props.StartAnimation(h!("line"), &self.expr(glass, &format!("{by} * (1 + (g.k - 1) * Max(j.low, Abs(g.up)))"))?)
     }
     /// A formula in which `g` is the shape and `j` are the sides.
     pub fn expr(&self, glass: &Glass, e: &str) -> Result<ExpressionAnimation> {

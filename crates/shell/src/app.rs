@@ -13,7 +13,7 @@ use crate::views::{self, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Theme, Tile,
 };
@@ -427,6 +427,7 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -732,6 +733,7 @@ impl App {
         }
         self.check_focus();
         self.demand();
+        self.aim();
         crate::uia::publish(self);
     }
 
@@ -857,7 +859,7 @@ impl App {
         // Also during a game: a screen that it covers shows no wave, and the others are still looked at. While the keys of
         // the music are there, the wave is only away for a moment.
         let wave = self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave());
-        let dance = self.visible && playing && !self.motion.reduced && wave;
+        let dance = self.visible && playing && !self.motion.reduced && !self.st.saving() && wave;
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
@@ -1208,9 +1210,9 @@ impl App {
                 if std::mem::replace(&mut self.st.all_dark, dark) != dark {
                     self.dirty |= topic::POWER;
                 }
-                let look = util::system_look();
-                if look != self.st.look {
-                    self.st.look = look;
+                let (look, contrast) = (util::system_look(), util::contrast());
+                if (look, contrast) != (self.st.look, self.st.contrast) {
+                    (self.st.look, self.st.contrast) = (look, contrast);
                     self.look();
                     self.restyle();
                     self.wallpaper();
@@ -1245,6 +1247,15 @@ impl App {
             Ev::Power => {
                 if self.power() {
                     self.refresh_power();
+                }
+            }
+            Ev::Saver(bit, on) => {
+                let was = self.st.saving();
+                self.st.saver = self.st.saver & !bit | if on { bit } else { 0 };
+                if self.st.saving() != was {
+                    self.look();
+                    self.restyle();
+                    self.wallpaper();
                 }
             }
             Ev::Plan => {
@@ -1405,6 +1416,16 @@ impl App {
             wins::activate(h);
         }
         still
+    }
+    /// Tell Windows where the icons of the windows are, so that they go there when they are minimised.
+    fn aim(&self) {
+        let ours = self.st.cfg.general.replace_taskbar && !self.run.trial && self.visible && !self.game;
+        let at = |w: &wins::Win| {
+            let monitor = if self.st.cfg.bar.all_screens { w.monitor } else { self.st.main };
+            let icon = self.screens.iter().find(|s| s.m.id == monitor)?.icon(&self.st.icon_of(self.st.owner.get(&w.hwnd)?, w.hwnd))?;
+            Some((w.hwnd, icon))
+        };
+        win::aim(self.st.wins.iter().filter(|_| ours).filter_map(at).collect());
     }
     /// Let the icon of an app feel something, wherever it can be seen.
     pub fn poke(&mut self, id: &str, p: Poke) {
@@ -1904,27 +1925,28 @@ impl App {
         };
         let accent = accent.unwrap_or(self.st.accent);
         self.motion = Motion {
-            style: if cfg.look.style == MotionStyle::Calm { Style::Calm } else { Style::Springy },
+            style: if cfg.look.style == MotionStyle::Calm || self.st.saving() { Style::Calm } else { Style::Springy },
             speed: match cfg.look.speed {
                 MotionSpeed::Relaxed => Speed::Relaxed,
                 MotionSpeed::Normal => Speed::Normal,
                 MotionSpeed::Snappy => Speed::Snappy,
             },
-            reduced: !sys.animations,
+            reduced: !self.st.moves(),
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
-        self.st.black = Palette::new(true, accent, cfg.look.tint);
-        if (crate::icons::LIGHT.swap(!dark, Relaxed) == dark) | (crate::icons::ROUND.swap(cfg.bar.round_icons, Relaxed) != cfg.bar.round_icons) {
+        let round = cfg.bar.round_icons;
+        self.st.colour(dark, accent);
+        let dark = self.st.pal.dark;
+        if (crate::icons::LIGHT.swap(!dark, Relaxed) == dark) | (crate::icons::ROUND.swap(round, Relaxed) != round) {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.tray_pictures();
     }
-    /// Without transparency in Windows there is nothing to blur.
+    /// Without transparency in Windows there is nothing to blur, and a contrast theme wants a plain background.
     fn solid(&self) -> bool {
-        !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
+        !self.st.look.transparency || self.st.contrast.is_some() || self.st.cfg.look.glass == Glass::Solid
     }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
+        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && (!util::live_glass() || self.st.saving()))
     }
     pub fn restyle(&mut self) {
         let solid = self.solid();
@@ -2769,7 +2791,7 @@ impl App {
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Font, &c.look.font), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -2871,6 +2893,9 @@ impl App {
         self.clear_tray_menu();
         if let What::Menu(Menu::App(id)) = &what {
             self.st.jumps = if self.st.cfg.bar.jumps { smooth_platform::jumps::read(id) } else { vec![] };
+        }
+        if what == What::Menu(Menu::Fonts) {
+            self.st.fonts = self.gfx.shared.families();
         }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
@@ -3351,7 +3376,7 @@ impl App {
                 self.gfx.shared.set_family(&now.look.font);
             }
             self.look();
-            if was.look.glass != now.look.glass {
+            if (was.look.glass, was.look.saving) != (now.look.glass, now.look.saving) {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);

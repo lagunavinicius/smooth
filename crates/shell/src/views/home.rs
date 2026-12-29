@@ -142,7 +142,7 @@ pub fn draw(ui: &mut Ui) {
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
-        ui.p.fill(b, 15.0, c.accent.alpha(0.18));
+        ui.chosen(b, 15.0, 0.18);
         ui.p.icon(g::DOWNLOAD, b, 14.0, c.accent);
         ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
         head.cut_right(8.0);
@@ -255,7 +255,7 @@ fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st, &c);
-    ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
+    ui.wash(r, 18.0, tint, 0.07);
     let mut a = r.inset(12.0, 12.0);
     cover(ui, t, a.cut_left(92.0), 13.0);
     a.cut_left(14.0);
@@ -326,7 +326,7 @@ pub(super) fn cover(ui: &mut Ui, t: &Track, r: Rect, round: f32) {
     match &st.cover {
         Some(k) => ui.p.image(&k.1, r, round, 1.0),
         None => {
-            ui.p.fill(r, round, c.track);
+            ui.plate(r, round, c.track);
             let k = (r.h * 0.48).round();
             ui.picture(&IconRef::App(t.app.clone()), r.center(k, k));
         }
@@ -394,7 +394,11 @@ pub(super) fn transport_keys(ui: &mut Ui, keys: Rect, playing: bool, prev: Optio
     }
     if let Some(cmd) = toggle {
         ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
-        let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { Color::WHITE };
+        let ink = match c.edge {
+            Some(_) => c.solid,
+            None if c.dark => smooth_core::color::rgb(0x111114),
+            None => Color::WHITE,
+        };
         ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
         ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
     }
@@ -555,7 +559,7 @@ pub fn body(ui: &mut Ui) {
             let rows = st.note_rows();
             if let Some(first) = rows.iter().position(|r| r.open) {
                 let n = rows.iter().filter(|r| r.open).count();
-                ui.p.fill(rect(a.x, a.y + first as f32 * h + 1.0, a.w, n as f32 * h - 2.0), 12.0, c.card);
+                ui.plate(rect(a.x, a.y + first as f32 * h + 1.0, a.w, n as f32 * h - 2.0), 12.0, c.card);
             }
             for row in rows {
                 let n = &st.notes[row.i];
@@ -579,7 +583,7 @@ pub fn body(ui: &mut Ui) {
                     let b = words.cut_right(60.0);
                     let b = rect(b.x + 4.0, b.y + 3.0, 54.0, 24.0);
                     let label = if row.open { tr("Only the newest") } else { tr("Show all of them") };
-                    ui.p.fill(b, 12.0, c.card);
+                    ui.plate(b, 12.0, c.card);
                     ui.p.icon(if row.open { g::UP } else { g::DOWN }, rect(b.right() - 24.0, b.y, 20.0, b.h), 10.0, c.dim);
                     ui.right(&format!("+{}", row.behind.len()), rect(b.x, b.y, b.w - 26.0, b.h), 11.5, 600, c.dim);
                     ui.spot(b, label, 12.0, Act::Unfold(from)).detail = n.app.clone();
@@ -676,7 +680,7 @@ pub fn day(ui: &mut Ui) {
     let wide = times.iter().map(|t| ui.p.measure(&t.1, 12.5, 600) + 8.0).fold(62.0, f32::max);
     for (i, ((_, end, title, place, own, link), (all_day, when))) in list.iter().zip(&times).enumerate() {
         let mut r = day_row(w, i).inset(0.0, 2.0);
-        ui.p.fill(r, 11.0, c.card);
+        ui.plate(r, 11.0, c.card);
         let past = st.day < st.today() || !all_day && *end < st.now;
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
         r.cut_left(18.0);

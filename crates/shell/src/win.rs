@@ -3,14 +3,16 @@
 use smooth_platform::util::{hwnd, id};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
-use windows::Win32::System::SystemServices::{GUID_ACTIVE_POWERSCHEME, GUID_CONSOLE_DISPLAY_STATE, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::SystemServices::{GUID_ACTIVE_POWERSCHEME, GUID_CONSOLE_DISPLAY_STATE, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, GUID_POWER_SAVING_STATUS};
+use windows::Win32::System::Threading::{GetCurrentThreadId, GetCurrentThreadStackLimits};
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::Pointer::GetPointerType;
@@ -74,6 +76,9 @@ pub enum Ev {
     Power,
     /// Another power plan is in use.
     Plan,
+    /// Windows began or stopped to save energy. Also once at the beginning. The number stands for which of its two
+    /// signals this is: newer versions have one of their own.
+    Saver(u8, bool),
     /// How bright the panel of a laptop is now, in percent. Also once at the beginning.
     Brightness(u8),
     Explorer,
@@ -336,6 +341,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LINES.set(None);
                 push(Ev::Settings(w.0 as u32));
             }
+            // Another contrast theme, after the setting itself.
+            WM_SYSCOLORCHANGE => push(Ev::Settings(0)),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
@@ -347,6 +354,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         push(Ev::Plan);
                     } else if s.PowerSetting == GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS {
                         push(Ev::Brightness(s.Data[0]));
+                    } else if s.PowerSetting == GUID_POWER_SAVING_STATUS {
+                        push(Ev::Saver(1, s.Data[0] != 0));
+                    } else if s.PowerSetting == ENERGY_SAVER {
+                        push(Ev::Saver(2, s.Data[0] != 0));
                     }
                 }
                 _ => push(Ev::Power),
@@ -394,6 +405,8 @@ fn gone_over(from: isize, to: isize) -> bool {
 
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
+/// GUID_ENERGY_SAVER_STATUS of winnt.h: off, on, or on and strict.
+const ENERGY_SAVER: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -413,13 +426,85 @@ pub fn register() -> Result<()> {
 fn home() -> HSTRING {
     smooth_platform::util::data_dir().as_os_str().into()
 }
+/// Where windows go when they are minimised: each one, and the place of its icon in pixels of the desktop.
+static ICONS: Mutex<Vec<(isize, [i16; 4])>> = Mutex::new(vec![]);
+/// Let Windows aim its own animation at the icons on the bar.
+pub fn aim(at: Vec<(isize, [i16; 4])>) {
+    *ICONS.lock().unwrap_or_else(|e| e.into_inner()) = at;
+}
+/// What Windows hands over when it asks. The numbers are short ones, whatever the documentation of `SHELLHOOKINFO` says: a
+/// `RECT` would write over what lies behind it.
+#[repr(C)]
+struct MinRect {
+    window: isize,
+    rect: [i16; 4],
+}
+fn answer(q: &mut MinRect) -> bool {
+    let all = ICONS.lock().unwrap_or_else(|e| e.into_inner());
+    let icon = all.iter().find(|i| i.0 == q.window);
+    icon.map(|i| q.rect = i.1).is_some()
+}
+
+/// The window that `listener` posts to.
+static HEARS: AtomicIsize = AtomicIsize::new(0);
+/// Windows asks where a window goes and waits for the answer, but not for long, and our own thread may be waiting for the next
+/// frame just then. So the shell hook has a thread of its own, which answers that and passes everything else on.
+unsafe extern "system" fn listener(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if m == WM_CLOSE {
+            return LRESULT(0);
+        }
+        if m != IDS.get()[0] || m == 0 {
+            return DefWindowProcW(h, m, w, l);
+        }
+        let asks = w.0 == HSHELL_GETMINRECT as usize;
+        // What it points to is only there during the call.
+        let _ = PostMessageW(Some(hwnd(HEARS.load(Ordering::Relaxed))), m, w, if asks { LPARAM(0) } else { l });
+        if !asks || InSendMessageEx(None) != ISMEX_SEND {
+            return LRESULT(0);
+        }
+        // Anybody can send a number. The one of Windows points to a place on our own stack, above everything of this call.
+        let (mut low, mut high) = (0, 0);
+        GetCurrentThreadStackLimits(&mut low, &mut high);
+        let (q, here) = (l.0 as *mut MinRect, std::ptr::addr_of!(l) as usize);
+        let ours = q.is_aligned() && q.addr() > here.max(low) && q.addr() <= high - size_of::<MinRect>();
+        LRESULT((ours && answer(&mut *q)) as isize)
+    }
+}
+/// Hear about windows on a thread of its own. Says whether that works.
+fn listen(host: isize) -> bool {
+    HEARS.store(host, Ordering::Relaxed);
+    let ids = IDS.get();
+    let (ready, wait) = std::sync::mpsc::sync_channel(0);
+    smooth_platform::util::thread("shell hook", move || unsafe {
+        IDS.set(ids);
+        let Ok(hi) = GetModuleHandleW(None) else { return };
+        let name = w!("SmoothShellHook");
+        let wc = WNDCLASSW { lpfnWndProc: Some(listener), hInstance: hi.into(), lpszClassName: name, ..Default::default() };
+        RegisterClassW(&wc);
+        let Ok(h) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
+        // See `host`.
+        let _ = ChangeWindowMessageFilterEx(h, ids[0], MSGFLT_ALLOW, None);
+        if RegisterShellHookWindow(h).as_bool() && ready.send(()).is_ok() {
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                DispatchMessageW(&msg);
+            }
+        }
+        let _ = DestroyWindow(h);
+    });
+    wait.recv_timeout(std::time::Duration::from_secs(2)).is_ok()
+}
+
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
-        let _ = RegisterShellHookWindow(h);
-        for what in [GUID_CONSOLE_DISPLAY_STATE, GUID_ACTIVE_POWERSCHEME, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS] {
+        if !listen(id(h)) {
+            let _ = RegisterShellHookWindow(h);
+        }
+        for what in [GUID_CONSOLE_DISPLAY_STATE, GUID_ACTIVE_POWERSCHEME, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, GUID_POWER_SAVING_STATUS, ENERGY_SAVER] {
             let _ = RegisterPowerSettingNotification(h.into(), &what, DEVICE_NOTIFY_WINDOW_HANDLE);
         }
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
@@ -452,7 +537,10 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         let hi = GetModuleHandleW(None)?;
         let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
         let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
-        let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        // On Windows 10 this would take the blur away again.
+        if !smooth_platform::util::see_behind(id(show)) {
+            let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        }
         // From Explorer, see `host`.
         if as_administrator() {
             hear(show, &[STRIP]);
@@ -709,6 +797,25 @@ mod tests {
         for h in [show, input, music, other.0, other.1] {
             destroy(h);
         }
+    }
+    #[test]
+    fn a_window_goes_to_its_icon() {
+        let icon = [-640, 50, -610, 80];
+        aim(vec![(10, icon)]);
+        let ask = |window| {
+            let mut q = MinRect { window, rect: [1, 2, 3, 4] };
+            (answer(&mut q), q.rect)
+        };
+        assert_eq!((ask(10), ask(20)), ((true, icon), (false, [1, 2, 3, 4])));
+        // What is not sent by Windows is not touched, wherever it points to.
+        IDS.set([0xc123, 0, 0]);
+        let mut q = MinRect { window: 10, rect: [0; 4] };
+        for l in [0, 8, &raw mut q as isize] {
+            let done = unsafe { listener(HWND::default(), 0xc123, WPARAM(HSHELL_GETMINRECT as usize), LPARAM(l)) };
+            assert_eq!((done.0, q.rect), (0, [0; 4]));
+        }
+        IDS.set([0; 3]);
+        aim(vec![]);
     }
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {

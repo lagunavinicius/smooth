@@ -128,6 +128,15 @@ struct Body {
     out: Out,
 }
 
+/// What shows where the pointer is: a light, or a frame in a contrast theme.
+fn hover(cx: &Cx, area: (f32, f32)) -> Result<Frame> {
+    let pal = &cx.pal;
+    match pal.edge {
+        Some(_) => Frame::new(cx.gfx, area, (2.0 * cx.scale).round(), pal.accent),
+        None => Frame::new(cx.gfx, area, 0.0, pal.glow),
+    }
+}
+
 impl Body {
     fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32, soft: f32, day: Option<Date>) -> Result<Body> {
         let c = &cx.gfx.compositor;
@@ -139,7 +148,7 @@ impl Body {
         clip.SetClip(&c.CreateInsetClip()?)?;
         let scroller = c.CreateContainerVisual()?;
         clip.Children()?.InsertAtTop(&scroller)?;
-        let hover = Frame::new(cx.gfx, (a.w, total * k), 0.0, cx.pal.glow)?;
+        let hover = hover(cx, (a.w, total * k))?;
         scroller.Children()?.InsertAtTop(&hover.visual)?;
         let thumb = c.CreateSpriteVisual()?;
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.pal.faint))?)?;
@@ -1036,7 +1045,7 @@ impl Page {
         match glow {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
-                    let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, cx.pal.glow)?;
+                    let f = hover(cx, (self.size.w, self.size.h))?;
                     self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
                     self.hover = Some(f);
                 }
@@ -1230,7 +1239,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
     }
     /// Find the icon on the current page, including its scroll offset and monitor scale.
     pub fn folder_icon(&self, id: u32, scale: f32) -> Option<Shape> {

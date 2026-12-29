@@ -98,7 +98,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i, ctx.monitor) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
+        let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), a.h), whole.1);
         s.alt = Act::Open(What::Menu(Menu::Island(i)));
         s.detail = detail(st, i, ctx.monitor);
         s.take = match st.pill(ctx.monitor) {
@@ -923,7 +923,7 @@ pub fn resting(st: &State) -> String {
 }
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State, c: &Palette) -> Color {
-    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(c.accent)
+    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour && c.edge.is_none()).unwrap_or(c.accent)
 }
 
 /// Where the picture of a screenshot sits in the pill.
@@ -982,7 +982,7 @@ fn names(ui: &mut Ui, st: &State, t: &Track, r: Rect) {
     let full = ui.p.measure(&t.title, 13.0, 600);
     let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, up, r.w, 18.0), Some(rect(r.x, up + 17.0, r.w, 16.0))) };
     let style = Ui::style(13.0, 600, c.text, Align::Left);
-    if full > r.w && st.cfg.look.marquee && st.look.animations {
+    if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
         ui.out.marquee = Some((title, t.title.clone(), style));
     } else {
         ui.p.text(&t.title, title, style);
@@ -1377,7 +1377,7 @@ pub fn code(ui: &mut Ui) {
     let mut x = row.cx() - total / 2.0;
     for (i, ch) in k.digits.chars().enumerate() {
         let r = rect(x, row.y, w, row.h);
-        ui.p.fill(r, 13.0, if k.copied { c.good.alpha(0.22) } else { c.card });
+        ui.plate(r, 13.0, if k.copied { c.good.alpha(0.22) } else { c.card });
         ui.center(&ch.to_string(), r, 28.0, 600, if k.copied { c.good } else { c.text });
         x += w + if i + 1 == half { mid } else { gap };
     }
@@ -1455,9 +1455,10 @@ mod tests {
     #[test]
     fn the_cover_keeps_clear_of_the_outline_of_its_island() {
         use super::*;
+        let st = State::new(Default::default(), plain());
         // The least room between a cover and the outline, around its lower left corner.
         let least = |m: &Room, h: f32| {
-            let (round, below) = (crate::views::radius(&What::Island(Island::Music), h), (h - m.cover) / 2.0);
+            let (round, below) = (crate::views::radius(&st, &What::Island(Island::Music), h), (h - m.cover) / 2.0);
             let turn = |i: u32| (i as f32).to_radians().sin_cos();
             let points = (0..=90).map(|i| (m.left + m.round * (1.0 - turn(i).0), below + m.round * (1.0 - turn(i).1)));
             points.map(|(x, y)| if x < round && y < round { round - (round - x).hypot(round - y) } else { x.min(y) }).fold(f32::MAX, f32::min)

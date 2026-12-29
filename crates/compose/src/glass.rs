@@ -42,26 +42,32 @@ pub enum Backdrop {
 #[derive(Clone)]
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    pub shadow: CompositionNineGridBrush,
-    pub shadow_reach: f32,
+    /// None at all, if nobody wants one.
+    shadow: Option<CompositionNineGridBrush>,
+    shadow_reach: f32,
     /// How far down it falls; less than nothing is up.
     shadow_drop: f32,
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, up: bool) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
-        let inset = reach + corner;
-        let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
-        let layer = gfx.layer()?;
-        layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
-        layer.stretch()?;
-        let nine = gfx.compositor.CreateNineGridBrush()?;
-        nine.SetInsets(inset)?;
-        nine.SetSource(layer.brush())?;
+    /// `round`: 1 for a shadow of round corners, 0 for one of square ones.
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), up: bool) -> Result<GlassStyle> {
+        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());
+        let make = || -> Result<CompositionNineGridBrush> {
+            let inset = reach + corner;
+            let n = (inset * 2.0) as u32 + 2;
+            let px = shadow_pixels(n, reach, corner, strength);
+            let layer = gfx.layer()?;
+            layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
+            layer.stretch()?;
+            let nine = gfx.compositor.CreateNineGridBrush()?;
+            nine.SetInsets(inset)?;
+            nine.SetSource(layer.brush())?;
+            Ok(nine)
+        };
+        let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, shadow_drop: if up { -drop } else { drop } })
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: if up { -drop } else { drop } })
     }
     /// For what lies at the other edge of the screen.
     pub fn mirrored(&self) -> GlassStyle {
@@ -111,6 +117,11 @@ impl Solid {
     /// The colour, and that of the line for what is as low as a mark and for what is higher.
     pub fn colors(self, p: &Palette) -> (Color, Color, Color) {
         match self {
+            // Nothing is black in a contrast theme that is not.
+            Solid::Black if p.edge.is_some() => {
+                let (fill, line) = p.mark();
+                (fill, line, line)
+            }
             Solid::Black => (Color::BLACK, Color::WHITE.alpha(0.40), Color::WHITE.alpha(0.22)),
             Solid::Mark => {
                 let (fill, line) = p.mark();
@@ -334,16 +345,24 @@ impl Glass {
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        line.SetStrokeBrush(&rim)?;
+        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
 
-        self.shadow.SetBrush(&s.shadow)?;
+        match &s.shadow {
+            Some(shadow) => self.shadow.SetBrush(shadow)?,
+            None => self.shadow.SetBrush(None::<&CompositionBrush>)?,
+        }
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {}, 0)", r - s.shadow_drop)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
         if let Some(m) = &*self.mark.borrow() {
             m.glass.style(s, p)?;
+        }
+        if let Some(seam) = &*self.seam.borrow() {
+            seam.thick(self, if p.edge.is_some() { 2.0 } else { 1.0 })?;
         }
         match (&*self.seam.borrow(), self.solid.get()) {
             (Some(seam), Some(solid)) => self.harden(seam, solid.colors(p)),
@@ -474,7 +493,7 @@ impl Glass {
         let (fill, line) = p.mark();
         seam.fill.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(fill))?)?;
         let stops = stroke(&self.rim)?.StrokeBrush()?.cast::<CompositionLinearGradientBrush>()?.ColorStops()?;
-        for (i, col) in [p.rim, p.rim.alpha(p.rim.a * 0.3)].into_iter().enumerate() {
+        for (i, col) in [p.rim.0, p.rim.1].into_iter().enumerate() {
             stops.GetAt(i as u32)?.StartAnimation(h!("Color"), &self.ink(seam, col, line)?)?;
         }
         self.trace(seam)?;

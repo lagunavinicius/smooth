@@ -8,7 +8,7 @@ use smooth_compose::notch::Outline;
 use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
-use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::color::{rgb, Color, Contrast};
 use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Finish, Island, Layout, MusicColor, Several, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::drops::{offered, Offer};
@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [top] [detail] [capsule] [music-bar] [12h] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
+/// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -70,10 +70,21 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => eprintln!("no such setting: {change}"),
             }
         }
+        if has("contrast") {
+            // Two that come with Windows: Desert and Night sky.
+            let [window, text, highlight, highlight_text, link] =
+                if has("light") { [0xfffaef, 0x3d3d3d, 0x903909, 0xfff5e3, 0x1c5e75] } else { [0x000000, 0xffffff, 0xd6b4fd, 0x2b2b2b, 0x8080ff] }.map(rgb);
+            st.contrast = Some(Contrast { window, text, highlight, highlight_text, link });
+        }
+        st.colour(st.pal.dark, st.accent);
         if !st.cfg.status.names_keyboard(&[1, 2]) {
             st.keyboard = Default::default();
         }
+        gfx.shared.set_family(&st.cfg.look.font);
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name == "menu-fonts" {
+            st.fonts = gfx.shared.families();
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -538,6 +549,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-island-apps" => What::Menu(Menu::Island(Island::Apps)),
         "menu-icons" => What::Menu(Menu::Part(Island::Apps, Part::Icons)),
         "menu-island" => What::Menu(Menu::Island(Island::Status)),
+        "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),
         "menu-date" => What::Menu(Menu::Part(Island::Status, Part::Date)),
@@ -975,7 +987,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -985,7 +997,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             all.insert(key, view);
         }
         let p = &st.pal;
-        all.insert("palette".into(), serde_json::json!({ "accent": hex(p.accent), "text": hex(p.text), "dim": hex(p.dim), "rim": hex(p.rim), "top": hex(p.tint.0), "bottom": hex(p.tint.1) }));
+        all.insert("palette".into(), serde_json::json!({ "accent": hex(p.accent), "text": hex(p.text), "dim": hex(p.dim), "rim": hex(p.rim.0), "top": hex(p.tint.0), "bottom": hex(p.tint.1) }));
     }
     let _ = std::fs::write(dir.join("layers.json"), serde_json::Value::Object(all).to_string());
     Ok(())
@@ -1012,12 +1024,12 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    for i in (1..=SHADE.0).rev() {
+    for i in (1..=SHADE.0).rev().filter(|_| shade(st) > 0.0) {
         let g = i as f32 * SHADE.1;
         p.fill(rect(r.x - g, r.y - g + SHADE.2, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shade(st)));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, 1.0, st.pal.rim);
+    p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
 }
 
 /// One view the way the compositor would show it.
@@ -1132,10 +1144,9 @@ fn resting(st: &State, name: &str) -> layout::Stands {
 /// How many steps the shadow has here, how far apart they are and how much further down it lies.
 const SHADE: (i32, f32, f32) = (14, 1.6, 5.0);
 fn shade(st: &State) -> f32 {
-    if st.pal.dark {
-        0.018
-    } else {
-        0.007
+    match st.pal.edge {
+        Some(_) => 0.0,
+        None => st.cfg.look.shadows / 100.0 * if st.pal.dark { 0.018 } else { 0.007 },
     }
 }
 /// Glass that can be small, or something solid that hangs on an edge of the picture. `up` as for `Outline`.
@@ -1181,7 +1192,7 @@ fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32,
                     c = over(fill, 1.0, c);
                 }
                 if outline.line(x, y, thick) {
-                    c = over(if bare { ink } else { st.pal.rim }, 1.0, c);
+                    c = over(if bare { ink } else { st.pal.rim.0 }, 1.0, c);
                 }
             }
             (0..4).for_each(|n| sum[n] += c[n]);
@@ -1235,7 +1246,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
                 if whole {
                     let r = rect(-4.0, if bottom { h - strip } else { -4.0 }, w + 8.0, strip + 4.0);
                     p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-                    p.stroke(r, 0.0, 1.0, st.pal.rim);
+                    p.stroke(r, 0.0, 1.0, st.pal.rim.0);
                 }
                 for ((i, r), shared) in row.places.into_iter().zip(shared) {
                     let (r, what) = (there(r), stands.what(st, i));
@@ -1245,7 +1256,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
                         continue;
                     }
                     let mark = row.marks.iter().find(|m| m.0 == i).map(|m| there(m.1));
-                    island(p, (pw, ph), st, r, views::radius(&what, r.h), layout::joint(st, i), bottom, shared, mark, scale);
+                    island(p, (pw, ph), st, r, views::radius(st, &what, r.h), layout::joint(st, i), bottom, shared, mark, scale);
                     view(p, st, ctx, &what, r, 0.0);
                 }
             }
@@ -1254,18 +1265,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
                 let (r, mark) = (layout::music(st, ctx, how(st, x), s), layout::music_mark(st, ctx, how(st, x)));
                 let there = |q: Rect| q.offset(40.0 - r.x, 0.0);
                 let (r, mark) = (there(r), mark.map(there));
-                island(p, (pw, ph), st, r, views::radius(x, r.h), layout::joint(st, Island::Music), false, [false; 2], mark, scale);
+                island(p, (pw, ph), st, r, views::radius(st, x, r.h), layout::joint(st, Island::Music), false, [false; 2], mark, scale);
                 view(p, st, ctx, x, r, scroll);
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(st, x, r.h));
                 view(p, st, ctx, x, r, scroll);
                 if let Some(f) = st.start_folder().filter(|_| *x == What::Start) {
                     let sheet = What::StartFolder(f.id);
                     let (w, h) = views::start::folder_size(st, ctx);
                     let folder = r.center(w, h);
-                    let radius = views::radius(&sheet, h);
+                    let radius = views::radius(st, &sheet, h);
                     p.fill(folder, radius, st.pal.tint.0.alpha(1.0));
                     glass(p, st, folder, radius);
                     view(p, st, ctx, &sheet, folder, scroll);
@@ -1311,8 +1322,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.desktops.insert(1, Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
-    st.black = Palette::new(true, st.accent, st.cfg.look.tint);
+    st.colour(dark, st.accent);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),

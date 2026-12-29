@@ -60,7 +60,15 @@ set**: x, y, width, height, corner radius. The springs run on those numbers. The
 changes, because none of them has a size of its own.
 
 Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
-cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
+cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency). Before version 2004 of
+Windows 10 there is no *live*, and the wallpaper stands in. From there to Windows 11 it needs a call without documentation
+(`util::see_behind`).
+
+While power is saved (`State::saving`, by default while Windows saves energy), the wallpaper takes the place of live glass, the springs are
+the calm ones, and nothing moves without end: no sound wave, no title that scrolls by. Windows says when that begins and ends; nobody asks it.
+
+In a contrast theme (`State::contrast`) every colour is one of the theme, the glass is solid and has no shadow, and `Palette::edge` is set:
+`Ui::plate` and `Ui::chosen` draw an outline then, where a faint fill would not be seen.
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`). And Windows blurs live glass together with what lies around it, but only as far
@@ -114,7 +122,7 @@ To put a moving value somewhere *at once*, start an animation of a millisecond (
 and is wrong now and then: the compositor skips a value it believes to be there already, and does not know where an animation has left it.
 For the same reason a spring from a value to the same value is not started at all.
 
-If Windows is set to show no animations, values jump and only short fades remain.
+If Windows is set to show no animations, or `look.animations` says so, values jump and only short fades remain.
 
 ## Painting
 
@@ -309,6 +317,10 @@ lower, and with nothing but details there is none. What does not fit into it, an
 It takes the clicks between the islands; the right one opens the list of all of them.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
+
+Windows asks every shell hook where a window goes when it is minimised (`HSHELL_GETMINRECT`) and waits only a moment for the answer. The
+main thread may be waiting for the next frame then, so the hook has a thread of its own (`win::listener`). It knows where the icons on the bar
+rest and passes everything else on. The animation is still the one of Windows.
 
 ## The profiles of a browser
 

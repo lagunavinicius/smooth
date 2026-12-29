@@ -132,8 +132,20 @@ choice!(
     DateShows { Day, Windows, Full, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
+choice!(
+    /// The thin line around the glass.
+    Border { Normal, Clear, Off }
+);
 choice!(Theme { Dark, Light, Auto });
+choice!(
+    /// Whether things move: as Windows is told to, in any case, or not at all.
+    Animations { Windows, On, Off }
+);
 choice!(MotionStyle { Springy, Calm });
+choice!(
+    /// Whether to go easy on the battery: while Windows does, in any case, or never.
+    Saving { Windows, Always, Never }
+);
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
@@ -419,12 +431,19 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    /// How dark the shadows are, in per cent. At 0 there are none.
+    pub shadows: f32,
+    /// How round the corners of islands and panels are, in per cent. At 0 they are square.
+    pub corners: f32,
+    pub border: Border,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
+    pub animations: Animations,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
+    pub saving: Saving,
     pub album_colour: bool,
 }
 
@@ -1131,10 +1150,15 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            shadows: 100.0,
+            corners: 100.0,
+            border: Border::Normal,
             accent: String::new(),
             font: String::new(),
+            animations: Animations::Windows,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            saving: Saving::Windows,
             marquee: true,
             album_colour: true,
         }
@@ -1402,6 +1426,9 @@ impl Config {
             pins.repair();
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        for part in [&mut self.look.shadows, &mut self.look.corners] {
+            *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
+        }
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -2077,6 +2104,10 @@ mod tests {
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        for (key, part) in [("shadows", (|l| l.shadows) as fn(&Look) -> f32), ("corners", |l| l.corners)] {
+            let of = |v: &str| part(&Config::parse(&format!("[look]\n{key} = {v}")).look);
+            assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
+        }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }
