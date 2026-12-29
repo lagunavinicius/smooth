@@ -952,10 +952,11 @@ impl App {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
             let mut point = (at.x, at.y);
-            if matches!(at.slot, Slot::Bar(i) if self.st.cfg.bar.edge_of(i).upright()) {
+            let edge = if let Slot::Bar(i) = at.slot { Some(self.st.cfg.bar.edge_of(i)).filter(|e| e.upright()) } else { None };
+            if let Some(edge) = edge {
                 // Programs open their menus at that point, above or below it. This way it is beside the bar.
-                let s = Seat { off: crate::layout::strip(&self.st), ..screen.seat(rect(at.x, at.y, 0.0, 0.0)) };
-                let r = screen.edge.place((screen.ctx.w, screen.ctx.h), s);
+                let all = (screen.ctx.w, screen.ctx.h);
+                let r = edge.place(all, Seat { off: crate::layout::strip(&self.st), ..edge.seat(all, rect(at.x, at.y, 0.0, 0.0)) });
                 point = (r.x, r.y);
             }
             let (x, y, place) = screen.on_desktop(point, at.from);

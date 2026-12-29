@@ -1124,7 +1124,7 @@ impl App {
             self.close(false);
         }
         let ground = Ground::new(&mut self.st, &self.gfx.shared, self.screens[n].ctx, i);
-        self.grab = Grab::Island(Box::new(Carry { island: i, drag: smooth_core::drag::Drag::press(was, r, from), before, ground }));
+        self.grab = Grab::Island(Box::new(Carry { island: i, drag: smooth_core::drag::Drag::press(was, r, from, self.st.cfg.bar.edge_of(i)), before, ground }));
         // The keyboard belongs to another program, so it is asked for Esc. An earlier press does not count.
         util::pressed(VK_ESCAPE);
         self.later(Tick::Haul, 60);
@@ -1135,16 +1135,7 @@ impl App {
         let Grab::Island(mut c) = std::mem::replace(&mut self.grab, Grab::None) else { return };
         let i = c.island;
         let free = |a: Where<Row>| matches!(a, Where::Free(_));
-        let is = free(c.drag.now().map_or(c.drag.from(), |h| h.at));
-        let mut drag = c.drag.clone();
-        let mut held = drag.moved(at, c.ground.sizes[is as usize], &c.ground.around(), |r| self.row_for(n, i, r, &c.before));
-        if held.is_some_and(|h| free(h.at) != is) {
-            // It has another shape there.
-            drag = c.drag.clone();
-            held = drag.moved(at, c.ground.sizes[!is as usize], &c.ground.around(), |r| self.row_for(n, i, r, &c.before));
-        }
-        c.drag = drag;
-        if let Some(h) = held {
+        if let Some(h) = c.drag.moved(at, c.ground.sizes, &c.ground.around(), |r| self.row_for(n, i, r, &c.before)) {
             let now = c.before.with(i, h.at);
             if now != self.st.cfg.bar.arrangement() {
                 self.st.cfg.bar.set_arrangement(now);

@@ -231,6 +231,7 @@ impl<T: Clone + PartialEq> History<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Edge;
     use crate::drag::{Around, Drag, End};
     use crate::place::Anchor;
     use crate::{rect, Rect};
@@ -413,7 +414,7 @@ mod tests {
     fn a_drag_is_one_change_or_none() {
         let screen = rect(0.0, 0.0, 1920.0, 1080.0);
         let bar = [crate::drag::Dock { rect: rect(0.0, 1026.0, 1920.0, 46.0), line: 1049.0 }];
-        let around = Around { screen, area: rect(8.0, 8.0, 1904.0, 1001.0), docks: &bar, upright: false, others: &[] };
+        let around = Around { screen, area: rect(8.0, 8.0, 1904.0, 1001.0), docks: &bar, upright: false, taken: Edge::Bottom, turned: Default::default(), others: &[] };
         let size = (140.0, 40.0);
         let slot = |r: Rect| Slot::In { row: ((r.cx() / 640.0) as usize).min(2), after: None };
         let way = [(960.0, 1049.0), (100.0, 1049.0), (960.0, 600.0), (1900.0, 20.0), (1800.0, 1049.0), (300.0, 300.0)];
@@ -423,10 +424,10 @@ mod tests {
                     let mut h = History::new(some());
                     let before = h.now().clone();
                     let r = rect(890.0, 1029.0, size.0, size.1);
-                    let mut drag = Drag::press(before.at(i).unwrap(), r, (r.cx() - 40.0, r.cy()));
+                    let mut drag = Drag::press(before.at(i).unwrap(), r, (r.cx() - 40.0, r.cy()), Edge::Bottom);
                     let mut seen = before.clone();
                     for p in &way[..stop] {
-                        if let Some(held) = drag.moved(*p, size, &around, slot) {
+                        if let Some(held) = drag.moved(*p, [size; 2], &around, slot) {
                             seen = before.with(i, held.at);
                         }
                     }

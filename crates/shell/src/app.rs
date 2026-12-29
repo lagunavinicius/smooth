@@ -2739,7 +2739,7 @@ impl App {
             Slot::Menu => self.shown.menu.as_ref()?.owner,
             Slot::Bar(i) if bar.is_apart(i) => {
                 let near = |e: Edge| e.seat((s.ctx.w, s.ctx.h), rect(x, y, 0.0, 0.0)).off < layout::strip(&self.st);
-                (s.surface(slot)?.what.closed() || bar.hangs(i).is_some_and(near)).then_some(i)
+                (s.surface(slot)?.what.closed() || bar.stands_on(i).is_some_and(near)).then_some(i)
             }
             _ => None,
         }

@@ -498,6 +498,9 @@ pub struct Bar {
     /// place here while they are switched off.
     #[serde(deserialize_with = "crate::stand::each")]
     pub places: BTreeMap<Island, Place>,
+    /// Those that lie at the side of the screen (`false`), where an island stands upright otherwise.
+    #[serde(deserialize_with = "crate::stand::each")]
+    pub upright: BTreeMap<Island, bool>,
     /// For all that hide.
     pub finish: Finish,
     pub music_color: MusicColor,
@@ -842,10 +845,27 @@ impl Bar {
     pub fn lyrics_wanted(&self) -> bool {
         self.lyrics && self.music_apart()
     }
-    /// The edge an island belongs to: whatever opens there opens away from it. For one that stands by itself that is the upper or the
-    /// lower one, even if it is not there.
+    /// The edge an island belongs to: whatever opens there opens away from it. One that stands by itself at the side of the screen is
+    /// upright there and belongs to that. Everywhere else it lies and belongs to the upper or the lower one, even if it is not there.
     pub fn edge_of(&self, i: Island) -> Edge {
-        self.place_of(i).map_or(self.edge, Place::side)
+        let Some(place) = self.place_of(i) else { return self.edge };
+        place.edge(self.edge).filter(|e| !e.upright() || self.turns(i)).unwrap_or(place.side())
+    }
+    /// Does it stand upright where it is at the side of the screen?
+    pub fn turns(&self, i: Island) -> bool {
+        self.upright.get(&i) != Some(&false)
+    }
+    /// Only what differs from what they all do is kept.
+    pub fn set_turns(&mut self, i: Island, on: bool) {
+        if on {
+            self.upright.remove(&i);
+        } else {
+            self.upright.insert(i, false);
+        }
+    }
+    /// Is it at the side of the screen by itself, where it can do either?
+    pub fn beside(&self, i: Island) -> bool {
+        self.is_apart(i) && self.hangs(i).is_some_and(Edge::upright)
     }
     /// The edge an island is at, where it can be something small. `None` for one in the middle of the screen. Along the bar nobody
     /// else is at the edge, but beside the bar.
@@ -884,18 +904,23 @@ impl Bar {
     pub fn black(&self, i: Island) -> bool {
         i == Island::Music && self.music_color == MusicColor::Black && self.stands_on(i).is_some()
     }
-    /// Is it a part of the edge of the screen while it stands like that? What is black always is, and of the others only a detail.
+    /// Is all of it one with the edge, and not only its detail? What is black is, and so is what stands upright by itself: its detail
+    /// grows into it. A capsule floats.
+    pub fn merges(&self, i: Island) -> bool {
+        self.black(i) || self.finish == Finish::Curve && self.is_apart(i) && self.edge_of(i).upright()
+    }
+    /// Is it a part of the edge of the screen while it stands like that?
     pub fn joins(&self, i: Island, s: Stand) -> bool {
-        self.black(i) || s == Stand::Detail
+        self.merges(i) || s == Stand::Detail
     }
     /// Does its detail float while there is room?
     pub fn floats(&self, i: Island) -> bool {
         self.finish == Finish::Capsule && !self.black(i)
     }
-    /// Does the finish show anywhere? Only a detail is not the same in both.
+    /// Does the finish show anywhere? Only a detail is not the same in both, and what stands upright by itself.
     pub fn finish_matters(&self) -> bool {
-        let detail = |i: Island| self.rest_of(i) == Some(Rest::Detail);
-        self.islands().any(detail) || self.music_apart() && !self.black(Island::Music) && detail(Island::Music)
+        let differs = |i: Island| !self.black(i) && (self.rest_of(i) == Some(Rest::Detail) || self.is_apart(i) && self.edge_of(i).upright());
+        self.islands().any(differs) || self.music_apart() && differs(Island::Music)
     }
     /// Is nothing of the row as high as a whole island while nobody needs it? The summaries lie closer to the edge then.
     pub fn low(&self) -> bool {
@@ -942,6 +967,7 @@ impl Bar {
             s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
+        self.upright.retain(|_, on| !*on);
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
         for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
@@ -1330,6 +1356,7 @@ impl Default for Bar {
             hide: Hide::Never,
             rest: BTreeMap::new(),
             places: BTreeMap::new(),
+            upright: Default::default(),
             finish: Finish::Curve,
             music_color: MusicColor::Black,
             edge_glow: true,
@@ -2010,10 +2037,27 @@ mod tests {
             // Along the bar the edge is taken.
             let hangs = at.edge(edge);
             assert!(hangs != Some(edge));
-            assert_eq!((b.hangs(Island::Cpu), b.hangs(Island::Music), b.edge_of(Island::Cpu)), (hangs, hangs, at.side()), "{edge:?} {at:?}");
-            // One that lies at the side is not a part of the frame there, only its detail is.
-            let stands = hangs.filter(|e| *e == b.edge_of(Island::Music));
-            assert_eq!((b.stands_on(Island::Music), b.black(Island::Music)), (stands, stands.is_some()), "{edge:?} {at:?}");
+            assert_eq!((b.hangs(Island::Cpu), b.hangs(Island::Music), b.edge_of(Island::Cpu)), (hangs, hangs, hangs.unwrap_or(at.side())), "{edge:?} {at:?}");
+            // One that is to lie at the side is not a part of the frame there, only its detail is.
+            let beside = hangs.is_some_and(Edge::upright);
+            for (lies, i) in [false, true].into_iter().flat_map(|l| [(l, Island::Music), (l, Island::Cpu)]) {
+                b.set_turns(i, !lies);
+                let stands = hangs.filter(|e| !lies || !e.upright());
+                assert_eq!((b.stands_on(i), b.edge_of(i), b.beside(i)), (stands, stands.unwrap_or(at.side()), beside), "{edge:?} {at:?}");
+                assert_eq!(b.black(i), stands.is_some() && i == Island::Music, "{edge:?} {at:?}");
+                // Upright it is one with the edge in its own colour, unless it is to float.
+                assert_eq!(b.merges(i), b.black(i) || beside && !lies);
+                assert_eq!(Bar { finish: Finish::Capsule, ..b.clone() }.merges(i), b.black(i));
+                assert_eq!(b.joins(i, Stand::Out), b.merges(i));
+                assert!(b.joins(i, Stand::Detail) && b.joins(i, Stand::Summary) == b.merges(i));
+            }
+            // Among all of them one that stands there is enough for the finish to show.
+            b.set_turns(Island::Cpu, true);
+            b.show(Island::Cpu, true);
+            assert_eq!(b.finish_matters(), beside);
+            b.set_turns(Island::Cpu, false);
+            assert!(!b.finish_matters());
+            b.upright.clear();
             assert_eq!((b.shrinks(Island::Music), b.can_shrink(Island::Cpu)), (hangs.is_some(), true));
             assert!(b.music_apart(), "somebody has put it there");
             for (chosen, there, away, tray) in [
@@ -2029,6 +2073,22 @@ mod tests {
                 assert_eq!((b.gives_way(false), b.gives_way(true)), (hangs.is_some() && chosen == Rest::Summary, hangs.is_some()), "{edge:?} {at:?} {chosen:?}");
             }
         }
+    }
+    #[test]
+    fn only_who_lies_at_the_side_is_written_down() {
+        assert!(Config::parse("[bar]\nmagnify = false\n").bar.upright.is_empty());
+        // A wrong entry costs only itself, and what is as it would be anyway is not kept.
+        let mut c = Config::parse("[bar]\nmagnify = false\n[bar.upright]\ncpu = false\npill = true\nstatus = \"no\"\nradio = false\n");
+        assert_eq!((c.bar.upright.clone(), c.bar.magnify), (BTreeMap::from([(Island::Cpu, false)]), false));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert!(!c.bar.turns(Island::Cpu) && c.bar.turns(Island::Pill) && c.bar.turns(Island::Music));
+        // One of the row does as the bar does.
+        for edge in Edge::ALL {
+            c.bar.edge = *edge;
+            assert!(!c.bar.beside(Island::Cpu) && c.bar.edge_of(Island::Cpu) == *edge && !c.bar.merges(Island::Cpu));
+        }
+        c.bar.set_turns(Island::Cpu, true);
+        assert!(c.bar.upright.is_empty());
     }
     #[test]
     fn each_island_rests_as_it_was_told() {

@@ -905,7 +905,7 @@ mod tests {
                 st.cfg.bar.edge = edge;
                 let s = size(&st, ctx, &what);
                 assert_eq!(s.0, cols as f32 * 236.0 + 20.0, "on {w}");
-                let (icon, r) = (rect(off, 900.0, 38.0, 38.0), crate::layout::above(&st, ctx, false, rect(off, 900.0, 38.0, 38.0), s, 10.0));
+                let (icon, r) = (rect(off, 900.0, 38.0, 38.0), crate::layout::above(&st, ctx, None, rect(off, 900.0, 38.0, 38.0), s, 10.0));
                 assert!(r.x >= icon.right() || r.right() <= icon.x, "{edge:?} on {w}: {r:?}");
             }
         }

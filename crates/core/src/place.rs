@@ -6,11 +6,13 @@ use crate::{rect, Rect};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// How close to a line the magnet takes an island.
-const REACH: f32 = 12.0;
+pub const REACH: f32 = 12.0;
 /// How far an island is pulled out of the row before it comes loose, and how close it gets to be one of the row again.
 /// Were they the same, it would jump in and out at the limit.
 const LEAVE: f32 = 32.0;
 pub const DOCK: f32 = 16.0;
+/// How far the middle of an island is from the edge of the screen it stands upright on.
+const HALF: f32 = 20.0;
 
 /// A point of the screen, and the same point of an island.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +133,22 @@ pub fn loose(was: bool, want: Rect, row: Rect) -> bool {
     let x = (row.x - want.right()).max(want.x - row.right()).max(0.0);
     let y = (row.y - want.bottom()).max(want.y - row.bottom()).max(0.0);
     x.hypot(y) > if was { DOCK } else { LEAVE }
+}
+
+/// Whether a side of the screen has caught a dragged island, so that it stands upright there. `was`: the one that has it already. That
+/// is asked of the pointer and never of the island, which is wide while it lies and narrow when it does not. Where it lies along one
+/// of the `other` edges, the way into the corner is that of a detail there.
+pub fn side(was: Option<Edge>, e: Edge, at: (f32, f32), screen: Rect, mut other: impl Iterator<Item = Edge>) -> bool {
+    // From the middle of what stands there.
+    let off = |e: Edge| {
+        let ((_, from), (_, size)) = (e.turn((at.0 - screen.x, at.1 - screen.y)), e.turn((screen.w, screen.h)));
+        (if matches!(e, Edge::Top | Edge::Left) { from } else { size - from }) - HALF
+    };
+    if was == Some(e) {
+        off(e) <= LEAVE
+    } else {
+        off(e) <= DOCK && other.all(|o| off(o) > DOCK)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

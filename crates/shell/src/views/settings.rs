@@ -426,7 +426,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.locked",
             "bar.scrolling",
         ],
-        Page::Islands => &["bar.order", "bar.left", "bar.right", "bar.places", "bar.music_top", "bar.rest", "bar.meters"],
+        Page::Islands => &["bar.order", "bar.left", "bar.right", "bar.places", "bar.music_top", "bar.rest", "bar.upright", "bar.meters"],
         Page::Island(Island::Disk) => &["bar.disk", "bar.drive"],
         Page::Island(Island::Network) => &["bar.adapter", "bar.bits"],
         Page::Island(Island::Gpu) => &["bar.gpu", "bar.card"],

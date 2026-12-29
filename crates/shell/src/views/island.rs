@@ -296,6 +296,10 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         let items = items.map(|(label, z)| (label.to_string(), now == z && !free, set(move |c| c.bar.dock(i, z))));
         v.push(Row::Pick { part: Part::Place, sub: String::new(), items: items.into() });
     }
+    if bar.has(i) && bar.beside(i) {
+        let on = bar.turns(i);
+        v.push(switch(tr("Upright at the side"), tr("What it says goes one below the other"), on, move |c| c.bar.set_turns(i, !on)));
+    }
     if bar.has(i) {
         let items = rests(bar, i).into_iter().map(|(how, label)| {
             let act = set(move |c| {
@@ -574,7 +578,7 @@ pub mod tests {
             v.push(st);
         }
         // And with some that stand by themselves: at an edge, beside the bar and in the middle of the screen.
-        for (edge, anchor) in [Edge::Bottom, Edge::Top, Edge::Left].into_iter().flat_map(|e| [Anchor::TopRight, Anchor::Bottom, Anchor::Middle].map(|a| (e, a))) {
+        for (edge, anchor) in [Edge::Bottom, Edge::Top, Edge::Left].into_iter().flat_map(|e| [Anchor::TopRight, Anchor::Bottom, Anchor::Middle, Anchor::Right].map(|a| (e, a))) {
             let mut st = fresh();
             st.cfg.bar.edge = edge;
             Island::ALL.iter().for_each(|i| st.cfg.bar.show(*i, true));
@@ -654,6 +658,34 @@ pub mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn only_at_the_side_can_an_island_be_told_to_lie() {
+        let mut seen = 0;
+        for mut st in cases() {
+            for &i in Island::ALL {
+                let row = |st: &State| {
+                    rows(st, i).into_iter().find_map(|r| match r {
+                        Row::Switch { title, on, act: Act::Set(f), .. } if title == "Upright at the side" => Some((on, f)),
+                        _ => None,
+                    })
+                };
+                let Some((on, f)) = row(&st) else {
+                    assert!(!(st.cfg.bar.has(i) && st.cfg.bar.beside(i)), "{i:?}");
+                    continue;
+                };
+                seen += 1;
+                let was = st.cfg.clone();
+                assert!(on && was.bar.edge_of(i).upright());
+                f(&mut st.cfg);
+                assert!(!st.cfg.bar.edge_of(i).upright() && st.cfg.bar.hangs(i) == was.bar.hangs(i), "it only lies down");
+                let (on, f) = row(&st).unwrap();
+                assert!(!on);
+                f(&mut st.cfg);
+                assert!(st.cfg == was, "nothing is left of it");
+            }
+        }
+        assert!(seen >= 2 * FREE.len());
     }
     #[test]
     fn what_is_offered_for_a_rest_is_what_there_can_be() {

@@ -24,10 +24,10 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// All that is left of an island at the edge of the screen, without the soft ends, which make it longer by half of each.
 pub const LINE: (f32, f32) = (stand::FLAT + stand::END, stand::HIGH);
-/// How large something is that is only a mark. What is black grows its ends itself; glass is as long as all of the mark that
-/// takes its place.
-pub fn line(black: bool) -> (f32, f32) {
-    if black {
+/// How large something is that is only a mark. What is one with the edge grows its ends itself; glass is as long as all of the mark
+/// that takes its place.
+pub fn line(joined: bool) -> (f32, f32) {
+    if joined {
         LINE
     } else {
         (stand::LONG, stand::HIGH)
@@ -1270,8 +1270,12 @@ const COVER: f32 = 48.0;
 
 /// The cover, at the beginning of what is playing.
 fn cover(f: &mut Flow, st: &State, t: &Track, room: &Room) {
-    let c = f.c;
     f.gap(room.left);
+    art(f, st, t, room);
+    f.gap(10.0);
+}
+fn art(f: &mut Flow, st: &State, t: &Track, room: &Room) {
+    let c = f.c;
     f.add(room.cover, |ui, r| {
         let r = r.center(room.cover, room.cover);
         match &st.cover {
@@ -1285,7 +1289,6 @@ fn cover(f: &mut Flow, st: &State, t: &Track, room: &Room) {
             None => ui.picture(&IconRef::App(t.app.clone()), r),
         }
     });
-    f.gap(10.0);
 }
 /// How wide the title and the artist are, as far as there is room for them.
 fn named(f: &Flow, t: &Track) -> f32 {
@@ -1317,6 +1320,15 @@ fn wave(f: &mut Flow, st: &State, room: &Room) {
 /// What is playing, in an island of its own.
 fn media(f: &mut Flow, st: &State) {
     let Some(t) = &st.track else { return };
+    if f.down {
+        // No title: one that is turned is no pleasure to read, and there is no room for one that is not.
+        let c = f.c;
+        f.gap(10.0);
+        art(f, st, t, &IN_ISLAND);
+        f.gap(7.0);
+        f.add(18.0, |ui, r| ui.out.wave = Some((r.center(24.0, 18.0), music_color(st, &c))));
+        return f.gap(12.0);
+    }
     cover(f, st, t, &IN_ISLAND);
     f.add(named(f, t), |ui, r| names(ui, st, t, r));
     wave(f, st, &IN_ISLAND);

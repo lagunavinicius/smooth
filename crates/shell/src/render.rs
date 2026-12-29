@@ -1283,7 +1283,7 @@ fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32,
 fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, shared: Sides, mark: Option<Rect>, scale: f32) {
     match (joint, mark) {
         (Joint::Plain, _) => glass(p, st, r, radius),
-        (Joint::Black(e), _) => seam(p, size, st, r, radius, e, true, shared, scale, Some(Solid::Black)),
+        (Joint::Joined(e, solid), _) => seam(p, size, st, r, radius, e, true, shared, scale, Some(solid)),
         (Joint::Small(e), Some(r)) => seam(p, size, st, r, r.w.min(r.h) / 2.0, e, true, shared, scale, Some(Solid::Mark)),
         (Joint::Small(e), None) => seam(p, size, st, r, radius, e, false, shared, scale, None),
     }
