@@ -107,10 +107,7 @@ mod tests {
     }
     /// The same as it is painted: with its pixels, and how many there are in a row.
     fn painted(st: &mut State, windows: &[(isize, &str, bool)]) -> (Out, Vec<u8>, usize) {
-        use windows::Win32::System::WinRT::*;
-        // The compositor wants one on its thread.
-        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let (_queue, gfx) = crate::ui::tests::painter();
         for &(hwnd, id, minimized) in windows {
             st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized, monitor: 0 });
             st.owner.insert(hwnd, id.into());
@@ -120,7 +117,6 @@ mod tests {
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let (w, h) = size(st, ctx);
         let mut out = Out::default();
-        let gfx = smooth_compose::Gfx::new().unwrap();
         let px = gfx
             .offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
                 p.inner(rect(0.0, 0.0, w, h), |p| {

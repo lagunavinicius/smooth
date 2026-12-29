@@ -938,11 +938,7 @@ mod tests {
 
     #[test]
     fn only_a_player_out_of_sight_shows_its_song_instead_of_itself() {
-        use windows::Win32::System::WinRT::*;
-        // The compositor wants one on its thread.
-        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-        let gfx = smooth_compose::Gfx::new().unwrap();
+        let (_queue, gfx) = crate::ui::tests::painter();
         let asked = |st: &State| {
             let mut out = vec![];
             gfx.offscreen(256, 240, 1.0, |p| {
@@ -982,11 +978,7 @@ mod tests {
 
     #[test]
     fn minimized_windows_have_a_picture_too_unless_they_play() {
-        use windows::Win32::System::WinRT::*;
-        // The compositor wants one on its thread.
-        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-        let gfx = smooth_compose::Gfx::new().unwrap();
+        let (_queue, gfx) = crate::ui::tests::painter();
         let ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());
         let shown = |st: &State| {

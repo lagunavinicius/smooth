@@ -117,10 +117,10 @@ pub fn body(ui: &mut Ui) {
 pub mod tests {
     use super::*;
     use crate::engine::tests::{one, open};
+    pub use crate::ui::tests::painter;
     use crate::views;
     use smooth_core::config::Island;
     use smooth_platform::wallpaper_engine::State as Is;
-    use windows::Win32::System::WinRT::*;
 
     const PANEL: What = What::Widget(Island::Wallpaper);
     const CTX: Ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
@@ -148,13 +148,6 @@ pub mod tests {
         })
         .unwrap();
         (chrome, list)
-    }
-    /// Something to paint with, and what must live as long.
-    pub fn painter() -> (windows::System::DispatcherQueueController, std::rc::Rc<smooth_compose::Gfx>) {
-        // The compositor wants one on its thread.
-        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-        let queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-        (queue, smooth_compose::Gfx::new().unwrap())
     }
     pub fn names(o: &Out) -> Vec<&str> {
         o.spots.iter().map(|s| s.label.as_str()).collect()

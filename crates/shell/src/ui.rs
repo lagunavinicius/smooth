@@ -637,8 +637,22 @@ pub mod tests {
     use super::*;
     use smooth_core::edit::{Preedit, TextBox};
     use windows::System::DispatcherQueueController;
+    use windows::Win32::System::Com::CoIncrementMTAUsage;
     use windows::Win32::System::WinRT::*;
 
+    /// Something to paint with, and what must live as long.
+    pub fn painter() -> (DispatcherQueueController, Rc<smooth_compose::Gfx>) {
+        // Each test has a thread of its own. Once the last one that paints has ended, Windows would unload what the next one still points to:
+        // the way to a class is only looked for once in a program. Smooth itself has a thread that stays.
+        static STAYS: std::sync::Once = std::sync::Once::new();
+        STAYS.call_once(|| {
+            let _ = unsafe { CoIncrementMTAUsage() }.unwrap();
+        });
+        // The compositor wants one on its thread.
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        (queue, smooth_compose::Gfx::new().unwrap())
+    }
     /// Draws views out of sight, to see what they record.
     pub struct Easel {
         gfx: Rc<smooth_compose::Gfx>,
@@ -646,10 +660,8 @@ pub mod tests {
     }
     impl Easel {
         pub fn new() -> Self {
-            // The compositor wants a queue on its thread.
-            let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-            let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-            Self { gfx: smooth_compose::Gfx::new().unwrap(), _queue }
+            let (_queue, gfx) = painter();
+            Self { gfx, _queue }
         }
         pub fn draw(&self, st: &State, ctx: Ctx, (w, h): (f32, f32), view: impl FnOnce(&mut Ui)) -> Out {
             let mut out = Out::default();
