@@ -159,6 +159,10 @@ impl Engine {
         match news {
             News::State(s) => {
                 if s != we::State::Running {
+                    if self.side() == Side::Wallpapers && self.all.is_some() {
+                        // Somebody is looking at them, so that is where it has to be told.
+                        self.chosen = Some(true);
+                    }
                     (self.all, self.watch) = (None, None);
                 }
                 self.state = Some(s);
@@ -411,6 +415,11 @@ pub mod tests {
         assert!(e.covers());
         assert!(e.hear(7, News::State(we::State::Closed)));
         assert!(e.all.is_none() && !e.covers() && !e.some());
+        assert_eq!(e.side(), Side::Closed, "whoever was looking at them is told so");
+        // Closed since the last opening, and nobody has seen any of them yet.
+        let (mut e, _asked) = open(we::State::Running, None);
+        assert!(e.hear(7, News::State(we::State::Closed)));
+        assert_eq!(e.side(), Side::Windows);
     }
     #[test]
     fn decoding_ends_with_the_panel() {
