@@ -430,6 +430,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Switcher
         }
         "windows" => What::Windows("Notes".into()),
+        // Buttons that programs put there: some of each kind, and as they usually are.
+        "windows-buttons" => {
+            thumb_buttons(st);
+            What::Windows("Notes".into())
+        }
+        "windows-buttons-one" => {
+            thumb_buttons(st);
+            What::Windows("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into())
+        }
         // With some that Windows has no picture of.
         "switcher-missing" | "windows-missing" => {
             st.refused.extend([21, 62]);
@@ -863,6 +872,39 @@ fn many(st: &mut State) {
         Plan { balance: Money::new(12.4, "USD"), ..plan("OpenRouter", "OpenRouter", vec![]) },
     ];
     st.cfg.ai.accounts = st.accounts.iter().map(|p| (p.id.clone(), Showing::Bar)).collect();
+}
+/// Signs in one colour, as most programs have them, and one in several.
+fn thumb_buttons(st: &mut State) {
+    use smooth_platform::thumbs::{Button, Row};
+    let sign = |ink: [u8; 3], inside: fn(f32, f32) -> bool| {
+        let mut bgra = vec![];
+        for i in 0..32 * 32 * 16 {
+            // Four by four points in each pixel.
+            let (x, y) = ((i % 128) as f32 / 4.0 - 15.875, (i / 128) as f32 / 4.0 - 15.875);
+            bgra.push(inside(x, y));
+        }
+        let a = |i: usize| (0..16).filter(|n| bgra[(i / 32 * 4 + n / 4) * 128 + i % 32 * 4 + n % 4]).count() as u8 * 15;
+        let bgra = (0..1024).flat_map(|i| [ink[2], ink[1], ink[0], 255].map(|c| (c as u32 * a(i) as u32 / 240) as u8)).collect();
+        Some(Arc::new(Pixels { w: 32, h: 32, bgra }))
+    };
+    let (white, black, red) = ([255; 3], [0; 3], [225, 70, 70]);
+    let ring: fn(f32, f32) -> bool = |x, y| (8.0..12.0).contains(&x.hypot(y));
+    let play: fn(f32, f32) -> bool = |x, y| x > -8.0 && y.abs() * 1.6 < 11.0 - x;
+    let pause: fn(f32, f32) -> bool = |x, y| (3.0..8.0).contains(&x.abs()) && y.abs() < 11.0;
+    let cross: fn(f32, f32) -> bool = |x, y| (x.abs() - y.abs()).abs() < 2.6 && x.abs() < 11.0;
+    let dot: fn(f32, f32) -> bool = |x, y| x.hypot(y) < 11.0;
+    let make = |id: u32, tip: &str, image| Button { id, tip: tip.into(), image, enabled: true, ..Default::default() };
+    let few = vec![make(1, "Quieter", sign(white, ring)), make(2, "Go on", sign(black, play)), Button { enabled: false, ..make(3, "Leave", sign(white, cross)) }];
+    let many = vec![
+        make(1, "Go on", sign(white, play)),
+        make(2, "Wait", sign(black, pause)),
+        Button { enabled: false, ..make(3, "Leave", sign(black, cross)) },
+        make(4, "Record", sign(red, dot)),
+        make(5, "Louder", None),
+        Button { bare: true, ..make(6, "Around", sign(white, ring)) },
+        Button { still: true, ..make(7, "On air", sign(red, ring)) },
+    ];
+    st.take_buttons([(61, few.clone()), (62, many), (21, few)].map(|(w, b)| (w, Row::new(w, 1, b))).into(), false);
 }
 /// Nothing is going on.
 fn quiet(st: &mut State) {
@@ -1311,14 +1353,11 @@ fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, j
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
-    if st.cfg.bar.is_apart(owner) && owner != Island::Apps {
-        return layout::whole(st, sh, ctx, owner);
-    }
-    let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
+    let r = if st.cfg.bar.is_apart(owner) { layout::whole(st, sh, ctx, owner) } else { layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1) };
     if owner != Island::Apps {
         return r;
     }
-    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let (edge, screen) = (st.cfg.bar.edge_of(owner), (ctx.w, ctx.h));
     let s = edge.seat(screen, r);
     let n = if *w == What::Start { 0.0 } else { 2.0 };
     edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
