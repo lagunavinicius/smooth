@@ -137,6 +137,7 @@ Not released yet. This is what is in so far; more is on its way.
 - The search also finds the services of Windows, the Run window and "Show desktop".
 - What you pin to the Windows taskbar shows up on the bar at once.
 - In a menu, typing a letter goes to the next entry that begins with it.
+- The program file is smaller than that of 0.6, although there is a lot more in it.
 
 ### Fixed
 

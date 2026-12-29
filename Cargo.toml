@@ -18,6 +18,7 @@ smooth-platform = { path = "crates/platform" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "0.9"
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 windows-numerics = "0.3"
 windows-collections = "0.3"
 windows-future = "0.3"
@@ -55,8 +56,9 @@ features = [
 [profile.release]
 lto = "fat"
 codegen-units = 1
-opt-level = "s"
-panic = "unwind"
+opt-level = "z"
+# See `panicked` in `shell/main.rs`.
+panic = "abort"
 strip = true
 
 # Same speed class as release but builds in seconds; used for day-to-day work.
@@ -65,5 +67,7 @@ inherits = "release"
 lto = false
 codegen-units = 16
 opt-level = 1
+# Tests need it, and this way they and the program share what is built.
+panic = "unwind"
 strip = false
 incremental = true

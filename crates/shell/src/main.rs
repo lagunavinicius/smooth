@@ -114,17 +114,22 @@ fn run(trial: bool) {
         let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
+        panicked()
     }));
-    match std::panic::catch_unwind(|| app::start(how)) {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
-            taskbar::give_back(PATIENCE);
-            install::failed(&e);
-            std::process::exit(1);
-        }
-        Err(_) => {
-            taskbar::give_back(PATIENCE);
-            std::process::exit(guard::PANIC as i32);
-        }
+    if let Err(e) = app::start(how) {
+        taskbar::give_back(PATIENCE);
+        install::failed(&e);
+        std::process::exit(1);
     }
+}
+
+/// Ends what cannot go on, without going back up the stack: the code for that would be a third of the program.
+fn panicked() -> ! {
+    // Our own threads have names, and each does one thing. That one stops then, the rest goes on.
+    if std::thread::current().name().is_some_and(|n| n != "main") {
+        util::end_thread();
+    }
+    smooth_core::store::finish_writing();
+    taskbar::give_back(PATIENCE);
+    util::end_process(guard::PANIC)
 }

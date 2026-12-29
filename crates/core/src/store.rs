@@ -7,7 +7,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{channel, SendError, Sender};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 /// Files that were there but could be neither read nor moved out of the way.
 static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
@@ -17,7 +18,7 @@ static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
 /// text is copied to `.bad` first.
 pub fn read(path: &Path) -> Option<String> {
     for wait in [0, 50, 150, 400, 900] {
-        std::thread::sleep(std::time::Duration::from_millis(wait));
+        std::thread::sleep(Duration::from_millis(wait));
         match std::fs::read(path) {
             Ok(b) => {
                 if let Some(b) = b.strip_prefix(&[0xff, 0xfe]) {
@@ -137,6 +138,9 @@ pub fn tidy(dir: &Path) {
     }
 }
 
+/// The writer of this program, for `finish_writing`.
+static WRITER: OnceLock<Sender<Job>> = OnceLock::new();
+
 /// Writes files one after the other on a thread of its own, so that nothing on the screen waits for the disk.
 pub struct Writer(Sender<Job>);
 enum Job {
@@ -161,6 +165,7 @@ impl Writer {
                 }
             }
         });
+        let _ = WRITER.set(to.clone());
         Writer(to)
     }
     /// An error here is one of the disk too: there was no thread to leave it to.
@@ -175,16 +180,25 @@ impl Writer {
     }
     /// Wait until everything is written. For the end of the program.
     pub fn finish(&self) {
-        let (to, done) = channel();
-        if self.0.send(Job::Done(to)).is_ok() {
-            let _ = done.recv();
-        }
+        finish(&self.0);
     }
 }
 impl Drop for Writer {
-    /// Also after a panic nothing that was to be written is lost.
     fn drop(&mut self) {
         self.finish();
+    }
+}
+fn finish(writer: &Sender<Job>) {
+    let (to, done) = channel();
+    if writer.send(Job::Done(to)).is_ok() {
+        // A disk that sleeps needs a few seconds. One that is gone is no reason to stay forever.
+        let _ = done.recv_timeout(Duration::from_secs(10));
+    }
+}
+/// The same for a program that ends where it stands: also after a panic nothing that was to be written is lost.
+pub fn finish_writing() {
+    if let Some(w) = WRITER.get() {
+        finish(w);
     }
 }
 
