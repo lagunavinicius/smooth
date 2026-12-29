@@ -103,6 +103,8 @@ pub enum Menu {
 pub enum Part {
     /// What is to be seen of it while nobody needs it.
     Rest,
+    /// Whether the island of the music is black or like the bar.
+    Colour,
     /// What the island of the disks tells.
     Disk,
     /// Which open apps the bar of each screen shows.

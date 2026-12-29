@@ -2,7 +2,7 @@
 //! right-click, so the two cannot offer different things.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::config::{AppsOn, Bar, Config, DiskShows, Edge, Island};
+use smooth_core::config::{AppsOn, Bar, Config, DiskShows, Edge, Island, MusicColor};
 use smooth_core::i18n::tr;
 use smooth_core::stand::{has_summary, Rest};
 use std::rc::Rc;
@@ -170,6 +170,9 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
                 v.push(Row::Lead { page: Page::Bar, sub: tr("Place on the screen") });
             }
             if bar.has(i) {
+                let items = [(tr("Black"), MusicColor::Black), (tr("As the bar"), MusicColor::Bar)];
+                let items = items.map(|(label, on)| (label, bar.music_color == on, set(move |c| c.bar.music_color = on)));
+                v.push(Row::Pick { part: Part::Colour, sub: "", items: items.into() });
                 let act = set(|c| c.bar.lyrics ^= true);
                 v.push(Row::Switch { title: tr("Lyrics beside the player"), sub: tr("Sends title, artist and length of each song to lrclib.net"), on: bar.lyrics, act });
             }
@@ -184,6 +187,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
 pub fn part_name(p: Part) -> &'static str {
     match p {
         Part::Rest => tr("When not in use"),
+        Part::Colour => tr("Colour"),
         Part::Disk => tr("On the disk island"),
         Part::OpenApps => tr("Open apps"),
         Part::Hidden => tr("Hidden from the bar"),
@@ -274,7 +278,8 @@ pub mod tests {
         let all: Vec<Row> = Island::ALL.iter().flat_map(|i| rows(&st, *i)).collect();
         let made = after(&st.cfg, acts(&all).into_iter());
         type Get = fn(&Bar) -> String;
-        let old: [(&str, Get); 10] = [
+        let old: [(&str, Get); 11] = [
+            ("colour of the music", |b| format!("{:?}", b.music_color)),
             ("music at the top", |b| format!("{}", b.music_top)),
             ("lyrics", |b| format!("{}", b.lyrics)),
             ("open apps", |b| format!("{:?}", b.apps_on)),

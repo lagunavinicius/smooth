@@ -71,13 +71,21 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         v.extend(new.into_iter().map(Some));
     };
     let mut opened = vec![];
+    // Those that would make the menu long are one line of it.
+    let behind = |p: Part| match p {
+        Part::OpenApps => Some(g::WINDOW),
+        Part::Colour => Some(g::BRUSH),
+        _ => None,
+    };
     for row in island::rows(st, i) {
-        let list = matches!(row, Row::Pick { part, .. } if part != Part::OpenApps);
+        let list = matches!(row, Row::Pick { part, .. } if behind(part).is_none());
         let new = match row {
             Row::There { title, on, off, act, .. } => vec![if on { Item::new(g::HIDE, off, act) } else { Item::new(g::ADD, title, act) }],
             Row::Switch { title, on, act, .. } => vec![Item { role: Role::Toggle(on), ..Item::new(if on { g::CHECK } else { NONE }, title, act) }],
-            Row::Pick { part: Part::OpenApps, .. } => vec![Item::new(g::WINDOW, island::part_name(Part::OpenApps), Act::Open(What::Menu(Menu::Part(i, Part::OpenApps))))],
-            Row::Pick { part, .. } => std::iter::once(Item::new(HEAD, island::part_name(part), Act::None)).chain(choices(st, i, part)).collect(),
+            Row::Pick { part, .. } => match behind(part) {
+                Some(glyph) => vec![Item::new(glyph, island::part_name(part), Act::Open(What::Menu(Menu::Part(i, part))))],
+                None => std::iter::once(Item::new(HEAD, island::part_name(part), Act::None)).chain(choices(st, i, part)).collect(),
+            },
             Row::Slide { title, value, slide, .. } => vec![Item { slide: Some(value), ..Item::new(g::SHRINK, title, Act::Slide(slide)) }],
             // All of them are behind one line.
             Row::Do { part: Some(p), .. } if opened.contains(&p) => vec![],
@@ -383,6 +391,15 @@ mod tests {
                 assert!(page.len() == menu.len() && page.iter().all(|c| menu.contains(c)), "{island:?}: {} on the page, {} in the menu", page.len(), menu.len());
             }
         }
+    }
+    #[test]
+    fn the_colour_of_the_music_takes_one_line() {
+        let mut st = super::super::engine::tests::state();
+        st.cfg.bar.put(Island::Music, true);
+        let v: Vec<Item> = own(&st, Island::Music).into_iter().flatten().collect();
+        assert_eq!(v.iter().filter(|i| i.leads() && matches!(i.act, Act::Open(What::Menu(Menu::Part(Island::Music, Part::Colour))))).count(), 1);
+        assert!(v.iter().all(|i| i.label != tr("Black") && i.label != tr("As the bar")));
+        assert_eq!(choices(&st, Island::Music, Part::Colour).len(), 2);
     }
     #[test]
     fn the_program_is_still_there_below_the_island() {

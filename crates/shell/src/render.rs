@@ -293,6 +293,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-islands" => What::Menu(Menu::Islands),
         "menu-rest" => What::Menu(Menu::Part(Island::Status, Part::Rest)),
         "menu-apps" => What::Menu(Menu::Part(Island::Apps, Part::OpenApps)),
+        "menu-music" => What::Menu(Menu::Island(Island::Music)),
+        "menu-colour" => What::Menu(Menu::Part(Island::Music, Part::Colour)),
         "menu-hidden" => What::Menu(Menu::Part(Island::Apps, Part::Hidden)),
         "menu-island" => What::Menu(Menu::Island(Island::Status)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
