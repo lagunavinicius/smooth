@@ -124,6 +124,20 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
     let f = wic()?;
     copy_out(&f, &largest(&open(&f, path)?)?.cast()?, max)
 }
+/// The first picture of a file from a stranger, scaled down like that. One that moves is not gone through. The size
+/// it claims counts before the scaling: some kinds have to be decoded whole for that.
+pub fn first(path: &str, max: u32) -> Result<Pixels> {
+    unsafe {
+        let f = wic()?;
+        let fr = open(&f, path)?.GetFrame(0)?;
+        let (mut w, mut h) = (0, 0);
+        fr.GetSize(&mut w, &mut h)?;
+        if !fits(w, h) {
+            return Err(E_OUTOFMEMORY.into());
+        }
+        copy_out(&f, &fr.cast()?, max)
+    }
+}
 fn open(f: &IWICImagingFactory, path: &str) -> Result<IWICBitmapDecoder> {
     unsafe { f.CreateDecoderFromFilename(&crate::util::wide(path.as_ref()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand) }
 }
@@ -468,6 +482,25 @@ mod tests {
         }
         // Three large screens next to each other are nothing unusual.
         assert!(fits(3 * 7680, 4320) && !fits(u32::MAX, u32::MAX));
+    }
+    #[test]
+    fn of_a_preview_only_the_first_picture_counts() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let at = std::env::temp_dir().join(format!("smooth-first-{}", std::process::id()));
+        let read = |bytes: &[u8], f: fn(&str, u32) -> Result<Pixels>, max| {
+            std::fs::write(&at, bytes).unwrap();
+            f(&at.to_string_lossy(), max).map(|p| (p.w, p.h, p.bgra[..4].to_vec()))
+        };
+        // Black and white; one black pixel, and then two white ones.
+        let mut gif = b"GIF89a\x02\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        gif.extend(b",\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0");
+        gif.extend(b",\0\0\0\0\x02\0\x01\0\0\x02\x02\x4c\x0a\0;");
+        assert_eq!(read(&gif, first, 0).unwrap(), (1, 1, vec![0, 0, 0, 255]));
+        assert_eq!(read(&gif, load, 0).unwrap(), (2, 1, vec![255; 4]), "the largest one");
+        assert_eq!(read(&claims(300, 200), first, 30).map(|p| (p.0, p.1)).unwrap(), (30, 20));
+        assert!(read(&claims(34_000, 32_000), first, 30).is_err(), "it would be small in the end, but not on the way");
+        assert!(read(b"no picture", first, 30).is_err());
+        let _ = std::fs::remove_file(&at);
     }
     #[test]
     fn colours_keep_their_meaning() {

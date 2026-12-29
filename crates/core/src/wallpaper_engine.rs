@@ -142,6 +142,28 @@ pub fn arrange(all: &mut [Wallpaper], config: &Config) {
     all.sort_by_cached_key(|w| (!w.active, w.recent.unwrap_or(usize::MAX), w.title.to_lowercase()));
 }
 
+/// News for a list somebody is looking at. What was there stays where it was, whatever is shown by now: nothing
+/// jumps away from under the pointer. What is new goes to the end.
+pub fn stay(old: &[Wallpaper], mut new: Vec<Wallpaper>) -> Vec<Wallpaper> {
+    let places: std::collections::HashMap<String, usize> = old.iter().enumerate().map(|(i, w)| (key(&w.project), i)).collect();
+    new.sort_by_cached_key(|w| places.get(&key(&w.project)).copied().unwrap_or(usize::MAX));
+    new
+}
+
+/// Those with every word of `query` in their title, accents and capitals aside. All of them without one.
+pub fn find<'a>(all: &'a [Wallpaper], query: &str) -> Vec<&'a Wallpaper> {
+    let plain = |s: &str| s.chars().flat_map(|c| crate::search::fold(c).to_lowercase()).collect::<String>();
+    let query = plain(query);
+    let words: Vec<&str> = query.split_whitespace().collect();
+    all.iter().filter(|w| words.is_empty() || Some(plain(&w.title)).is_some_and(|t| words.iter().all(|x| t.contains(x)))).collect()
+}
+
+/// Whether a title is likely cut off under its picture, so that it is worth telling in full. A guess, because
+/// measuring hundreds of them takes too long. Signs of Chinese, Japanese and Korean are twice as wide as letters.
+pub fn long(title: &str) -> bool {
+    title.chars().map(|c| if c >= '\u{1100}' { 2 } else { 1 }).sum::<usize>() > 17
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,5 +258,32 @@ mod tests {
         assert_eq!(argument(r"\\?\UNC\nas\we\project.json"), "//nas/we/project.json");
         assert_eq!(screen_number("Monitor12"), Some(12));
         assert_eq!(screen_number(r"\\?\DISPLAY#X"), None);
+    }
+
+    fn some(title: &str) -> Wallpaper {
+        Wallpaper { project: PathBuf::from(format!(r"C:\ws\{title}\project.json")), title: title.into(), preview: None, active: false, screens: vec![], recent: None }
+    }
+    #[test]
+    fn nothing_jumps_in_a_list_that_is_looked_at() {
+        let old = ["Harbour", "Pier", "Tide"].map(some);
+        let mut now: Vec<_> = ["Tide", "New", "Pier"].map(some).into();
+        now[0].active = true;
+        let after = stay(&old, now);
+        assert_eq!(after.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Pier", "Tide", "New"]);
+        assert!(after[1].active, "the news about it counts all the same");
+    }
+    #[test]
+    fn a_title_is_found_by_its_words() {
+        let all = ["Łódź at Night", "Night Rain", "静かな海"].map(some);
+        let titles = |q: &str| find(&all, q).iter().map(|w| w.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(" "), ["Łódź at Night", "Night Rain", "静かな海"]);
+        assert_eq!(titles("night LODZ"), ["Łódź at Night"]);
+        assert_eq!(titles("海"), ["静かな海"]);
+        assert!(titles("night sun").is_empty());
+    }
+    #[test]
+    fn only_long_titles_are_told_again() {
+        assert!(!long("Harbour at Dusk") && !long("静かな海の朝"));
+        assert!(long("Harbour at Dusk with Rain") && long("静かな海の朝とやさしい雨"));
     }
 }

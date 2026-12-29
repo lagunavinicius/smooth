@@ -37,7 +37,7 @@ impl Cx<'_> {
     }
 }
 
-const TILE: f32 = 480.0;
+pub const TILE: f32 = 480.0;
 /// Where strip `i` begins and how high it is. It ends on a whole pixel, or two strips would share one,
 /// and what is translucent would show a line there.
 fn strip(i: i32, total: f32, k: f32) -> (f32, f32) {

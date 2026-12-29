@@ -258,6 +258,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         "music" => What::Music,
+        "wallpapers" => engine(st, "")?,
         _ => match name.split_once('-') {
             // The island of the music, and its player in every state it can be in.
             Some(("music", mode)) => {
@@ -298,6 +299,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     _ => What::Music,
                 }
             }
+            Some(("wallpapers", mode)) => engine(st, mode)?,
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
@@ -427,6 +429,95 @@ fn copy(st: &mut State) {
     if let Some(i) = st.stash.items.iter().find(|i| i.shot()) {
         st.shot = Some(Shot { id: i.id, until: Instant::now() + Duration::from_secs(60), away: false });
     }
+}
+
+/// Wallpaper Engine as it may be found, with wallpapers that do not exist.
+fn engine(st: &mut State, mode: &str) -> Option<What> {
+    use smooth_platform::wallpaper_engine::{State as Is, Wallpaper};
+    let e = &mut st.engine;
+    e.choose(mode != "windows");
+    e.state = Some(match mode {
+        "closed" | "starting" => Is::Closed,
+        "elevated" => Is::Elevated,
+        "missing" => Is::Missing,
+        "" | "odd" | "search" | "nothing" | "empty" | "windows" => Is::Running,
+        _ => return None,
+    });
+    e.starting = mode == "starting";
+    // Only what comes with Windows: the others may be somebody's own.
+    st.wallpapers = ["Windows\\img19", "ThemeA\\img21", "ThemeB\\img25", "ThemeC\\img30", "ThemeD\\img33"].map(|n| format!("C:\\Windows\\Web\\Wallpaper\\{n}.jpg")).into();
+    let plain = [
+        "Harbour at Dusk",
+        "Tide Lines",
+        "Northern Lights",
+        "Paper Boats",
+        "Quiet Hours",
+        "Rain on Glass",
+        "Lighthouse",
+        "Slow Orbit",
+        "Pine Ridge",
+        "Low Sun",
+        "Glass Garden",
+        "Drift",
+        "Winter Pier",
+        "Ember",
+    ];
+    let odd = [
+        "Harbour at Dusk with Rain on the Water and a Very Slow Boat",
+        "静かな港の夕暮れとやさしい雨の音",
+        "Тихая гавань на закате",
+        "Donaudampfschifffahrtsgesellschaftskapitän",
+        "مرفأ هادئ عند الغروب",
+        "조용한 항구의 저녁",
+        "🌊🌙",
+        "3041975122",
+    ];
+    let titles: &[&str] = match mode {
+        "odd" => &odd,
+        "empty" => &[],
+        _ => &plain,
+    };
+    let mut all = vec![];
+    for (i, title) in titles.iter().enumerate() {
+        let dir = std::path::Path::new(r"C:\Wallpapers").join(i.to_string());
+        let w = Wallpaper {
+            project: dir.join("project.json"),
+            title: title.to_string(),
+            preview: (mode != "odd" || i % 3 != 1).then(|| dir.join("preview.gif")),
+            active: i == 0,
+            screens: vec![],
+            recent: None,
+        };
+        // A sun over a sea, each in colours of its own.
+        let turn = |k: f32| (110.0 + 90.0 * (i as f32 * 1.7 + k).sin()) as u8;
+        let (sky, sea) = ([turn(0.0), turn(2.0), turn(4.0)], [turn(1.0) / 3, turn(3.0) / 3, turn(5.0) / 3]);
+        let mut bgra = vec![];
+        for y in 0..128i32 {
+            for x in 0..128i32 {
+                let sun = (x - 30 - (i as i32 * 23) % 70).pow(2) + (y - 60).pow(2) < 220 && y < 76;
+                let p = if sun {
+                    [210, 235, 255]
+                } else if y < 76 {
+                    sky.map(|v| (v as i32 + y - 40).clamp(0, 255) as u8)
+                } else {
+                    sea
+                };
+                bgra.extend([p[0], p[1], p[2], 255]);
+            }
+        }
+        if let Some(p) = &w.preview {
+            e.put(p, (mode != "odd" || i % 3 != 2).then_some(Pixels { w: 128, h: 128, bgra }));
+        }
+        all.push(w);
+    }
+    if matches!(e.state, Some(Is::Running)) {
+        e.all = Some(all);
+    }
+    if let Some(q) = Some(mode).and_then(|m| [("search", "li"), ("nothing", "volcano")].into_iter().find(|x| x.0 == m)) {
+        st.drafts.insert(Field::Wallpapers, TextBox::new(q.1));
+        st.field = Some(Field::Wallpapers);
+    }
+    Some(What::Widget(Island::Wallpaper))
 }
 
 /// The parts of views, each in a file of its own and without the glass, for putting them together elsewhere.
