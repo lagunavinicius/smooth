@@ -24,10 +24,10 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// All that is left of an island at the edge of the screen, without the soft ends, which make it longer by half of each.
 pub const LINE: (f32, f32) = (stand::FLAT + stand::END, stand::HIGH);
-/// How large something is that is only a mark. What is black grows its ends itself; glass is as long as all of the mark that
-/// takes its place.
-pub fn line(black: bool) -> (f32, f32) {
-    if black {
+/// How large something is that is only a mark. What is one with the edge grows its ends itself; glass is as long as all of the mark
+/// that takes its place.
+pub fn line(joined: bool) -> (f32, f32) {
+    if joined {
         LINE
     } else {
         (stand::LONG, stand::HIGH)
@@ -204,10 +204,11 @@ pub fn meters(st: &State) -> [(u64, String); 5] {
 /// Those with a curve. It moves on even then.
 pub fn curves(st: &State) -> u64 {
     use super::topic::*;
+    // An upright one has no room for it.
+    let of = |i: Island, t: u64| if st.cfg.bar.edge_of(i).upright() { 0 } else { t };
     match st.cfg.bar.meters {
-        _ if st.cfg.bar.edge.upright() => 0,
-        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
-        Meters::Full => CPU,
+        Meters::Full if gpu(st).1 == GpuShows::Load => of(Island::Cpu, CPU) | of(Island::Gpu, GPU),
+        Meters::Full => of(Island::Cpu, CPU),
         _ => 0,
     }
 }
@@ -546,7 +547,7 @@ pub fn status(st: &State) -> Vec<String> {
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
 fn pinned_tray(st: &State, ctx: Ctx) -> (Vec<usize>, usize) {
-    let (pins, slots) = (st.tray_pins(), ((st.cfg.bar.edge.turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2));
+    let (pins, slots) = (st.tray_pins(), ((st.cfg.bar.edge_of(Island::Tray).turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2));
     let visible = if pins.len() > slots && !st.cfg.bar.tray_arrow { slots - 1 } else { pins.len().min(slots) };
     (pins, visible)
 }
@@ -570,7 +571,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if pins.is_empty() && !others {
         return;
     }
-    let edge = st.cfg.bar.edge;
+    let edge = st.cfg.bar.edge_of(Island::Tray);
     f.gap(5.0);
     if others {
         f.add(28.0, |ui, r| {
@@ -607,7 +608,7 @@ pub fn desk_name(st: &State, n: usize) -> String {
     }
 }
 fn desks(f: &mut Flow, st: &State) {
-    let (c, edge) = (f.c, st.cfg.bar.edge);
+    let (c, edge) = (f.c, st.cfg.bar.edge_of(Island::Desktops));
     f.gap(8.0);
     for (n, d) in st.desks.all.iter().enumerate() {
         let on = n == st.desks.shown;
@@ -890,7 +891,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let level = device_level(d);
                 if !level.is_empty() {
                     f.step(4.0);
-                    f.sized(&level, "", if f.down { 12.0 } else { 13.0 }, 600, col);
+                    // Two of a pair are below each other on an upright one.
+                    let parts: Vec<_> = if f.down { level.split(", ").collect() } else { vec![&level] };
+                    parts.into_iter().for_each(|l| f.sized(l, "", if f.down { 12.0 } else { 13.0 }, 600, col));
                 }
                 if d.charging {
                     f.step(2.0);
@@ -1079,7 +1082,7 @@ pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
 /// How wide the title next to an icon is, and all of them together. They share what the icons leave of a good part of the
 /// screen, and go when that is too little to read.
 pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
-    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.cfg.bar.edge.upright() {
+    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.cfg.bar.edge_of(Island::Apps).upright() {
         return (0.0, 0.0);
     }
     let all = st.tasks_on(ctx.monitor);
@@ -1093,7 +1096,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
-    let (c, edge) = (f.c, st.cfg.bar.edge);
+    let (c, edge) = (f.c, st.cfg.bar.edge_of(Island::Apps));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
     f.gap(5.0);
@@ -1269,8 +1272,12 @@ const COVER: f32 = 48.0;
 
 /// The cover, at the beginning of what is playing.
 fn cover(f: &mut Flow, st: &State, t: &Track, room: &Room) {
-    let c = f.c;
     f.gap(room.left);
+    art(f, st, t, room);
+    f.gap(10.0);
+}
+fn art(f: &mut Flow, st: &State, t: &Track, room: &Room) {
+    let c = f.c;
     f.add(room.cover, |ui, r| {
         let r = r.center(room.cover, room.cover);
         match &st.cover {
@@ -1284,7 +1291,6 @@ fn cover(f: &mut Flow, st: &State, t: &Track, room: &Room) {
             None => ui.picture(&IconRef::App(t.app.clone()), r),
         }
     });
-    f.gap(10.0);
 }
 /// How wide the title and the artist are, as far as there is room for them.
 fn named(f: &Flow, t: &Track) -> f32 {
@@ -1316,6 +1322,15 @@ fn wave(f: &mut Flow, st: &State, room: &Room) {
 /// What is playing, in an island of its own.
 fn media(f: &mut Flow, st: &State) {
     let Some(t) = &st.track else { return };
+    if f.down {
+        // No title: one that is turned is no pleasure to read, and there is no room for one that is not.
+        let c = f.c;
+        f.gap(10.0);
+        art(f, st, t, &IN_ISLAND);
+        f.gap(7.0);
+        f.add(18.0, |ui, r| ui.out.wave = Some((r.center(24.0, 18.0), music_color(st, &c))));
+        return f.gap(12.0);
+    }
     cover(f, st, t, &IN_ISLAND);
     f.add(named(f, t), |ui, r| names(ui, st, t, r));
     wave(f, st, &IN_ISLAND);

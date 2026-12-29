@@ -3,15 +3,17 @@ use crate::acts::At;
 use crate::app::{App, Tick, CALLED};
 use crate::drop::{self, Does, Hint, Load};
 use crate::jobs::Msg;
-use crate::layout::GAP;
-use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
+use crate::layout::{Ground, GAP};
+use crate::overlay::{in_the_middle, Cargo, Lifted, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{DragIcon, Place, Poke, Pull};
 use crate::ui::{g, Role, Spot};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
+use smooth_core::arrange::{Arrangement, Slot as Row};
 use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
+use smooth_core::drag::{At as Where, End};
 use smooth_core::drops::Offer;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
@@ -62,14 +64,23 @@ pub enum Grab {
     Tray,
     /// Pressed on an island where it has no button.
     Rim(Island, f32, f32),
-    /// An island being moved, and how far from its middle it is held.
-    Island(Island, f32),
+    /// An island being moved.
+    Island(Box<Carry>),
     /// A window hanging on the pointer by its picture.
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
     Beside,
     /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
     Sheet((f32, f32), (f32, f32)),
+}
+
+/// An island on the pointer. The settings show where it would go, but nothing is kept before it is let go.
+pub struct Carry {
+    island: Island,
+    drag: smooth_core::drag::Drag<Row>,
+    /// All of them as they were when it was taken.
+    before: Arrangement,
+    ground: Ground,
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -119,7 +130,7 @@ pub const RESTS: Duration = Duration::from_secs(4);
 const APP_DRAG: f32 = 5.0;
 /// How long an app rests on another one before the folder of the two shows.
 const GROUP_DELAY: u64 = 220;
-const ISLAND_DRAG: f32 = 9.0;
+const ISLAND_DRAG: f32 = smooth_core::drag::START;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
@@ -201,8 +212,6 @@ impl App {
         }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let along = |p: (f32, f32)| self.screens[n].edge.turn(p).0;
-        let at = along((x, y));
         match &self.grab {
             Grab::None => {
                 self.point(n, Some((x, y)));
@@ -242,7 +251,7 @@ impl App {
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
-                        self.drag_app(n, at);
+                        self.drag_app(n, (x, y));
                     }
                     (slot, Some(key)) if far > APP_DRAG && *slot != Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked => {
                         let (slot, place) = (*slot, *place);
@@ -255,11 +264,11 @@ impl App {
                         self.dirty |= topic::TRAY;
                         self.drag_tray();
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.can_drag(n, *i) => {
-                        let (i, place, from) = (*i, *place, along((*px, *py)));
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.is_island(n, *slot) && self.can_drag(n, *i) => {
+                        let (i, place, from) = (*i, *place, (*px, *py));
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
-                        self.take_island(n, i, from, at);
+                        self.take_island(n, i, from, (x, y));
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -289,14 +298,14 @@ impl App {
                 let (slot, d) = (*slot, *d);
                 self.scroll_to(n, slot, y - d);
             }
-            Grab::App(..) => self.drag_app(n, at),
+            Grab::App(..) => self.drag_app(n, (x, y)),
             Grab::Start { .. } => self.drag_pin(n, x, y),
             Grab::Rim(i, px, py) => {
                 if (x - px).hypot(y - py) > ISLAND_DRAG && self.can_drag(n, *i) {
-                    self.take_island(n, *i, along((*px, *py)), at);
+                    self.take_island(n, *i, (*px, *py), (x, y));
                 }
             }
-            Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
+            Grab::Island(_) => self.drag_island(n, (x, y)),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
             Grab::Sheet(from, was) => {
@@ -353,6 +362,13 @@ impl App {
 
     /// The window on the pointer follows it, and where it would go is marked.
     pub fn haul(&mut self) {
+        if matches!(self.grab, Grab::Island(_)) {
+            self.later(Tick::Haul, 60);
+            if util::pressed(VK_ESCAPE) {
+                self.put_back();
+            }
+            return;
+        }
         let Some(mut c) = self.shown.cargo else { return };
         // The keyboard belongs to another program, so nobody tells us about its keys.
         self.later(Tick::Haul, 60);
@@ -364,8 +380,8 @@ impl App {
         let (x, y) = c.at;
         let glass = |s: &crate::overlay::Overlay| {
             let (x, y) = s.point(x - s.m.x, y - s.m.y);
-            // The island of the music lies where a window is let go to be maximised.
-            s.hit(&self.st, x, y).is_some_and(|h| h.0 != Slot::Bar(Island::Music)) || s.on_band(&self.st, x, y)
+            // The island of the music lies where a window is let go to be maximised, and another one can lie anywhere.
+            s.hit(&self.st, x, y).is_some_and(|h| !matches!(h.0, Slot::Bar(i) if self.st.cfg.bar.is_apart(i))) || s.on_band(&self.st, x, y)
         };
         let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
         c.to = if back { None } else { wins::landing(c.win, x, y) };
@@ -419,7 +435,7 @@ impl App {
         self.point_at_tray(n, hit, at);
         if hit == self.hover {
             if let (true, Some(at)) = (over_apps, at) {
-                self.screens[n].lens_to(at);
+                self.screens[n].lens_to(&self.st, at);
             }
             return;
         }
@@ -434,7 +450,7 @@ impl App {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
-                    self.screens[k].magnify(None, self.motion);
+                    self.screens[k].magnify(&self.st, None, self.motion);
                 }
             }
         }
@@ -444,7 +460,7 @@ impl App {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at, self.motion);
+                self.screens[n].magnify(&self.st, at, self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -521,7 +537,7 @@ impl App {
         let over = self.on_island().map(|(id, i)| (id, i, self.rests(id, i)));
         // Along a row the pointer crosses more than on its way from the music.
         let back = if self.called.is_some_and(|c| self.st.cfg.bar.hides(c.1)) { 400 } else { 300 };
-        if let Some(ms) = calls(over, self.called, back) {
+        if let Some(ms) = calls(over, self.called, back, |i| self.st.cfg.bar.is_apart(i)) {
             self.after(Tick::Call, ms);
         }
     }
@@ -665,7 +681,7 @@ impl App {
             if self.soft && slot != Slot::Pop {
                 self.close(false);
             }
-            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
+            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r, owner: self.owner(mon, slot, (r.x, r.y)) });
             self.dirty |= topic::VIEW;
         }
     }
@@ -673,7 +689,7 @@ impl App {
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         self.dropping = false;
-        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. }) {
+        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Island(_) | Grab::Start { .. }) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
@@ -721,7 +737,7 @@ impl App {
             // Between the islands of a bar in one piece. Next to a panel this is outside, as anywhere else.
             if self.screens[n].on_band(&self.st, x, y) {
                 if button == Button::Right {
-                    self.open_menu(What::Menu(Menu::Islands), self.screens[n].m.id, x, y);
+                    self.open_menu(What::Menu(Menu::Islands), self.screens[n].m.id, None, x, y);
                 } else if !self.panel().is_some_and(in_the_middle) {
                     self.close(true);
                 }
@@ -747,9 +763,15 @@ impl App {
             }
             // On an empty part of the bar the right button still means the bar's menu.
             if let (Slot::Bar(i), true, Button::Right) = (slot, self.is_island(n, slot), button) {
-                self.open_menu(What::Menu(Menu::Island(i)), self.screens[n].m.id, x, y);
-            } else if self.soft && self.panel() == Some(&What::Music) && button == Button::Left {
-                self.keep_open(h);
+                let id = self.screens[n].m.id;
+                self.open_menu(What::Menu(Menu::Island(i)), id, self.owner(id, slot, (x, y)), x, y);
+            } else if slot == Slot::Bar(Island::Music) && self.panel() == Some(&What::Music) && button == Button::Left {
+                if self.soft {
+                    self.keep_open(h);
+                }
+                // It opens by itself, so it is taken by its player as often as not.
+                win::capture(Some(h));
+                self.grab = Grab::Rim(Island::Music, x, y);
             } else {
                 self.set_field(self.home_field().filter(|f| *f != Field::Find));
                 if let (Slot::Bar(i), Button::Left, true) = (slot, button, self.is_island(n, slot)) {
@@ -830,7 +852,7 @@ impl App {
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         // A fast drag can arrive as a press and a release without an intervening move.
-        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
+        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Island(_) | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -900,10 +922,7 @@ impl App {
                     }
                 }
             }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(c) => self.drop_island(*c),
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
             _ => {}
@@ -937,8 +956,9 @@ impl App {
                     self.point(n, None);
                 }
             }
-            Grab::Island(..) => {
+            Grab::Island(c) => {
                 self.shown.held = None;
+                self.st.cfg.bar.set_arrangement(c.before);
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
@@ -1053,11 +1073,12 @@ impl App {
         self.dirty |= topic::SEARCH;
     }
 
-    /// `x`: where along the bar the pointer is, also for the two after this.
-    fn drag_app(&mut self, n: usize, x: f32) {
+    fn drag_app(&mut self, n: usize, at: (f32, f32)) {
         let Grab::App(key, _) = &self.grab else { return };
         let key = key.clone();
-        let (scale, edge) = (self.screens[n].scale, self.screens[n].edge);
+        // Along the island itself, which can stand while the bar lies.
+        let (scale, edge) = (self.screens[n].scale, self.st.cfg.bar.edge_of(Island::Apps));
+        let x = edge.turn(at).0;
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let start = edge.turn((s.rect.x, s.rect.y)).0;
         let all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.app()?))).collect();
@@ -1087,41 +1108,86 @@ impl App {
     }
     /// Can this island be dragged now? The settings may stay open meanwhile: they are what says that it can.
     fn can_drag(&self, n: usize, i: Island) -> bool {
-        !self.st.cfg.bar.locked && self.screens[n].side == Side::Here && self.is_island(n, Slot::Bar(i)) && i != Island::Music && (self.soft || self.panel().is_none_or(in_the_middle))
+        let there = self.screens[n].side == Side::Here || self.st.cfg.bar.is_apart(i) && self.screens[n].shows(i);
+        let player = i == Island::Music && self.panel() == Some(&What::Music);
+        !self.st.cfg.bar.locked && there && (player || self.is_island(n, Slot::Bar(i)) && (self.soft || self.panel().is_none_or(in_the_middle)))
     }
-    /// Take an island that was pressed at `px`; it stays under the pointer the way it was taken.
-    fn take_island(&mut self, n: usize, i: Island, px: f32, x: f32) {
-        let Some(r) = self.screens[n].island(i) else { return };
-        let grip = px - self.screens[n].seat(r).middle();
+    /// Take an island that was pressed at `from`; it stays under the pointer the way it was taken.
+    fn take_island(&mut self, n: usize, i: Island, from: (f32, f32), at: (f32, f32)) {
+        let before = self.st.cfg.bar.arrangement();
+        let (Some(r), Some(was)) = (self.screens[n].island(i), before.at(i)) else { return };
         self.hide_tip();
         // On an upright bar it is carried in short.
         self.st.keys = None;
-        if self.soft {
+        if self.soft || i == Island::Music && self.panel() == Some(&What::Music) {
             self.close(false);
         }
-        self.grab = Grab::Island(i, grip);
-        self.drag_island(n, i, x - grip);
+        let ground = Ground::new(&mut self.st, &self.gfx.shared, self.screens[n].ctx, i);
+        self.grab = Grab::Island(Box::new(Carry { island: i, drag: smooth_core::drag::Drag::press(was, r, from, self.st.cfg.bar.edge_of(i)), before, ground }));
+        // The keyboard belongs to another program, so it is asked for Esc. An earlier press does not count.
+        util::pressed(VK_ESCAPE);
+        self.later(Tick::Haul, 60);
+        self.drag_island(n, at);
     }
-    /// The island is held with its middle at `x`, and the others make room where it would go.
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((self.screens[n].m.id, i, x));
+    /// The pointer has the island at that point. The others make room where it would go, or close up while it stands by itself.
+    fn drag_island(&mut self, n: usize, at: (f32, f32)) {
+        let Grab::Island(mut c) = std::mem::replace(&mut self.grab, Grab::None) else { return };
+        let i = c.island;
+        let free = |a: Where<Row>| matches!(a, Where::Free(_));
+        if let Some(h) = c.drag.moved(at, c.ground.sizes, &c.ground.around(), |r| self.row_for(n, i, r, &c.before)) {
+            let now = c.before.with(i, h.at);
+            if now != self.st.cfg.bar.arrangement() {
+                self.st.cfg.bar.set_arrangement(now);
+            }
+            let leap = self.shown.held.map_or((0.0, 0.0), |h| h.leap);
+            self.shown.held = Some(Lifted { monitor: self.screens[n].m.id, island: i, row: (!free(h.at)).then_some(h.rect), lines: h.lines, leap: (leap.0 + h.leap.0, leap.1 + h.leap.1) });
+            self.dirty |= topic::VIEW;
+        }
+        self.grab = Grab::Island(c);
+    }
+    /// It is let go: only now anything changes, and all of it at once.
+    fn drop_island(&mut self, c: Carry) {
+        self.shown.held = None;
         self.dirty |= topic::VIEW;
+        self.st.cfg.bar.set_arrangement(c.before.clone());
+        if let End::Put(at) = c.drag.drop() {
+            self.set(|x| x.bar.set_arrangement(c.before.with(c.island, at)));
+        }
+    }
+    /// The islands as they were before one of them was taken.
+    pub fn before_drag(&self) -> Option<&Arrangement> {
+        match &self.grab {
+            Grab::Island(c) => Some(&c.before),
+            _ => None,
+        }
+    }
+    /// Whatever comes in between, an island on the pointer goes back to where it was.
+    pub fn put_back(&mut self) {
+        if matches!(self.grab, Grab::Island(_)) {
+            self.let_go();
+            win::capture(None);
+        }
+    }
+    /// The place in the rows that is the closest to one held there. `before`: the rows without it having moved.
+    fn row_for(&self, n: usize, i: Island, r: Rect, before: &Arrangement) -> Row {
+        if i == Island::Music {
+            return Row::Top;
+        }
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
+        let x = s.edge.turn(r.center_point()).0;
         // What is only a detail now keeps the place of the whole island.
         let item = |i: Island, r: Rect| match i {
             Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
             _ => Item { kind: i, w: s.wide(i).unwrap_or(s.edge.turn((r.w, r.h)).0) },
         };
-        let Some(held) = s.island(i).map(|r| item(i, r)) else { return };
+        let held = item(i, r);
         // What has found no room on this screen keeps its place next to the others.
-        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z)).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
-        let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
+        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| !bar.is_apart(b.0) && bar.zone(b.0) == Some(z)).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
+        // One that comes back from elsewhere has none yet.
+        let now = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))).unwrap_or((Bar::ZONES.len(), 0));
         let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
         let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, s.edge.turn((s.ctx.w, s.ctx.h)).0, GAP, bar.distance);
-        if to != now {
-            let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
-            self.set(|c| c.bar.move_to(i, Bar::ZONES[to.0], after));
-        }
+        before.behind(i, to.0, &others[to.0].iter().map(|k| k.kind).collect::<Vec<_>>(), to.1)
     }
 
     fn scroll_to(&mut self, n: usize, slot: Slot, y: f32) {
@@ -1459,6 +1525,14 @@ impl App {
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
+        if matches!(self.grab, Grab::Island(_)) {
+            // What is open would close as well.
+            self.key_used = true;
+            if k == VK_ESCAPE {
+                self.put_back();
+            }
+            return;
+        }
         if matches!(self.grab, Grab::Start { .. }) {
             self.key_used = true;
             if k == VK_ESCAPE {
@@ -1713,7 +1787,7 @@ impl App {
     }
     /// Where something opens that nobody has pointed at: below its button, or beside the middle of one on an upright bar.
     fn below(&self, slot: Slot, r: Rect) -> (f32, f32) {
-        if matches!(slot, Slot::Bar(_)) && self.st.cfg.bar.edge.upright() {
+        if matches!(slot, Slot::Bar(i) if self.st.cfg.bar.edge_of(i).upright()) {
             r.center_point()
         } else {
             (r.x, r.bottom())
@@ -1836,14 +1910,15 @@ impl App {
                 // Not where the button is now: an open panel has pushed it aside, and is about to go.
                 let start = self.screen(here).and_then(|s| crate::layout::start(&self.st, &self.gfx.shared, s.ctx));
                 // Without a Start button it opens at the pill.
-                let start = start.or_else(|| self.screen(here).map(|s| s.place(&self.st, Island::Pill).unwrap_or_else(|| s.anchor(&self.st)).center_point()));
-                let Some((x, y)) = start else { return };
+                let pill = || self.screen(here).map(|s| s.place(&self.st, Island::Pill).unwrap_or_else(|| s.anchor(&self.st)).center_point());
+                let Some((i, (x, y))) = start.map(|at| (Island::Apps, at)).or_else(|| Some((Island::Pill, pill()?))) else { return };
+                let owner = Some(i).filter(|i| self.st.cfg.bar.is_apart(*i));
                 // The keyboard goes back to the same window as before.
                 let before = self.before;
                 self.close(false);
                 self.before = before;
                 let title = crate::views::title(&self.st, &menu);
-                self.open_menu(menu, here, x, y);
+                self.open_menu(menu, here, owner, x, y);
                 crate::uia::announce(self, &title);
             }
             Key::Search => toggle(self, What::Start, false),
@@ -2108,7 +2183,7 @@ impl App {
                 (Some((slot, _)), _) if self.pull(n, slot, at, Pull::Stop) => Under::Moving,
                 (_, Some((true, _))) => Under::Slider,
                 // Windows only drags out of our windows what a mouse holds.
-                (Some((slot, _)), Some((_, false)) | None) if self.is_island(n, slot) => [Under::Bar, Under::Column][self.screens[n].edge.upright() as usize],
+                (Some((slot, _)), Some((_, false)) | None) if self.is_island(n, slot) => [Under::Bar, Under::Column][matches!(slot, Slot::Bar(i) if self.st.cfg.bar.edge_of(i).upright()) as usize],
                 _ => Under::Page,
             };
             self.finger = Some(Touching { win: h, finger: Finger::down(under, at, now), from: (sx, sy), on, felt: false });
@@ -2319,7 +2394,7 @@ impl App {
         }
         if load == Load::Files && slot == Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked && self.screens[n].stand(Island::Apps) == Stand::Out && drop::programs(&names()) {
             let s = self.screens[n].surface(slot)?;
-            let along = |p: (f32, f32)| self.screens[n].edge.turn(p).0;
+            let along = |p: (f32, f32)| self.st.cfg.bar.edge_of(Island::Apps).turn(p).0;
             let at = along((x - s.rect.x, y - s.rect.y));
             let mut before = s.page.out.spots.iter().filter(|p| along(p.r.center_point()) < at).filter_map(|p| p.act.app().cloned());
             return Some(Goal::Pin(before.next_back()));
@@ -2410,7 +2485,7 @@ impl App {
             let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
             rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0)
         };
-        self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from });
+        self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from, owner: None });
         self.dirty |= topic::VIEW;
     }
 }
@@ -2513,28 +2588,29 @@ pub fn rests(stand: Stand, hides: bool, shared: bool) -> Option<u64> {
         _ => None,
     }
 }
-/// Are these at the same edge of the same screen? What was called there stays while the pointer is on any of them.
-fn one_row(a: (isize, Island), b: (isize, Island)) -> bool {
-    a.0 == b.0 && (a.1 == Island::Music) == (b.1 == Island::Music)
+/// Are these in the rows of the same screen? What was called there stays while the pointer is on any of them. Who stands by itself
+/// (`apart`) has nobody beside it.
+fn one_row(a: (isize, Island), b: (isize, Island), apart: impl Fn(Island) -> bool) -> bool {
+    a == b || a.0 == b.0 && !apart(a.1) && !apart(b.1)
 }
 /// When to look whether the pointer has called something, or left what it called. `over`: the screen and the island it is
 /// on, and how long it has to rest there; `called`: where it has called one before; `back`: how long that one waits.
-fn calls(over: Option<(isize, Island, Option<u64>)>, called: Option<(isize, Island)>, back: u64) -> Option<u64> {
+fn calls(over: Option<(isize, Island, Option<u64>)>, called: Option<(isize, Island)>, back: u64, apart: impl Fn(Island) -> bool) -> Option<u64> {
     match (over, called) {
         (Some((id, i, _)), Some(c)) if c == (id, i) => None,
         (Some((_, _, Some(ms))), _) => Some(ms),
-        (Some((id, i, None)), Some(c)) if one_row((id, i), c) => None,
+        (Some((id, i, None)), Some(c)) if one_row((id, i), c, apart) => None,
         (_, Some(_)) => Some(back),
         _ => None,
     }
 }
 /// And then: which one is called. `over`: as before, and whether that one has to be called.
-pub fn called(over: Option<(isize, Island, bool)>, before: Option<(isize, Island)>) -> Option<(isize, Island)> {
+pub fn called(over: Option<(isize, Island, bool)>, before: Option<(isize, Island)>, apart: impl Fn(Island) -> bool) -> Option<(isize, Island)> {
     let (id, i, calls) = over?;
     if calls {
         Some((id, i))
     } else {
-        before.filter(|b| one_row(*b, (id, i)))
+        before.filter(|b| one_row(*b, (id, i), apart))
     }
 }
 /// Has the player opened under a pointer that was about to click the island? `soft`: how long ago it opened by itself.
@@ -2554,7 +2630,7 @@ mod tests {
     fn the_line_of_the_music_is_called_screen_by_screen() {
         let (a, b) = ((1, Island::Music), (2, Island::Music));
         let on = |at: (isize, Island), stand| Some((at.0, at.1, rests(stand, false, false)));
-        let calls = |over, called| calls(over, called, 300);
+        let calls = |over, called| calls(over, called, 300, |i| i == Island::Music);
         assert_eq!(calls(on(a, Stand::Detail), None), Some(160));
         assert_eq!(calls(on(b, Stand::Detail), Some(a)), Some(160), "called on another screen");
         assert_eq!(calls(on(a, Stand::Out), Some(a)), None, "it stays while the pointer is there");
@@ -2567,6 +2643,7 @@ mod tests {
         let (cpu, pill, clock) = ((1, Island::Cpu), (1, Island::Pill), (1, Island::Status));
         // The first two were told to hide, the third was not.
         let on = |at: (isize, Island), stand| Some((at.0, at.1, rests(stand, at != clock, false)));
+        let calls = |over, called, back| calls(over, called, back, |i| i == Island::Music);
         assert_eq!(calls(on(cpu, Stand::Detail), None, 400), Some(30));
         assert_eq!(rests(Stand::Detail, true, true), Some(0), "the pointer would be gone before it has rested");
         assert_eq!(calls(on(cpu, Stand::Out), Some(cpu), 400), None);
@@ -2578,10 +2655,14 @@ mod tests {
         assert_eq!(calls(Some((1, Island::Music, None)), Some(cpu), 400), Some(400));
         assert_eq!(calls(Some((2, Island::Status, None)), Some(cpu), 400), Some(400));
 
+        let called = |over, before| called(over, before, |i| i == Island::Music);
         let after = |over: (isize, Island), calls| called(Some((over.0, over.1, calls)), Some(cpu));
         assert_eq!((after(pill, true), after(clock, false), called(None, Some(cpu))), (Some(pill), Some(cpu), None));
         assert_eq!((after((1, Island::Music), false), after((2, Island::Status), false)), (None, None));
         assert_eq!(called(Some((1, Island::Status, false)), None), None);
+        // One that has left the row neither holds the others nor is held by them.
+        let alone = |a, b| super::called(Some((1, a, false)), Some((1, b)), |i| i == Island::Cpu);
+        assert_eq!((alone(Island::Cpu, Island::Pill), alone(Island::Pill, Island::Cpu), alone(Island::Cpu, Island::Cpu)), (None, None, Some((1, Island::Cpu))));
     }
 
     #[test]

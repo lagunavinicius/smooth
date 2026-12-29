@@ -312,10 +312,11 @@ pub fn programs(files: &[String]) -> bool {
 }
 
 /// Let things be dropped on a window.
-pub fn accept(win: isize) {
+/// `lead`: the window that hears of it, which can be another one of the same screen.
+pub fn accept(win: isize, lead: isize) {
     unsafe {
         let helper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
-        let t: IDropTarget = Target { win, load: Cell::new(Load::Other), helper, said: Default::default() }.into();
+        let t: IDropTarget = Target { win: lead, load: Cell::new(Load::Other), helper, said: Default::default() }.into();
         let _ = RegisterDragDrop(hwnd(win), &t);
     }
 }

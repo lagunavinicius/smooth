@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::painter::Shared;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Solid, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::color::Color;
 use smooth_core::config::{Backing, Bar, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::{Placed, Seat};
@@ -46,6 +46,8 @@ pub struct Panel {
     pub monitor: isize,
     /// What it belongs to: an island, a button, the point of a click.
     pub from: Rect,
+    /// For a tip or a menu: the island that it is about, if that stands by itself.
+    pub owner: Option<Island>,
 }
 
 /// A window taken from the bar by its picture, on its way to another place.
@@ -63,12 +65,16 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    // The music moves no island of the bar, so it has no reason to float.
+    // The music moves no island of the bar, so where it lies it has no reason to float.
     panel_owner(w).filter(|_| !floats(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some_and(|i| i != Island::Music) && (st.cfg.bar.panels_float() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    let bar = &st.cfg.bar;
+    // One that lies by itself can grow, even next to an upright bar. One that is upright has no room for that, as in the column.
+    let upright = |i: Island| bar.is_apart(i) && bar.edge_of(i).upright();
+    let beside = |i: Island| if bar.is_apart(i) { bar.floating_panels } else { bar.panels_float() };
+    panel_owner(w).is_some_and(|i| upright(i) || i != Island::Music && (beside(i) || *w == What::Start && st.cfg.search.start_at != StartAt::Pill))
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -86,9 +92,19 @@ pub fn belongs_to(st: &State, w: &What) -> Option<Island> {
         What::Widget(i) => Some(*i),
         What::Weather | What::Calendar => Some(Island::Status),
         What::Windows(_) => Some(Island::Apps),
-        What::Start if floats(st, w) => Some(Island::Apps),
+        // A pill that is upright by itself still has it, only beside it.
+        What::Start if floats(st, w) && !(st.cfg.search.start_at == StartAt::Pill && st.cfg.bar.beside(Island::Pill)) => Some(Island::Apps),
         w => panel_owner(w),
     }
+}
+/// The island of a screen that stands by itself and has this open, beside it or out of it.
+pub fn loner(st: &State, monitor: isize, p: &Panel) -> Option<Island> {
+    let i = match &p.what {
+        What::Tip(_) | What::Menu(_) => p.owner,
+        w if in_the_middle(w) || centred(st, w) => None,
+        w => belongs_to(st, w),
+    }?;
+    st.apart_on(monitor).any(|a| a == i).then_some(i)
 }
 /// Has the island of a panel just been taken away? `was`: the bar before.
 pub fn orphaned(st: &State, was: &Bar, w: &What) -> bool {
@@ -100,34 +116,48 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
         st.no_place.set(None);
     }
     let row = layout::standing(st, sh, ctx, grown, stands);
-    let pill = row.places.iter().find(|p| p.0 == Island::Pill && st.pill_lies(ctx.monitor)).map(|p| p.1);
+    let alone = || st.apart_on(ctx.monitor).any(|i| i == Island::Pill).then(|| layout::whole(st, sh, *ctx, Island::Pill));
+    let pill = st.pill_lies(ctx.monitor).then(|| row.places.iter().find(|p| p.0 == Island::Pill).map(|p| p.1).or_else(alone)).flatten();
     let Some((p, b)) = open.zip(pill) else { return row };
+    // Its own panels open beside it as it is without that.
+    st.no_place.set(Some(ctx.monitor));
     let a = place_of(st, sh, *ctx, &Panel { from: layout::anchored(&p.what, p.from, &row.places), ..p.clone() });
     if a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom() {
+        st.no_place.set(None);
         return row;
     }
-    st.no_place.set(Some(ctx.monitor));
     layout::standing(st, sh, ctx, grown, stands)
 }
 
 /// Where something goes that is open.
 pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel) -> Rect {
     let s = views::size(st, sh, ctx, &p.what);
+    let own = loner(st, ctx.monitor, p);
+    let whole = |i: Island| layout::whole(st, sh, ctx, i);
     match &p.what {
         What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
         What::Switcher if st.cfg.switcher.place == SwitcherAt::Bar => {
             let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
             let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
-            layout::above(st, ctx, edge.place(screen, middle), s, 10.0)
+            layout::above(st, ctx, None, edge.place(screen, middle), s, 10.0)
         }
         w if in_the_middle(w) => layout::middle(ctx, s),
         w if centred(st, w) => views::start::middle(st, ctx, s),
         What::StartFolder(_) => p.from.center(s.0, s.1),
         What::Note => p.from,
-        What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
-        What::Tip(_) => layout::above(st, ctx, p.from, s, 9.0),
-        w if floats(st, w) => layout::popover(st, ctx, p.from, s),
-        _ => layout::above(st, ctx, p.from, s, 10.0),
+        What::Menu(_) => layout::at(st, ctx, own.map(|i| (i, whole(i))), p.from.x, p.from.y, s),
+        What::Tip(_) => layout::above(st, ctx, own, p.from, s, 9.0),
+        w if floats(st, w) => own.map_or_else(
+            || layout::popover(st, ctx, p.from, s),
+            |i| {
+                let place = |s| layout::popover_apart(st, ctx, i, whole(i), p.from, s);
+                let r = place(s);
+                // The words are added below, so that the keys stay under the pointer when they come.
+                let top = if *w == What::Music { place(views::music::alone(st, ctx)).y.min(ctx.h - layout::MARGIN - r.h) } else { r.y };
+                rect(r.x, top, r.w, r.h)
+            },
+        ),
+        _ => layout::above(st, ctx, own, p.from, s, 10.0),
     }
 }
 
@@ -219,10 +249,12 @@ pub fn stand(bar: &Bar, i: Island, side: Side, k: Known) -> Stand {
         return if side.shows(i) { Stand::Out } else { Stand::Away };
     }
     let follows = if music { Follows::Itself } else { Follows::Bar(bar.hide) };
+    // Away from any edge there is nothing it could be a detail of.
+    let edge = bar.hangs(i).is_some();
     // Its player closes when something becomes full screen, so there it is never needed.
     let needed = !(music && k.full);
     let (open, news) = (k.open && needed, k.news && needed);
-    Stand::of(stand::Scene { rest, follows, edge: true, covered: k.covered, pointed: k.pointed, open, news, out: k.out, near: k.near, full: k.full, floats: bar.floats(i) })
+    Stand::of(stand::Scene { rest, follows, edge, covered: k.covered, pointed: k.pointed, open, news, out: k.out, near: k.near, full: k.full, floats: bar.floats(i) })
 }
 
 #[derive(Default, Clone)]
@@ -232,9 +264,21 @@ pub struct Shown {
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
-    /// An island that is being dragged: on which screen, and where its middle is. On the others it only changes places.
-    pub held: Option<(isize, Island, f32)>,
+    pub held: Option<Lifted>,
     pub cargo: Option<Cargo>,
+}
+
+/// An island that is being dragged. On the other screens it only changes places.
+#[derive(Clone, Copy, Debug)]
+pub struct Lifted {
+    pub monitor: isize,
+    pub island: Island,
+    /// Where it is held while it is one of the row. By itself it stands where the settings say.
+    pub row: Option<Rect>,
+    /// What has caught it: a line from top to bottom, and one across.
+    pub lines: (Option<f32>, Option<f32>),
+    /// How far it has jumped on its own since it was shown last.
+    pub leap: (f32, f32),
 }
 
 /// The layers of a screen, from the top.
@@ -275,6 +319,14 @@ impl Tries {
     }
 }
 
+/// Takes the clicks on an island that stands by itself, for the other window.
+struct Outer {
+    island: Island,
+    win: isize,
+    bounds: (i32, i32, i32, i32),
+    region: Vec<Patch>,
+}
+
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -287,10 +339,8 @@ pub struct Overlay {
     depth: f32,
     pub input: isize,
     pub input_bounds: (i32, i32, i32, i32),
-    /// Takes the clicks on the island of the music, for `input`.
-    music_input: isize,
-    music_bounds: (i32, i32, i32, i32),
-    music_region: Vec<Patch>,
+    /// Made when there is one that needs it, and kept.
+    outer: Vec<Outer>,
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
     /// A point of glass above the bar, see `feel`.
@@ -326,6 +376,10 @@ pub struct Overlay {
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
+    /// The lines that have caught an island which is being dragged.
+    guides: Option<[Frame; 2]>,
+    /// That island. Its glass is made for where it stands once it is let go.
+    lifted: Option<Island>,
     leaving: Vec<(Surface, Option<Carrier>)>,
     /// Drag previews fading out after a drop, and when to remove them.
     fading_drags: Vec<(ContainerVisual, Instant)>,
@@ -345,7 +399,11 @@ pub struct Overlay {
     pub moved: bool,
     runs: Vec<Run<Island>>,
     /// What the glass of each island was made for.
-    joints: Vec<(Island, Joint)>,
+    joints: Vec<(Island, Made)>,
+    /// Where each grows from, and where its shadow falls.
+    ways: Vec<(Island, Stays)>,
+    /// The islands that stand by themselves and have what floats, and the menu.
+    owners: [Option<Island>; 2],
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
     /// What was out of sight goes to its new place unseen.
@@ -367,13 +425,12 @@ impl Overlay {
     /// `covered`: something is full screen there, so it starts out of sight. `game`: as after `vanish`.
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor, covered: bool, game: bool) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
-        let made = win::second(input).and_then(|music_input| Self::inside(gfx, st, m, [show, input, music_input], covered, game).inspect_err(|_| win::destroy(music_input)));
-        made.inspect_err(|_| {
+        Self::inside(gfx, st, m, [show, input], covered, game).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })
     }
-    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, [show, input, music_input]: [isize; 3], covered: bool, game: bool) -> Result<Overlay> {
+    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, [show, input]: [isize; 2], covered: bool, game: bool) -> Result<Overlay> {
         let (scale, edge) = (m.scale * st.cfg.general.size / 100.0, st.cfg.bar.edge);
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
@@ -403,9 +460,7 @@ impl Overlay {
             depth: layout::strip(st),
             input,
             input_bounds: (0, 0, 1, 1),
-            music_input,
-            music_bounds: (0, 0, 1, 1),
-            music_region: vec![],
+            outer: vec![],
             gfx: gfx.clone(),
             _target: target,
             feeler,
@@ -433,6 +488,8 @@ impl Overlay {
             tip: None,
             cargo: None,
             target: None,
+            guides: None,
+            lifted: None,
             leaving: vec![],
             fading_drags: vec![],
             shot_flight: None,
@@ -445,6 +502,8 @@ impl Overlay {
             moved: false,
             runs: vec![],
             joints: vec![],
+            ways: vec![],
+            owners: [None; 2],
             alone: false,
             unseen: false,
             kept_off: covered,
@@ -531,7 +590,7 @@ impl Overlay {
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?;
         self.feel(st)?;
         let mut done = Ok(());
-        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, edge: self.edge };
         // As in `refresh`, one that fails does not keep the others from it.
         for (i, s) in &mut self.bar {
             done = done.and(s.redo(&cx, &style_at(&self.style, st, *i)));
@@ -581,26 +640,26 @@ impl Overlay {
         let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
         (r.left, r.top, r.right, r.bottom)
     }
-    /// Where the closed island of the music goes on the desktop, whether it is there or not: `left, top, right, bottom`.
-    pub fn music_area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let s = views::size(st, &self.gfx.shared, self.ctx, &What::Island(Island::Music));
-        let r = px(layout::music(st, self.ctx, Stand::Out, s), self.scale).offset(self.m.x as f32, self.m.y as f32);
+    /// Where an island that stands by itself goes on the desktop while it is closed, whether it is there or not:
+    /// `left, top, right, bottom`.
+    pub fn whole_area(&self, st: &State, i: Island) -> (i32, i32, i32, i32) {
+        let r = px(layout::whole(st, &self.gfx.shared, self.ctx, i), self.scale).offset(self.m.x as f32, self.m.y as f32);
         (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32)
     }
     /// Where a summary, or a detail that floats, goes on the desktop, whatever is there now. `None` for an island that stays as it
     /// is when a window comes.
     pub fn rest_area(&self, st: &State, i: Island) -> Option<(i32, i32, i32, i32)> {
         let r = match st.cfg.bar.rest_of(i)? {
-            Rest::Summary if i == Island::Music => layout::music(st, self.ctx, Stand::Summary, views::size(st, &self.gfx.shared, self.ctx, &What::Brief(i))),
+            Rest::Summary if st.cfg.bar.is_apart(i) => layout::apart(st, self.ctx, i, Stand::Summary, views::size(st, &self.gfx.shared, self.ctx, &What::Brief(i))),
             Rest::Summary => {
                 let p = self.row.iter().find(|p| p.kind == i)?;
                 layout::stands_at(st, self.ctx, i, Stand::Summary, p.x, (p.w, stand::BRIEF))
             }
             Rest::Detail if !st.cfg.bar.floats(i) => return None,
             Rest::Detail => {
-                let s = (stand::LONG, stand::HIGH);
-                if i == Island::Music {
-                    layout::music(st, self.ctx, Stand::Afloat, s)
+                let s = layout::home(&st.cfg.bar, i).turn((stand::LONG, stand::HIGH));
+                if st.cfg.bar.is_apart(i) {
+                    layout::apart(st, self.ctx, i, Stand::Afloat, s)
                 } else {
                     let run = self.runs.iter().find(|r| r.islands.contains(&i))?;
                     layout::stands_at(st, self.ctx, i, Stand::Afloat, run.mark(self.ctx.w).round(), s)
@@ -628,14 +687,14 @@ impl Overlay {
     }
     /// Can the pointer go on to another screen where this island is, instead of resting there?
     pub fn shared(&self, st: &State, i: Island, screens: &[Rect]) -> bool {
-        let Some(mut r) = self.island(i) else { return false };
+        let (Some(mut r), Some(edge)) = (self.island(i), st.cfg.bar.hangs(i)) else { return false };
         if let Some(run) = self.runs.iter().find(|r| self.stand(i).small() && r.islands.contains(&i)) {
             // Its part of a detail may be just a few pixels, but all of that calls it.
             (r.x, r.w) = (run.mark(self.ctx.w), stand::LONG);
         }
         let on = |m: &Monitor| rect(m.x as f32, m.y as f32, m.w as f32, m.h as f32);
         let r = px(r, self.scale).offset(self.m.x as f32, self.m.y as f32);
-        stand::shared(on(&self.m), st.cfg.bar.edge_of(i), r.x, r.right(), screens)
+        stand::shared(on(&self.m), edge, r, screens)
     }
     /// Is anything of us on this screen that needs its window?
     fn out(&self) -> bool {
@@ -666,9 +725,9 @@ impl Overlay {
         self.united(st) && self.band_place(st, 0.0).contains(x * self.scale, y * self.scale)
     }
     /// Has this no glass of its own while the bar is one piece? What is deeper than that has, and so do panels, details, which
-    /// are a part of the edge, and the music.
+    /// are a part of the edge, and whoever stands by itself.
     fn lies_in(&self, st: &State, i: Island, what: &What, r: Rect) -> bool {
-        i != Island::Music && matches!(what, What::Island(_) | What::Brief(_)) && (self.edge.turn((r.w, r.h)).1 * self.scale).round() as i32 <= self.strip_height(st)
+        !st.cfg.bar.is_apart(i) && matches!(what, What::Island(_) | What::Brief(_)) && (self.edge.turn((r.w, r.h)).1 * self.scale).round() as i32 <= self.strip_height(st)
     }
     /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
     /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
@@ -752,13 +811,13 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
-        let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
+        let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)), owner: None });
         // On a screen where its island is left out, a panel floats.
         let bar = st.bar_on(self.m.id);
         let owner = |w: &What| grows_from(st, w).filter(|i| bar.has(*i));
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let edge = self.edge;
-        let row = arrange(st, &sh, &mut self.ctx, panel.as_ref(), grown.filter(|g| g.0 != Island::Music), &self.looks);
+        let row = arrange(st, &sh, &mut self.ctx, panel.as_ref(), grown.filter(|g| !st.cfg.bar.is_apart(g.0)), &self.looks);
         let (mut places, mut marks) = (row.places, row.marks);
         // What lies beneath one is asked for the place it has now.
         self.moved |=
@@ -775,13 +834,14 @@ impl Overlay {
                 p.1 = edge.slide(p.1, layout::alone(st, self.ctx, edge.turn((p.1.w, p.1.h)).0));
             }
         }
-        let held = shown.held.filter(|h| h.0 == self.m.id).map(|h| (h.1, h.2));
-        if let Some((i, at)) = held {
-            if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
-                let (len, all) = (edge.turn((p.1.w, p.1.h)).0, edge.turn((self.ctx.w, self.ctx.h)).0);
-                p.1 = edge.slide(p.1, (at - len / 2.0).clamp(0.0, (all - len).max(0.0)));
+        let held = shown.held.filter(|h| h.monitor == self.m.id);
+        let is_held = |i: Island| held.is_some_and(|h| h.island == i);
+        let hold = |places: &mut Vec<(Island, Rect)>| {
+            if let (Some(p), Some(to)) = (places.iter_mut().find(|p| is_held(p.0)), held.and_then(|h| h.row)) {
+                p.1 = layout::held(st, self.ctx, p.0, p.1, to);
             }
-        }
+        };
+        hold(&mut places);
         self.depth = layout::strip(st);
         if self.united(st) {
             let (x, y) = edge.inward(-layout::sink(&bar));
@@ -793,16 +853,21 @@ impl Overlay {
                 }
             }
         }
-        // The music has a place of its own.
-        if st.music_on(self.m.id) {
-            let i = Island::Music;
-            let (how, s) = grown.filter(|g| g.0 == i).map_or_else(|| (self.looks.of(st, i), views::size(st, &sh, self.ctx, &self.looks.what(st, i))), |g| (Stand::Out, g.1));
-            places.push((i, layout::music(st, self.ctx, how, s)));
-            marks.extend(layout::music_mark(st, self.ctx, how).map(|r| (i, r)));
-        }
-        let shared = layout::shared(&places);
+        let (mut apart, their_marks) = layout::all_apart(st, &sh, self.ctx, grown, &self.looks);
+        hold(&mut apart);
+        let shared = layout::shared(&places).into_iter().chain(apart.iter().map(|_| [false; 2])).collect::<Vec<_>>();
+        places.extend(apart);
+        marks.extend(their_marks);
         let mark = |i: Island| marks.iter().find(|m| m.0 == i).map(|m| Shape { rect: px(m.1, self.scale), radius: stand::HIGH / 2.0 * self.scale });
-        let joints: Vec<_> = places.iter().map(|p| (p.0, layout::joint(st, p.0))).collect();
+        // Glass on the pointer stays what it was made for until it is let go, or there would be new one at every line it crosses. What
+        // is one with the edge cannot be anything else, and what stands upright is painted anew in any case.
+        let made_for = |i: Island| {
+            let solid = |j: Joint| matches!(j, Joint::Joined(..));
+            let is = (layout::joint(st, i), st.cfg.bar.edge_of(i).upright());
+            self.joints.iter().find(|j| j.0 == i && is_held(i) && j.1 .1 == is.1 && !solid(j.1 .0) && !solid(is.0)).map_or(is, |j| j.1)
+        };
+        let joints: Vec<_> = places.iter().map(|p| (p.0, made_for(p.0))).collect();
+        let ways: Vec<_> = places.iter().map(|p| (p.0, stays(&st.cfg.bar, p.0))).collect();
         // The point of a place that is closest to that edge.
         let foot = |e: Edge, r: Rect| (r.x + r.w * e.anchor().0, r.y + r.h * e.anchor().1);
         let grow = edge.anchor();
@@ -810,12 +875,13 @@ impl Overlay {
         let scale = self.scale;
         let here: Vec<Island> = self.stands.iter().filter(|s| *s.1 != Stand::Away).map(|s| *s.0).collect();
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && !matches!(w, What::Start | What::Music) && here.contains(i))?;
+            let upright = |i: Island| edge.upright() && i != Island::Music || st.cfg.bar.edge_of(i).upright();
+            let i = panel_owner(w).filter(|i| upright(*i) && *w != What::Start && here.contains(i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
         let source_was = panel.as_ref().and_then(|p| source(&p.what, &self.bar));
-        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, edge: self.edge };
         let size = (self.m.w as f32, self.m.h as f32);
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
@@ -831,31 +897,58 @@ impl Overlay {
         let mut shut = false;
         // Glass is made for what an island can become, so one that is told to rest in another way, or in another colour, gets a new
         // one.
-        let (mut old, turned): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bar).into_iter().partition(|b| self.joints.contains(&(b.0, layout::joint(st, b.0))));
+        let (mut old, turned): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bar).into_iter().partition(|b| self.joints.contains(&(b.0, made_for(b.0))));
+        let put = self.lifted.filter(|i| !is_held(*i));
+        let mut put_from = None;
+        let mut swapped = None;
         for (i, s) in turned {
+            if is_held(i) && self.lifted == Some(i) && self.joints.iter().any(|j| j.0 == i && j.1 .1 != st.cfg.bar.edge_of(i).upright()) {
+                // It has turned on the pointer. The new one is there at once, and comes from where this one was.
+                swapped = Some(i);
+                if let Some(k) = self.carriers.iter().position(|c| c.0 == i) {
+                    note(self.bars.Children().and_then(|c| c.Remove(&self.carriers.remove(k).1.visual)));
+                }
+                continue;
+            }
+            if put == Some(i) {
+                // It has just been let go. Nobody is to see that there is another one in its place.
+                put_from = Some(s.rect);
+                if let Some(k) = self.carriers.iter().position(|c| c.0 == i) {
+                    note(self.bars.Children().and_then(|c| c.Remove(&self.carriers.remove(k).1.visual)));
+                }
+                continue;
+            }
             note(part(&mut self.carriers, &mut self.leaving, motion, i, s, None));
         }
-        for (((i, r), shared), (_, joint)) in places.iter().zip(shared).zip(&joints) {
+        for (((i, r), shared), (_, (joint, _))) in places.iter().zip(shared).zip(&joints) {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or_else(|| self.looks.what(st, *i));
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
-                    let held = held.is_some_and(|h| h.0 == *i);
+                    let held = held.filter(|h| h.island == *i);
                     let opens = s.what.closed() && !what.closed();
                     shut |= !s.what.closed() && what.closed();
                     // Growing swings a little, going back does not.
                     let spring = match panel {
-                        _ if held || unseen => None,
+                        _ if held.is_some() || unseen => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
                     let mut update = || -> Result<()> {
+                        let now = stays(&st.cfg.bar, *i);
+                        if self.ways.iter().any(|w| w.0 == *i && w.1 != now) {
+                            s.glass.set_anchor(now.0 .0, now.0 .1)?;
+                            s.redo(&cx, &style_at(&self.style, st, *i))?;
+                        }
                         // It is raised in any case: when painting is tried again, it counts as open already.
                         let painted = s.update(&cx, &what, *r, dirty, spring);
                         s.glass.sides(shared, spring)?;
                         s.glass.mark(mark(*i), shared, spring, motion.swap())?;
-                        if opens || held {
+                        if opens || held.is_some() {
                             s.glass.lift((0.0, 0.0), motion.feedback())?;
+                            if let Some((x, y)) = held.map(|h| h.leap) {
+                                s.glass.leap((x * self.scale, y * self.scale), motion.follow())?;
+                            }
                             // Panels lie above the other islands.
                             if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
                                 self.bars.Children()?.Remove(&c.visual)?;
@@ -872,16 +965,15 @@ impl Overlay {
                 }
                 None => {
                     let style = style_at(&self.style, st, *i);
-                    let top = st.cfg.bar.edge_of(*i) == Edge::Top;
                     // Over the edge, as when it comes alone, once the others have begun to make room.
                     let slides = *i == Island::Pill && what == What::Island(*i);
+                    let from = put_from.take_if(|_| put == Some(*i));
                     let make = || -> Result<(Surface, Carrier)> {
-                        let s = Surface::new(&cx, &style, size, &what, *r, st.cfg.bar.edge_of(*i).anchor())?;
-                        let up = if top { 1.0 } else { -1.0 };
+                        let s = Surface::new(&cx, &style, size, &what, from.unwrap_or(*r), layout::root(&st.cfg.bar, *i))?;
                         match joint {
                             Joint::Plain => {}
-                            Joint::Black => s.glass.join(up, self.scale, Solid::Black, &style, &st.pal)?,
-                            Joint::Small => s.glass.shrink(up, self.scale, &style, &st.pal)?,
+                            Joint::Joined(e, solid) => s.glass.join(layout::way(*e), self.scale, *solid, &style, &st.pal)?,
+                            Joint::Small(e) => s.glass.shrink(layout::way(*e), self.scale, &style, &st.pal)?,
                         }
                         s.glass.sides(shared, None)?;
                         s.glass.mark(mark(*i), shared, None, Duration::ZERO)?;
@@ -890,6 +982,14 @@ impl Overlay {
                         Ok((s, c))
                     };
                     let enter = |s: &Surface, c: &Carrier| -> Result<()> {
+                        if from.is_some() {
+                            return s.glass.show();
+                        }
+                        if swapped == Some(*i) {
+                            s.glass.show()?;
+                            let (x, y) = held.map_or((0.0, 0.0), |h| h.leap);
+                            return s.glass.leap((x * self.scale, y * self.scale), motion.follow());
+                        }
                         if first || slides || !self.shows(*i) {
                             c.stow()?;
                             s.glass.show()?;
@@ -899,13 +999,16 @@ impl Overlay {
                             return Ok(());
                         }
                         // A panel that brings the pill back comes from the edge, and so does what hangs there.
-                        let hangs = *i == Island::Pill || layout::lift(st, self.ctx, *i, *r) == 0.0;
-                        let from = if hangs { foot(st.cfg.bar.edge_of(*i), *r) } else { r.center_point() };
+                        let hangs = st.cfg.bar.hangs(*i).filter(|_| *i == Island::Pill || layout::lift(st, self.ctx, *i, *r) == 0.0);
+                        let from = hangs.map_or(r.center_point(), |e| foot(e, *r));
                         s.glass.pop_in((from.0 * self.scale, from.1 * self.scale), motion.popover())
                     };
                     match make() {
-                        Ok((s, c)) => {
+                        Ok((mut s, c)) => {
                             note(enter(&s, &c));
+                            if from.is_some() {
+                                note(s.update(&cx, &what, *r, 0, motion.panel()));
+                            }
                             self.carriers.push((*i, c));
                             self.bar.push((*i, s));
                         }
@@ -921,15 +1024,16 @@ impl Overlay {
             let over = (i == Island::Pill).then(|| self.away(st, i, s.rect, 0.0, 0.72));
             note(part(&mut self.carriers, &mut self.leaving, motion, i, s, over));
         }
-        self.joints = joints;
+        (self.joints, self.ways, self.lifted) = (joints, ways, held.map(|h| h.island));
 
-        self.unite(st, motion, held.map(|h| h.0))?;
+        self.guide(st, motion, held.map(|h| h.lines).unwrap_or_default())?;
+        self.unite(st, motion, self.lifted)?;
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {
             self.carry(st, motion, None, |i| self.shows(i).then_some(true));
         }
-        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, edge: self.edge };
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         // A panel belongs to its island as it is when it is out, also while less is left of it.
@@ -937,8 +1041,13 @@ impl Overlay {
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &out), ..p });
         let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
         let rect_of = |p: &Panel| place_of(st, &sh, cx.ctx, p);
-        // A tip of the music hangs below it.
-        let edge_of = |p: &Panel| if matches!(p.what, What::Tip(_)) { layout::edge_at(st, cx.ctx, (p.from.x, p.from.y)) } else { edge };
+        // What belongs to an island by itself comes out of that, to whichever side it is.
+        let edge_of = |p: &Panel| match loner(st, self.m.id, p) {
+            Some(i) if st.cfg.bar.edge_of(i).upright() => st.cfg.bar.edge_of(i),
+            Some(_) if rect_of(p).cy() > p.from.cy() => Edge::Top,
+            Some(_) => Edge::Bottom,
+            None => edge,
+        };
         let tip_foot = tip.as_ref().map_or(edge, edge_of).anchor();
         // Start itself stays in the bar or the popover. Its folder gets the sheet above it.
         let mut sheet = floating(&panel, true);
@@ -946,7 +1055,7 @@ impl Overlay {
         if let Some(p) = panel.as_ref().filter(|p| p.what == What::Start) {
             if let Some(f) = st.start_folder() {
                 let from = grown.and_then(|(i, _)| self.island(i)).unwrap_or_else(|| rect_of(p));
-                sheet = Some(Panel { what: What::StartFolder(f.id), monitor: p.monitor, from });
+                sheet = Some(Panel { what: What::StartFolder(f.id), monitor: p.monitor, from, owner: None });
             }
             // On close, the state no longer carries the id but the retiring sheet still does.
             let change = sheet.as_ref().map(|p| &p.what).xor(self.sheet.as_ref().map(|s| &s.what));
@@ -956,7 +1065,8 @@ impl Overlay {
             }
         }
         let popover = floating(&panel, false);
-        let grows = if popover.as_ref().is_some_and(|p| centred(st, &p.what)) { (0.5, 0.5) } else { grow };
+        let grows = popover.as_ref().map_or(grow, |p| if centred(st, &p.what) { (0.5, 0.5) } else { edge_of(p).anchor() });
+        self.owners = [&popover, &menu].map(|p| p.as_ref().and_then(|p| loner(st, self.m.id, p)));
         let slots = [
             (&mut self.pop, popover, grows),
             (&mut self.sheet, sheet, if at_bar { grow } else { (0.5, 0.5) }),
@@ -1055,13 +1165,45 @@ impl Overlay {
         failed
     }
 
+    /// Show which lines of the screen or of another island have caught the one on the pointer.
+    fn guide(&mut self, st: &State, motion: Motion, lines: (Option<f32>, Option<f32>)) -> Result<()> {
+        if lines == (None, None) && self.guides.is_none() {
+            return Ok(());
+        }
+        let (w, h) = self.whole_screen();
+        if self.guides.is_none() {
+            let f = [0, 1].map(|_| Frame::new(&self.gfx, (w, h), 0.0, st.pal.accent));
+            let f = match f {
+                [Ok(a), Ok(b)] => [a, b],
+                [a, b] => return a.and(b).map(|_| ()),
+            };
+            for f in &f {
+                self.bars.Children()?.InsertAtBottom(&f.visual)?;
+            }
+            self.guides = Some(f);
+        }
+        let (thick, time) = (self.scale.round().max(1.0), motion.popover().mul_f32(0.6));
+        let on = |at: f32, all: f32| (at * self.scale - thick / 2.0).round().clamp(0.0, all - thick);
+        let places = [lines.0.map(|x| rect(on(x, w), 0.0, thick, h)), lines.1.map(|y| rect(0.0, on(y, h), w, thick))];
+        for (f, r) in self.guides.iter().flatten().zip(places) {
+            match r {
+                Some(r) => {
+                    f.color(&self.gfx, st.pal.accent)?;
+                    f.go(r, 0.0, None, time)?;
+                }
+                None => f.hide(time)?,
+            }
+        }
+        Ok(())
+    }
+
     /// Take the settings along with the pointer, without a spring. Returns how far from the middle they are now.
     pub fn move_settings(&mut self, st: &State, motion: Motion, by: (f32, f32)) -> (f32, f32) {
         let Some(s) = self.sheet.as_mut().filter(|s| matches!(s.what, What::Settings(_))) else { return by };
         let (r, by) = layout::aside(self.ctx, (s.rect.w, s.rect.h), by);
         if r != s.rect {
             let what = s.what.clone();
-            let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+            let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, edge: self.edge };
             let _ = s.update(&cx, &what, r, 0, None);
             self.mask(st);
         }
@@ -1089,7 +1231,7 @@ impl Overlay {
         if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
-        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, edge: self.edge };
         let size = (self.m.w as f32, self.m.h as f32);
         let card = cargo.and_then(|c| Some((What::Carried(c.win), self.carried(c)?)));
         match (self.cargo.as_mut(), &card) {
@@ -1148,10 +1290,14 @@ impl Overlay {
         }
         Ok(())
     }
-    /// The open popover and what is between it and the edge, on the desktop.
+    /// The open popover and what is between it and the edge, or it and its island, on the desktop.
     pub fn nest(&self) -> Option<Rect> {
-        let s = self.seat(self.pop.as_ref()?.rect);
-        let r = self.edge.place((self.ctx.w, self.ctx.h), Seat { off: 0.0, deep: s.far(), ..s });
+        let p = self.pop.as_ref()?.rect;
+        let s = self.seat(p);
+        let r = match self.owners[0].and_then(|i| self.island(i)) {
+            Some(i) => both(p, i),
+            None => self.edge.place((self.ctx.w, self.ctx.h), Seat { off: 0.0, deep: s.far(), ..s }),
+        };
         Some(px(r, self.scale).offset(self.m.x as f32, self.m.y as f32))
     }
     /// Drop the thumbnail composition device after a display or graphics reset and refresh any open preview.
@@ -1224,6 +1370,7 @@ impl Overlay {
 
     /// Take clicks exactly where there is glass.
     fn mask(&mut self, st: &State) {
+        self.windows(st);
         let k = self.scale;
         let mut v: Vec<(Option<Island>, Patch)> = vec![];
         if self.covers {
@@ -1247,21 +1394,43 @@ impl Overlay {
             let r = px(r, k);
             v.push((Some(i), (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0)));
         }
-        for (_, r) in self.between(st) {
-            v.push((None, patch(r, 0.0, k, self.ctx.h)));
+        for (i, r) in self.between(st) {
+            v.push((Some(i), patch(r, 0.0, k, (self.ctx.w, self.ctx.h))));
         }
         let islands = self.bar.iter().filter(|b| self.shows(b.0)).map(|b| (Some(b.0), &b.1));
-        for (i, s) in islands.chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten().map(|s| (None, s))) {
-            v.push((i, patch(s.rect, views::radius(st, &s.what, (s.rect.w, s.rect.h)), k, self.ctx.h)));
+        let [pop, menu] = self.owners;
+        for (i, s) in islands.chain([(pop, &self.pop), (None, &self.sheet), (None, &self.note), (menu, &self.menu)].into_iter().filter_map(|(i, s)| Some((i, s.as_ref()?)))) {
+            v.push((i, patch(s.rect, views::radius(st, &s.what, (s.rect.w, s.rect.h)), k, (self.ctx.w, self.ctx.h))));
         }
-        let (bar, music) = by_window(v);
+        let (bar, mut others) = by_window(v, |i| st.cfg.bar.is_apart(i) && self.window(i).is_some());
         take(&self.m, self.input, &mut self.region, &mut self.input_bounds, bar);
-        let (had, has) = (!self.music_region.is_empty(), !music.is_empty());
-        take(&self.m, self.music_input, &mut self.music_region, &mut self.music_bounds, music);
-        if had != has {
-            win::visible(self.music_input, has);
-            if has {
-                self.lift_up(self.music_input);
+        let mut came = vec![];
+        for o in &mut self.outer {
+            let new = others.remove(&o.island).unwrap_or_default();
+            let (had, has) = (!o.region.is_empty(), !new.is_empty());
+            take(&self.m, o.win, &mut o.region, &mut o.bounds, new);
+            if had != has {
+                win::visible(o.win, has);
+                came.extend(has.then_some(o.win));
+            }
+        }
+        for h in came {
+            self.lift_up(h);
+        }
+    }
+    fn window(&self, i: Island) -> Option<isize> {
+        self.outer.iter().find(|o| o.island == i).map(|o| o.win)
+    }
+    /// See that every island that stands by itself has a window for its clicks. Without one the window of the bar takes them.
+    fn windows(&mut self, st: &State) {
+        for i in st.apart_on(self.m.id) {
+            if self.window(i).is_none() {
+                let Ok(win) = win::second(self.input) else { continue };
+                // Nothing can be dropped on the music.
+                if i != Island::Music {
+                    crate::drop::accept(win, self.input);
+                }
+                self.outer.push(Outer { island: i, win, bounds: (0, 0, 1, 1), region: vec![] });
             }
         }
     }
@@ -1284,6 +1453,9 @@ impl Overlay {
             v.extend(there.windows(2).filter(|p| p[1].1.x > p[0].1.right()).map(|p| (p[0].0, hang(p[0].1.right(), p[1].1.x - p[0].1.right(), far(p[0].1).min(far(p[1].1))))));
             v.extend(there.first().map(|f| (f.0, hang(r.mark(self.ctx.w), stand::LONG, r.reach()))));
         }
+        // Of those by themselves the detail alone.
+        let alone = self.bar.iter().filter(|b| st.cfg.bar.is_apart(b.0) && self.stand(b.0) == Stand::Out);
+        v.extend(alone.filter_map(|b| Some((b.0, layout::its_detail(st, self.ctx, b.0, *self.looks.rest.get(&b.0)?)?))));
         v
     }
 
@@ -1318,7 +1490,7 @@ impl Overlay {
     }
     /// Do something to a surface that may paint.
     pub fn with<R>(&mut self, st: &State, motion: Motion, s: Slot, f: impl FnOnce(&Cx, &mut Surface) -> R) -> Option<R> {
-        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, edge: self.edge };
         let surface = match s {
             Slot::Menu => self.menu.as_mut(),
             Slot::Note => self.note.as_mut(),
@@ -1336,10 +1508,17 @@ impl Overlay {
             let over = s.page.out.spots.iter().find(|p| p.drag.is_some() && p.r.inset(-2.0, -2.0).offset(s.rect.x, s.rect.y).contains(x, y));
             return over.and_then(|p| p.drag.clone()).map_or(TrayDrop::Keep, TrayDrop::Among);
         }
-        // The music hangs at the other edge.
-        let islands = self.bar.iter().filter(|b| b.0 != Island::Music && self.stand(b.0) == Stand::Out && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect);
-        let Some(all) = islands.reduce(|a, r| rect(a.x.min(r.x), a.y.min(r.y), a.right().max(r.right()) - a.x.min(r.x), a.bottom().max(r.bottom()) - a.y.min(r.y))) else { return TrayDrop::Keep };
-        if !all.inset(-12.0, -12.0).contains(x, y) {
+        // Of those that stand by themselves only the tray has to do with it.
+        let bar = &st.cfg.bar;
+        let islands = |apart: bool| {
+            let there = self.bar.iter().filter(move |b| bar.is_apart(b.0) == apart && self.stand(b.0) == Stand::Out && matches!(b.1.what, What::Island(_)));
+            there.filter(move |b| !apart || b.0 == Island::Tray).map(|b| b.1.rect)
+        };
+        let all: Vec<_> = islands(false).reduce(both).into_iter().chain(islands(true)).collect();
+        if all.is_empty() {
+            return TrayDrop::Keep;
+        }
+        if !all.iter().any(|r| r.inset(-12.0, -12.0).contains(x, y)) {
             return if pinned { TrayDrop::Out } else { TrayDrop::Keep };
         }
         let others: Vec<&String> = st.cfg.bar.tray_pins.iter().filter(|k| *k != key && st.tray.iter().any(|t| t.available() && t.pin_key == **k)).collect();
@@ -1349,7 +1528,7 @@ impl Overlay {
         }
         let Some(tray) = self.surface(Slot::Bar(Island::Tray)).filter(|s| s.rect.inset(-14.0, -14.0).contains(x, y)) else { return TrayDrop::Keep };
         // The gap for the one on the pointer does not count.
-        let along = |p: (f32, f32)| self.edge.turn(p).0;
+        let along = |p: (f32, f32)| bar.edge_of(Island::Tray).turn(p).0;
         let centres = tray.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref()?, along(p.r.offset(tray.rect.x, tray.rect.y).center_point())))).filter(|p| p.0 != key);
         TrayDrop::Pin(centres.filter(|p| p.1 > along((x, y))).map(|p| p.0.clone()).next())
     }
@@ -1368,13 +1547,14 @@ impl Overlay {
                         return None;
                     }
                     // Out in the corner it is the button next to it that is meant.
-                    let edge = if s == Slot::Bar(Island::Music) { Edge::Top } else { self.edge };
+                    let edge = if let Slot::Bar(i) = s { layout::home(&st.cfg.bar, i) } else { self.edge };
                     let ((at, _), (len, deep)) = (edge.turn((x - f.rect.x, y - f.rect.y)), edge.turn((f.rect.w, f.rect.h)));
                     let inside = if edge.upright() { deep.min(views::bar::PILL_H) } else { deep } / 2.0;
                     let at = if (0.0..len).contains(&at) { at } else { at.clamp(inside, (len - inside).max(inside)) };
                     let r = edge.place((f.rect.w, f.rect.h), Seat { at, off: inside, ..Default::default() });
                     // Below a panel there is nothing, but it is still over it.
-                    Some((r.x, if matches!(f.what, What::Drop | What::Music) { y - f.rect.y } else { r.y }))
+                    let panel = matches!(f.what, What::Drop | What::Music);
+                    Some(edge.turn((edge.turn((r.x, r.y)).0, edge.turn(if panel { (x - f.rect.x, y - f.rect.y) } else { (r.x, r.y) }).1)))
                 };
                 let (lx, ly) = f.local(x, y).or_else(below)?;
                 Some((s, f.page.hit(lx, ly)))
@@ -1399,37 +1579,45 @@ impl Overlay {
     }
     /// The same for one that is at `r` now.
     fn whole(&self, st: &State, i: Island, r: Rect) -> Rect {
+        let small = self.stand(i) != Stand::Out && st.cfg.bar.shrinks(i);
+        if small && st.cfg.bar.is_apart(i) {
+            return layout::whole(st, &self.gfx.shared, self.ctx, i);
+        }
         match self.row.iter().find(|p| p.kind == i) {
-            Some(p) if self.stand(i) != Stand::Out && st.cfg.bar.shrinks(i) => {
+            Some(p) if small => {
                 let h = if i == Island::Pill { views::bar::pill_height(st, self.m.id) } else { views::bar::H };
                 layout::stands_at(st, self.ctx, i, Stand::Out, p.x, (p.w, h))
             }
             _ => r,
         }
     }
-    /// Where an island goes once no panel is open on the bar. That of the music moves for nobody.
+    /// Where an island goes once no panel is open on the bar.
     pub fn resting_island(&self, st: &State, i: Island) -> Option<Rect> {
         let mut ctx = self.ctx;
-        let row = layout::standing(st, &self.gfx.shared, &mut ctx, None, &self.looks);
-        row.places.into_iter().find(|(k, _)| *k == i).map(|(_, r)| r).or_else(|| self.island(i))
+        let places =
+            if st.cfg.bar.is_apart(i) { layout::all_apart(st, &self.gfx.shared, ctx, None, &self.looks).0 } else { layout::standing(st, &self.gfx.shared, &mut ctx, None, &self.looks).places };
+        places.into_iter().find(|(k, _)| *k == i).map(|(_, r)| r).or_else(|| self.island(i))
     }
 
     /// The pill as it is when it is out, or its place at the edge while it is not on the bar.
     pub fn anchor(&self, st: &State) -> Rect {
-        let nothing = Seat { at: layout::alone(st, self.ctx, 0.0), off: st.cfg.bar.distance, ..Default::default() };
-        self.place(st, Island::Pill).unwrap_or_else(|| self.edge.place((self.ctx.w, self.ctx.h), nothing))
+        let nothing = || match st.cfg.bar.is_apart(Island::Pill) {
+            true => layout::apart(st, self.ctx, Island::Pill, Stand::Out, (0.0, views::bar::PILL_H)),
+            false => self.edge.place((self.ctx.w, self.ctx.h), Seat { at: layout::alone(st, self.ctx, 0.0), off: st.cfg.bar.distance, ..Default::default() }),
+        };
+        self.place(st, Island::Pill).unwrap_or_else(nothing)
     }
 
     /// The pointer is over the apps, there on the screen in units of the interface, or no longer.
-    pub fn magnify(&self, at: Option<(f32, f32)>, motion: Motion) {
+    pub fn magnify(&self, st: &State, at: Option<(f32, f32)>, motion: Motion) {
         if let Some(at) = at {
-            self.lens_to(at);
+            self.lens_to(st, at);
         }
         let _ = self.lens.strength(at.is_some() as u8 as f32, motion.popover());
     }
-    pub fn lens_to(&self, (x, y): (f32, f32)) {
+    pub fn lens_to(&self, st: &State, (x, y): (f32, f32)) {
         let r = self.island(Island::Apps).unwrap_or_default();
-        let _ = self.lens.follow(self.edge.turn((x - r.x, y - r.y)).0 * self.scale);
+        let _ = self.lens.follow(st.cfg.bar.edge_of(Island::Apps).turn((x - r.x, y - r.y)).0 * self.scale);
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
@@ -1447,9 +1635,9 @@ impl Overlay {
     }
 
     /// Where an island goes to be over the edge of the screen, `pull` pixels to the side. A pill that lies on an upright bar
-    /// is deeper than all others.
+    /// is deeper than all others. Away from any edge it goes nowhere, and only gets smaller as it fades.
     fn away(&self, st: &State, i: Island, r: Rect, pull: f32, scale: f32) -> Away {
-        let edge = st.cfg.bar.edge_of(i);
+        let Some(edge) = st.cfg.bar.hangs(i) else { return Away { x: 0.0, y: 0.0, scale } };
         let far = if edge.upright() { r.w.max(views::bar::PILL_H) + 22.0 } else { 68.0 } + st.cfg.bar.distance;
         let ((x, y), (dx, dy)) = (edge.inward(-far * self.scale), edge.turn((pull, 0.0)));
         Away { x: x + dx, y: y + dy, scale }
@@ -1457,15 +1645,16 @@ impl Overlay {
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
-        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens, edge: self.edge };
         let x = from.unwrap_or(self.edge.turn((self.ctx.w, self.ctx.h)).0 / 2.0);
-        // The pill alone comes out from below itself, and the music has nobody beside it.
-        let single = |i: Island| self.alone || i == Island::Music;
+        // The pill alone comes out from below itself, and who stands by itself has nobody beside it.
+        let apart = |i: Island| st.cfg.bar.is_apart(i);
+        let single = |i: Island| self.alone || apart(i);
         // What hangs on the edge does not slide along it.
         let fixed = |i: Island, r: Rect| layout::lift(st, self.ctx, i, r) == 0.0;
         let far = |i: Island, s: Seat| if single(i) { 0.0 } else { (s.at - x).max(x - s.end()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
-        let (first, last) = list.iter().filter(|l| l.0 != Island::Music).map(|l| far(l.0, self.seat(l.1.rect))).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
+        let (first, last) = list.iter().filter(|l| !apart(l.0)).map(|l| far(l.0, self.seat(l.1.rect))).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
             let place = self.seat(s.rect);
@@ -1474,15 +1663,16 @@ impl Overlay {
             let pull = if single(i) || fixed(i, s.rect) { 0.0 } else { ((x - place.middle()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let near = (1.0 - f / 600.0).max(0.0);
             let _ = if on {
-                let after = motion.wave((f - first).max(0.0));
+                let after = if apart(i) { Duration::ZERO } else { motion.wave((f - first).max(0.0)) };
                 if i == Island::Apps {
-                    let _ = s.page.emerge(&cx, x - place.at, after);
+                    let middle = st.cfg.bar.edge_of(i).turn((s.rect.w, s.rect.h)).0 / 2.0;
+                    let _ = s.page.emerge(&cx.on(&s.what), if apart(i) { middle } else { x - place.at }, after);
                 }
                 // What grows from less swings further, so the place of the pointer stands out.
                 c.enter(self.away(st, i, s.rect, pull, 0.66 - 0.36 * near), arrival(motion, fixed(i, s.rect), near), after, motion.content_out())
             } else {
                 // The furthest go first, the last one is where the pointer was.
-                let after = if i == Island::Music { Duration::ZERO } else { motion.wave((last - f) * 0.4) };
+                let after = if apart(i) { Duration::ZERO } else { motion.wave((last - f) * 0.4) };
                 longest = longest.max(after);
                 // Not beside something full screen, which is to have the edge at once. What hangs there would come off it.
                 let run_up = motion.run_up(near).filter(|_| !single(i) && !fixed(i, s.rect) && !self.kept_off);
@@ -1530,7 +1720,7 @@ impl Overlay {
         win::visible(self.show, true);
         self.lift_up(self.show);
         self.lift_up(self.input);
-        self.lift_up(self.music_input);
+        self.outer.iter().for_each(|o| self.lift_up(o.win));
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     /// Returns whether that is news.
@@ -1586,7 +1776,7 @@ impl Overlay {
     }
     /// An island rises to meet the pointer. What hangs on the edge would come off it, and what is small comes out instead.
     pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
-        if up && (self.stand(i) != Stand::Out || st.cfg.bar.black(i)) {
+        if up && (self.stand(i) != Stand::Out || st.cfg.bar.merges(i)) {
             return;
         }
         let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || s.what.closed())) else { return };
@@ -1636,7 +1826,7 @@ impl Overlay {
     /// if it cannot go.
     pub fn fly(&mut self, st: &State, motion: Motion, f: &Flight) -> Option<Duration> {
         // On an upright bar it is not on the pill while that says little.
-        if st.pill(self.m.id) != Pill::Shot || self.edge.upright() && !st.pill_lies(self.m.id) {
+        if st.pill(self.m.id) != Pill::Shot || st.cfg.bar.edge_of(Island::Pill).upright() && !st.pill_lies(self.m.id) {
             return None;
         }
         let (b, at) = (&f.picture, f.at);
@@ -1663,7 +1853,7 @@ impl Overlay {
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
         win::visible(self.input, !gone);
-        win::visible(self.music_input, !gone && !self.music_region.is_empty());
+        self.outer.iter().for_each(|o| win::visible(o.win, !gone && !o.region.is_empty()));
     }
 
     fn span(&mut self, deep: i32) {
@@ -1677,12 +1867,13 @@ impl Overlay {
     /// takes the topmost one under the pointer, and would find nothing but ours. Returns when to look again.
     fn fit(&mut self, now: Instant) -> Option<Instant> {
         let open = [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
-            // The music lies at the other edge.
+            // The music has always hung at the other edge. How far the others reach is asked for below.
             || self.bar.iter().any(|b| b.0 == Island::Music || !b.1.what.closed())
             || !self.leaving.is_empty()
             || !self.fading_drags.is_empty()
             || self.shot_flight.is_some()
             || self.held.is_some()
+            || self.lifted.is_some()
             || self.target.iter().flatten().any(|f| f.at().is_some());
         let furthest = self.bar.iter().map(|b| self.seat(b.1.rect).far()).fold(self.depth, f32::max);
         let rest = (!open).then(|| ((furthest + REACH) * self.scale).ceil() as i32);
@@ -1761,7 +1952,7 @@ impl Overlay {
             self.lift_up(self.show);
         }
         if self.out() {
-            self.lift_up(self.music_input);
+            self.outer.iter().for_each(|o| self.lift_up(o.win));
         }
         if self.out() || !self.kept_off {
             self.lift_up(self.input);
@@ -1788,7 +1979,10 @@ impl Drop for Overlay {
         self.strip = None;
         crate::uia::forget(self.input);
         crate::drop::refuse(self.input);
-        win::destroy(self.music_input);
+        for o in &self.outer {
+            crate::drop::refuse(o.win);
+            win::destroy(o.win);
+        }
         win::destroy(self.input);
         win::destroy(self.show);
     }
@@ -1796,7 +1990,7 @@ impl Drop for Overlay {
 
 /// Does the pill, out with its news, have the edge to itself? Then it takes the middle of the screen.
 fn alone(bar: &Bar, stands: &BTreeMap<Island, Stand>) -> bool {
-    bar.rest_of(Island::Pill).is_none() && stands.iter().all(|(i, s)| matches!(i, Island::Pill | Island::Music) || *s == Stand::Away)
+    bar.rest_of(Island::Pill).is_none() && !bar.is_apart(Island::Pill) && stands.iter().all(|(i, s)| *i == Island::Pill || bar.is_apart(*i) || *s == Stand::Away)
 }
 /// An island has no place here any more, or gets another glass: it fades with whatever carries it.
 fn part(carriers: &mut Vec<(Island, Carrier)>, leaving: &mut Vec<(Surface, Option<Carrier>)>, motion: Motion, i: Island, s: Surface, over: Option<Away>) -> Result<()> {
@@ -1809,19 +2003,39 @@ fn part(carriers: &mut Vec<(Island, Carrier)>, leaving: &mut Vec<(Surface, Optio
     gone
 }
 
-/// The shadow falls towards the edge an island belongs to.
+/// The shadow falls towards the edge an island stands on, and down where there is none.
+fn falls(bar: &Bar, i: Island) -> Edge {
+    bar.stands_on(i).unwrap_or(Edge::Bottom)
+}
+/// What the glass of an island keeps until it is somewhere else: its fixed point, and where its shadow falls.
+type Stays = ((f32, f32), Edge);
+/// What the glass of an island is made for, and whether what is on it stands upright.
+type Made = (Joint, bool);
+fn stays(bar: &Bar, i: Island) -> Stays {
+    (layout::root(bar, i), falls(bar, i))
+}
 fn style_at(bar: &GlassStyle, st: &State, i: Island) -> GlassStyle {
-    bar.falling(st.cfg.bar.edge_of(i).inward(-1.0))
+    bar.falling(falls(&st.cfg.bar, i).inward(-1.0))
+}
+/// The smallest place with these two in it.
+fn both(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    rect(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
 }
 
 /// `left, top, right, bottom, radius` in pixels of the screen.
 type Patch = (i32, i32, i32, i32, i32);
-/// What the two windows take: the one of the bar, and the one of the music. In one window the two edges of the screen
-/// would make it as large as the screen, and live wallpapers would take that for a program in full screen.
-fn by_window(all: Vec<(Option<Island>, Patch)>) -> (Vec<Patch>, Vec<Patch>) {
-    let (music, bar): (Vec<_>, Vec<_>) = all.into_iter().partition(|p| p.0 == Some(Island::Music));
-    let of = |v: Vec<(_, Patch)>| v.into_iter().map(|p| p.1).collect();
-    (of(bar), of(music))
+/// What each window takes: the one of the bar, and those of the islands that have one of their own. In one window two edges of
+/// the screen would make it as large as the screen, and live wallpapers would take that for a program in full screen.
+fn by_window(all: Vec<(Option<Island>, Patch)>, own: impl Fn(Island) -> bool) -> (Vec<Patch>, BTreeMap<Island, Vec<Patch>>) {
+    let (mut bar, mut others) = (vec![], BTreeMap::<_, Vec<_>>::new());
+    for (i, p) in all {
+        match i.filter(|i| own(*i)) {
+            Some(i) => others.entry(i).or_default().push(p),
+            None => bar.push(p),
+        }
+    }
+    (bar, others)
 }
 /// Let a window take clicks there and nowhere else, and be no larger than that.
 fn take(m: &Monitor, win: isize, region: &mut Vec<Patch>, bounds: &mut (i32, i32, i32, i32), v: Vec<Patch>) {
@@ -1848,14 +2062,13 @@ fn arrival(motion: Motion, joined: bool, near: f32) -> Option<Spring> {
 }
 
 /// The part of the input window that belongs to glass at `r`, in pixels, with its corner radius. What hangs on an edge of
-/// a screen of that height has no round corners there. The soft ends of what is black are left to the program below: they are
+/// a screen of that size has no round corners there. The soft ends of what is black are left to the program below: they are
 /// thin, and look like the frame.
-fn patch(r: Rect, radius: f32, k: f32, height: f32) -> Patch {
+fn patch(r: Rect, radius: f32, k: f32, (w, h): (f32, f32)) -> Patch {
     let (p, q) = (px(r, k), (radius * k) as i32);
-    let up = if r.y <= 0.0 { q } else { 0 };
-    // A point less, since the numbers are not exact there.
-    let down = if r.bottom() > height - 0.5 { q } else { 0 };
-    (p.x as i32, p.y as i32 - up, p.right() as i32, p.bottom() as i32 + down, q)
+    // A point less at the far ends, since the numbers are not exact there.
+    let [left, up, right, down] = [r.x <= 0.0, r.y <= 0.0, r.right() > w - 0.5, r.bottom() > h - 0.5].map(|at| if at { q } else { 0 });
+    (p.x as i32 - left, p.y as i32 - up, p.right() as i32 + right, p.bottom() as i32 + down, q)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1892,17 +2105,54 @@ mod tests {
     use super::*;
     use smooth_core::config::{Finish, Hide, MusicColor};
     #[test]
+    fn an_island_by_itself_rests_as_its_place_allows() {
+        use smooth_core::place::{Anchor, Place};
+        use Stand::*;
+        let i = Island::Cpu;
+        for (edge, anchor) in Edge::ALL.iter().flat_map(|e| Anchor::ALL.map(|a| (*e, a))) {
+            let place = Place { anchor, x: 0.0, y: 0.0 };
+            // The bar has its own edge for itself.
+            let hangs = place.edge(edge).is_some();
+            let mut bar = Bar { edge, places: [(i, place), (Island::Music, place)].into(), ..Default::default() };
+            let under = Known { covered: true, ..Default::default() };
+            let now = |bar: &Bar, i, k| stand(bar, i, Side::Here, k);
+            // Without a choice it comes and goes with the bar.
+            for (side, there) in [(Side::Here, Out), (Side::Pill, Away), (Side::Panel, Away), (Side::Gone, Away)] {
+                assert_eq!(stand(&bar, i, side, under), there, "{edge:?} {anchor:?}");
+            }
+            // The music does so by itself, where there is an edge it can become a line of.
+            assert_eq!(now(&bar, Island::Music, Known::default()), Out);
+            assert_eq!(now(&bar, Island::Music, under), if hangs { Detail } else { Out }, "{edge:?} {anchor:?}");
+            for (rest, open, covered) in
+                [(Rest::Full, Out, Out), (Rest::Summary, Summary, if hangs { Detail } else { Summary }), (Rest::Detail, if hangs { Detail } else { Summary }, if hangs { Detail } else { Summary })]
+            {
+                bar.rest = [(i, rest)].into();
+                assert_eq!((now(&bar, i, Known::default()), now(&bar, i, under)), (open, covered), "{edge:?} {anchor:?} {rest:?}");
+                // The pointer and whatever it opens bring all of it back, and in full screen all of it is gone.
+                for k in [Known { pointed: true, ..under }, Known { open: true, ..under }, Known { news: true, ..under }] {
+                    assert_eq!(now(&bar, i, k), Out);
+                }
+                assert_eq!(now(&bar, i, Known { full: true, ..Default::default() }), Away);
+            }
+        }
+    }
+    #[test]
     fn no_window_of_ours_is_as_large_as_the_screen() {
         let size = |v: &[Patch]| smooth_core::layout::input_bounds(v, 1920, 1080);
         // The bar is hidden, so its thread is at the lower edge, and the player is open at the upper one.
         let (thread, player) = ((0, 1078, 1920, 1080, 0), (766, -36, 1154, 178, 36));
         assert_eq!(size(&[thread, player]), (0, 0, 1920, 1080), "in one window they would be");
-        let (bar, music) = by_window(vec![(None, thread), (Some(Island::Music), player)]);
-        assert_eq!((size(&bar), size(&music)), ((0, 1078, 1920, 2), (766, 0, 388, 178)));
+        let by_window = |v| by_window(v, |i| matches!(i, Island::Music | Island::Cpu | Island::Status));
+        let (bar, own) = by_window(vec![(None, thread), (Some(Island::Music), player)]);
+        assert_eq!((size(&bar), size(&own[&Island::Music])), ((0, 1078, 1920, 2), (766, 0, 388, 178)));
         // The same with the bar in sight, and a panel over it.
-        let (bar, music) = by_window(vec![(Some(Island::Pill), (400, 1020, 1520, 1070, 20)), (Some(Island::Music), player), (None, (760, 420, 1160, 1010, 24))]);
-        assert_eq!((size(&bar), size(&music)), ((400, 420, 1120, 650), (766, 0, 388, 178)));
-        assert_eq!(by_window(vec![(None, thread)]).1, []);
+        let (bar, own) = by_window(vec![(Some(Island::Pill), (400, 1020, 1520, 1070, 20)), (Some(Island::Music), player), (None, (760, 420, 1160, 1010, 24))]);
+        assert_eq!((size(&bar), size(&own[&Island::Music])), ((400, 420, 1120, 650), (766, 0, 388, 178)));
+        // Two islands in opposite corners have a window each, so nothing between them takes clicks.
+        let corners = [(Island::Cpu, (8, 11, 98, 51, 20)), (Island::Status, (1700, 900, 1912, 940, 20))];
+        let own = by_window(corners.map(|(i, p)| (Some(i), p)).into()).1;
+        assert_eq!(corners.map(|(i, _)| size(&own[&i])), [(8, 11, 90, 40), (1700, 900, 212, 40)]);
+        assert!(by_window(vec![(None, thread)]).1.is_empty());
     }
     #[test]
     fn nothing_stays_open_of_an_island_that_is_gone() {
@@ -1931,12 +2181,12 @@ mod tests {
     #[test]
     fn clicks_beside_what_hangs_on_an_edge_are_not_ours() {
         let (w, h) = views::bar::LINE;
-        assert_eq!(patch(rect(100.0, 0.0, w, h), h / 2.0, 1.0, 1080.0), (100, -2, 157, 4, 2));
-        assert_eq!(patch(rect(100.0, 0.0, 260.0, 40.0), 20.0, 1.5, 720.0), (150, -30, 540, 60, 30));
+        assert_eq!(patch(rect(100.0, 0.0, w, h), h / 2.0, 1.0, (1920.0, 1080.0)), (100, -2, 157, 4, 2));
+        assert_eq!(patch(rect(100.0, 0.0, 260.0, 40.0), 20.0, 1.5, (1280.0, 720.0)), (150, -30, 540, 60, 30));
         // Between the edges everything is as it was.
-        assert_eq!(patch(rect(10.0, 50.0, 100.0, 40.0), 20.0, 1.0, 1080.0), (10, 50, 110, 90, 20));
+        assert_eq!(patch(rect(10.0, 50.0, 100.0, 40.0), 20.0, 1.0, (1920.0, 1080.0)), (10, 50, 110, 90, 20));
         // At the lower edge the corners go below the screen, and the window that takes the clicks does not.
-        let low = patch(rect(100.0, 1080.0 - h, w, h), h / 2.0, 1.0, 1080.0);
+        let low = patch(rect(100.0, 1080.0 - h, w, h), h / 2.0, 1.0, (1920.0, 1080.0));
         assert_eq!(low, (100, 1076, 157, 1082, 2));
         assert_eq!(smooth_core::layout::input_bounds(&[low], 1920, 1080), (100, 1076, 57, 4));
     }
@@ -2022,7 +2272,7 @@ mod tests {
             let free = arrange(&st, &sh, &mut ctx, None, None, &out).places;
             assert!(st.pill_lies(0) && place(&free, Island::Pill).w > views::bar::PILL_H, "it has room");
             for (what, i) in [(What::Home, Island::Pill), (What::Start, Island::Pill), (What::Quick(Quick::Main), Island::Status), (What::Weather, Island::Status)] {
-                let open = Panel { what, monitor: 0, from: place(&free, i) };
+                let open = Panel { what, monitor: 0, from: place(&free, i), owner: None };
                 let now = arrange(&st, &sh, &mut ctx, Some(&open), None, &out).places;
                 let (a, b) = (place_of(&st, &sh, ctx, &Panel { from: layout::anchored(&open.what, open.from, &now), ..open.clone() }), place(&now, Island::Pill));
                 assert!(a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom(), "{edge:?} {w}x{h} {:?}: {a:?} {b:?}", open.what);
@@ -2102,6 +2352,54 @@ mod tests {
             assert_eq!((grows_from(&st, &What::Home), floats(&st, &What::Home)), ((!on).then_some(Island::Pill), on));
         }
         assert!(floats(&st, &What::Widget(Island::Cpu)) && !floats(&st, &What::Widget(Island::Apps)));
+    }
+    #[test]
+    fn what_belongs_to_an_upright_island_opens_beside_it_and_to_a_lying_one_out_of_it() {
+        use smooth_core::place::{Anchor, Place};
+        let look = smooth_platform::util::SystemLook { dark: false, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.pal = smooth_core::color::Palette::new(false, st.accent, st.cfg.look.tint);
+        let all = [(Island::Music, What::Music), (Island::Pill, What::Home), (Island::Pill, What::Start), (Island::Cpu, What::Widget(Island::Cpu)), (Island::Status, What::Calendar)];
+        st.track = Some(crate::state::tests::song(true));
+        for (edge, anchor) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| [Anchor::Left, Anchor::Right].map(|a| (e, a))) {
+            st.cfg.bar.edge = edge;
+            for (i, w) in &all {
+                st.cfg.bar.places = [(*i, Place { anchor, x: 0.0, y: 0.0 })].into();
+                let panel = Panel { what: w.clone(), monitor: 0, from: Rect::default(), owner: None };
+                for upright in [true, false] {
+                    st.cfg.bar.set_turns(*i, upright);
+                    assert_eq!((floats(&st, w), grows_from(&st, w)), (upright, (!upright).then_some(*i)), "{w:?}");
+                    assert_eq!(loner(&st, 0, &panel), Some(*i), "{w:?}");
+                    // Black is only what grows out of the black, and by default nothing at the side that lies does.
+                    assert!(views::palette(&st, w).text == st.pal.text && st.pal.text != st.black.text, "{w:?}");
+                    assert_eq!(views::palette(&st, &What::Island(*i)).text == st.black.text, upright && *i == Island::Music);
+                }
+                st.cfg.bar.set_turns(*i, true);
+            }
+        }
+    }
+    #[test]
+    fn words_that_come_later_leave_the_upright_player_where_it_is() {
+        use smooth_core::place::{Anchor, Place};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.track = Some(crate::state::tests::song(true));
+        let (sh, ctx) = (Gfx::fonts().unwrap(), Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 });
+        let mut still = 0;
+        for y in (-500..=500).step_by(50) {
+            st.cfg.bar.places = [(Island::Music, Place { anchor: Anchor::Left, x: 0.0, y: y as f32 })].into();
+            let from = layout::whole(&st, &sh, ctx, Island::Music);
+            let [before, after] = [false, true].map(|beside| {
+                st.lyrics.beside = beside;
+                place_of(&st, &sh, ctx, &Panel { what: What::Music, monitor: 0, from, owner: None })
+            });
+            assert!(after.h > before.h && after.x == before.x && after.y <= before.y && after.x >= from.right(), "{y}");
+            assert!(after.y >= layout::MARGIN && after.bottom() <= ctx.h - layout::MARGIN, "{y} {after:?}");
+            still += (after.y == before.y) as i32;
+            // Only at the lower end there is no room for that.
+            assert!(after.y == before.y || after.bottom() == ctx.h - layout::MARGIN, "{y}");
+        }
+        assert!(still > 10);
     }
     #[test]
     fn start_opens_where_it_is_told_to() {

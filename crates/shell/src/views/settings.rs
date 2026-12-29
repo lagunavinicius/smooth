@@ -426,7 +426,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.locked",
             "bar.scrolling",
         ],
-        Page::Islands => &["bar.order", "bar.left", "bar.right", "bar.music_top", "bar.rest", "bar.meters"],
+        Page::Islands => &["bar.order", "bar.left", "bar.right", "bar.places", "bar.music_top", "bar.rest", "bar.upright", "bar.meters"],
         Page::Island(Island::Disk) => &["bar.disk", "bar.drive"],
         Page::Island(Island::Network) => &["bar.adapter", "bar.bits"],
         Page::Island(Island::Gpu) => &["bar.gpu", "bar.card"],
@@ -768,11 +768,14 @@ fn islands(l: &mut List) {
     }
     l.section(tr("On the bar"));
     if !bar.locked {
-        l.note(tr("Drag islands along the bar to arrange them."));
+        l.note(tr("Drag islands along the bar to arrange them, or away from it to put them anywhere."));
     }
     l.note(tr("A right-click on an island shows its choices too."));
     for i in bar.listed() {
         l.island(i, bar.has(i), island::state(bar, i));
+    }
+    if !bar.places.is_empty() {
+        l.button(tr("All islands back to their places"), tr("Those you dragged somewhere else"), tr("Put back"), Act::Open(What::Menu(Menu::Gather)));
     }
 }
 

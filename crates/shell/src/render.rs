@@ -36,9 +36,13 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [many] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080] [open=home]`
+mod edit;
+
+/// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [many] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080] [open=home] [lines=960,540]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
-/// be open beside the whole bar, or what its pill tells.
+/// be open beside the whole bar, or what its pill tells. `lines`: what an island is caught by while it is dragged, either of
+/// them may be missing. One stands by itself with `set=bar.places={cpu={anchor="top-right",x=0,y=0}}`. `bar-sides` has some at both sides
+/// of the screen, and with `-over` a window reaches them; `set=bar.rest={cpu="detail"}` says how they rest.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -111,7 +115,8 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
-        let Some(list) = pick(&mut st, name) else {
+        let whole = name == "edit" || name == "edit-drag";
+        let Some(list) = pick(&mut st, if whole { "bar" } else { name }) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
@@ -121,11 +126,13 @@ pub fn run(args: &[String]) -> Result<()> {
             let ctx = Ctx { apps: 0, monitor: k.monitor, w: screen.0, h: screen.1 };
             st.keys = Some(Keys { width: views::bar::pill_width(&st, &gfx.shared, ctx), ..k });
         }
+        let lines = val("lines").and_then(|l| l.split_once(',')).map_or((None, None), |(x, y)| (x.parse().ok(), y.parse().ok()));
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, open.as_ref(), &resting(&st, name), screen, scale, scroll)?;
+            let (w, h, px) =
+                if whole { edit::paint(&gfx, &mut st, name, val("wall"), screen, scale)? } else { paint(&gfx, &st, &list, open.as_ref(), &resting(&st, name), lines, screen, scale, scroll)? };
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -452,7 +459,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.quick.percent = true;
             What::Quick(Quick::Main)
         }
-        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" => {
+        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" | "bar-sides" | "bar-sides-over" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -474,6 +481,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
+                // One of each kind at the left and the right edge of the screen.
+                "bar-sides" | "bar-sides-over" => {
+                    use smooth_core::place::{Anchor, Place};
+                    if st.cfg.bar.places.is_empty() {
+                        let at = |i, anchor, y| (i, Place { anchor, x: 0.0, y });
+                        let (left, right) = (Anchor::Left, Anchor::Right);
+                        st.cfg.bar.places = [
+                            at(Island::Music, left, -260.0),
+                            at(Island::Cpu, left, -130.0),
+                            at(Island::Apps, left, 80.0),
+                            at(Island::Pill, right, -260.0),
+                            at(Island::Tray, right, -130.0),
+                            at(Island::Status, right, 100.0),
+                        ]
+                        .into();
+                    }
+                    st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
+                    return Some(vec![]);
+                }
                 "tray-bar" => {
                     for i in [Island::Wallpaper, Island::Github, Island::Ai] {
                         st.cfg.bar.put(i, None);
@@ -598,6 +624,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
+        "menu-gather" => What::Menu(Menu::Gather),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "note-over" => {
             st.toast = Some(over(st));
@@ -1157,7 +1184,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
                     p.fill(c, 0.8, st.pal.accent);
                 }
             });
-            if *w == What::Music && st.cfg.bar.black(Island::Music) {
+            if *w == What::Music && st.cfg.bar.black(Island::Music) && !overlay::floats(st, w) {
                 // The compositor fades what is there; on black that looks the same as this. At its beginning nothing fades.
                 let (ink, soft) = (Color::BLACK, if out.follow.is_some() { views::music::SOFT } else { 26.0 });
                 if out.follow.is_some() {
@@ -1196,7 +1223,7 @@ fn resting(st: &State, name: &str) -> layout::Stands {
         Some(Rest::Summary | Rest::Detail) => Stand::Detail,
         _ => Stand::Out,
     };
-    let order: Vec<_> = st.cfg.bar.islands().collect();
+    let order: Vec<_> = st.cfg.bar.islands().chain(st.cfg.bar.music_apart().then_some(Island::Music)).collect();
     let rest: std::collections::BTreeMap<_, _> = order.iter().map(|i| (*i, how(*i))).collect();
     let mut now = rest.clone();
     if name.ends_with("-out") {
@@ -1215,13 +1242,14 @@ fn shade(st: &State) -> f32 {
         None => st.cfg.look.shadows / 100.0 * if st.pal.dark { 0.018 } else { 0.007 },
     }
 }
-/// Glass that can be small, or something solid that hangs on an edge of the picture. `up` as for `Outline`.
+/// Glass that can be small, or something solid that hangs on an edge of the picture.
 #[allow(clippy::too_many_arguments)]
-fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32, up: f32, shared: Sides, k: f32, solid: Option<Solid>) {
+fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32, edge: Edge, hangs: bool, shared: Sides, k: f32, solid: Option<Solid>) {
     let r = crate::surface::px(r, k);
-    let radius = (radius * k).min(r.h / 2.0);
-    let outline = Outline::new(r, radius, k, up, shared);
-    let small = r.h <= 7.0 * k;
+    let deep = edge.turn((r.w, r.h)).1;
+    let radius = (radius * k).min(deep / 2.0);
+    let outline = Outline::new(r, radius, k, layout::way(edge), hangs, shared);
+    let small = deep <= 7.0 * k;
     let (fill, low, high) = solid.unwrap_or(Solid::Mark).colors(&st.pal);
     let ink = if small { low } else { high };
     // Whatever is solid has the same line in all sizes.
@@ -1272,18 +1300,20 @@ fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32,
 }
 /// The glass of an island, or what is there instead. `mark`: where its mark is, if there is only that.
 #[allow(clippy::too_many_arguments)]
-fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, bottom: bool, shared: Sides, mark: Option<Rect>, scale: f32) {
-    let up = if bottom { -1.0 } else { 1.0 };
+fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, shared: Sides, mark: Option<Rect>, scale: f32) {
     match (joint, mark) {
         (Joint::Plain, _) => glass(p, st, r, radius),
-        (Joint::Black, _) => seam(p, size, st, r, radius, up, shared, scale, Some(Solid::Black)),
-        (Joint::Small, Some(r)) => seam(p, size, st, r, r.h / 2.0, up, shared, scale, Some(Solid::Mark)),
-        (Joint::Small, None) => seam(p, size, st, r, radius, 0.0, shared, scale, None),
+        (Joint::Joined(e, solid), _) => seam(p, size, st, r, radius, e, true, shared, scale, Some(solid)),
+        (Joint::Small(e), Some(r)) => seam(p, size, st, r, r.w.min(r.h) / 2.0, e, true, shared, scale, Some(Solid::Mark)),
+        (Joint::Small(e), None) => seam(p, size, st, r, radius, e, false, shared, scale, None),
     }
 }
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
+    if st.cfg.bar.is_apart(owner) && owner != Island::Apps {
+        return layout::whole(st, sh, ctx, owner);
+    }
     let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
     if owner != Island::Apps {
         return r;
@@ -1294,22 +1324,40 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
 }
 #[allow(clippy::too_many_arguments)]
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: &layout::Stands, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(
+    gfx: &Rc<Gfx>,
+    st: &State,
+    list: &[What],
+    open: Option<&What>,
+    stands: &layout::Stands,
+    lines: (Option<f32>, Option<f32>),
+    screen: (f32, f32),
+    scale: f32,
+    scroll: f32,
+) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let edge = st.cfg.bar.edge;
-    let (mut row, mut beside) = (layout::Row::default(), None);
+    let (mut row, mut beside, mut apart) = (layout::Row::default(), None, Default::default());
+    // An island that stands by itself is drawn as the panel that has grown out of it.
+    let grown = open.and_then(|w| Some((overlay::grows_from(st, w).filter(|i| st.cfg.bar.places.contains_key(i))?, w)));
     let (w, h) = match list.first() {
         None => {
-            let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
+            let panel = open.filter(|_| grown.is_none()).map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w), owner: None });
             row = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None, stands);
             beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p), p.what));
-            let far = row.places.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
-            edge.turn((edge.turn(screen).0, far + 40.0))
+            if !st.cfg.bar.places.is_empty() {
+                apart = layout::all_apart(st, sh, ctx, grown.map(|(i, w)| (i, views::size(st, sh, ctx, w))), stands);
+                // What is open lies above the others.
+                apart.0.sort_by_key(|p| grown.is_some_and(|g| g.0 == p.0));
+            }
+            let far = row.places.iter().chain(&apart.0).map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
+            let (along, across) = edge.turn(screen);
+            edge.turn((along, (far + 40.0).min(across)))
         }
-        Some(x) if hangs(x) => {
+        Some(x) if hangs(x) && !overlay::floats(st, x) => {
             let s = views::size(st, sh, ctx, x);
-            (s.0 + 80.0, layout::music(st, ctx, how(st, x), s).bottom() + 40.0)
+            (s.0 + 80.0, layout::apart(st, ctx, Island::Music, how(st, x), s).bottom() + 40.0)
         }
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -1338,6 +1386,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: 
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
                 let there = |r: Rect| r.offset(cut.0, cut.1);
+                let lines = [lines.0.map(|x| rect(x - 0.5, 0.0, 1.0, ctx.h)), lines.1.map(|y| rect(0.0, y - 0.5, ctx.w, 1.0))];
+                lines.into_iter().flatten().for_each(|r| p.fill(there(r), 0.0, st.pal.accent));
                 let sunk = edge.inward(if whole { -layout::sink(&st.cfg.bar) } else { 0.0 });
                 for ((i, r), shared) in row.places.iter().zip(layout::shared(&row.places)) {
                     let (mut r, what) = (there(*r), stands.what(st, *i));
@@ -1350,8 +1400,14 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: 
                         continue;
                     }
                     let mark = row.marks.iter().find(|m| m.0 == *i).map(|m| there(m.1));
-                    island(p, (pw, ph), st, r, views::radius(st, &what, (r.w, r.h)), layout::joint(st, *i), edge == Edge::Bottom, shared, mark, scale);
+                    island(p, (pw, ph), st, r, views::radius(st, &what, (r.w, r.h)), layout::joint(st, *i), shared, mark, scale);
                     view(p, st, ctx, &what, r, 0.0);
+                }
+                for (i, r) in &apart.0 {
+                    let (r, what) = (there(*r), grown.filter(|g| g.0 == *i).map_or_else(|| stands.what(st, *i), |g| g.1.clone()));
+                    let mark = apart.1.iter().find(|m| m.0 == *i).map(|m| there(m.1));
+                    island(p, (pw, ph), st, r, views::radius(st, &what, (r.w, r.h)), layout::joint(st, *i), [false; 2], mark, scale);
+                    view(p, st, ctx, &what, r, if grown.is_some_and(|g| g.0 == *i) { scroll } else { 0.0 });
                 }
                 if let Some((r, what)) = &beside {
                     let r = there(*r);
@@ -1359,12 +1415,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: 
                     view(p, st, ctx, what, r, scroll);
                 }
             }
-            Some(x) if hangs(x) => {
+            Some(x) if hangs(x) && !overlay::floats(st, x) => {
                 let s = views::size(st, sh, ctx, x);
-                let (r, mark) = (layout::music(st, ctx, how(st, x), s), layout::music_mark(st, ctx, how(st, x)));
+                let how = how(st, x);
+                let (r, mark) = (layout::apart(st, ctx, Island::Music, how, s), layout::its_mark(st, ctx, Island::Music).filter(|_| how == Stand::Detail));
                 let there = |q: Rect| q.offset(40.0 - r.x, 0.0);
                 let (r, mark) = (there(r), mark.map(there));
-                island(p, (pw, ph), st, r, views::radius(st, x, (r.w, r.h)), layout::joint(st, Island::Music), false, [false; 2], mark, scale);
+                island(p, (pw, ph), st, r, views::radius(st, x, (r.w, r.h)), layout::joint(st, Island::Music), [false; 2], mark, scale);
                 view(p, st, ctx, x, r, scroll);
             }
             Some(x) => {

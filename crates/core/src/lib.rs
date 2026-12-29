@@ -1,6 +1,7 @@
 //! Everything the shell decides without asking Windows. All of it is unit-tested.
 pub mod agents;
 pub mod applist;
+pub mod arrange;
 pub mod banner;
 pub mod battery;
 pub mod blink;
@@ -13,6 +14,7 @@ pub mod copilot;
 pub mod counters;
 pub mod date;
 pub mod downloads;
+pub mod drag;
 pub mod drops;
 pub mod edit;
 pub mod feeds;

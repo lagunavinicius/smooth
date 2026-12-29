@@ -4,7 +4,7 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
-use crate::notch;
+use crate::notch::{self, Way};
 use crate::seam::Seam;
 use smooth_motion::{Animated, Fade, Spring, FULL};
 use smooth_shapes::color::{Color, Palette};
@@ -103,7 +103,8 @@ pub struct Shape {
     pub radius: f32,
 }
 
-/// On which side, left and right, the next piece goes on as if the two were one: no corners and no line there.
+/// On which side, left and right, the next piece goes on as if the two were one: no corners and no line there. At the side of the
+/// screen that is above and below.
 pub type Sides = [bool; 2];
 
 /// What hangs on the edge of the screen is no glass, but of one colour with a line along it.
@@ -143,9 +144,9 @@ struct Mark {
 /// What of a mark is different from the glass it stands for, which may lie a little off the edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Hangs {
-    /// The edge of the screen, and which one that is, as for `join`.
+    /// The edge of the screen, and which one that is. All that follows is along that edge and across it.
     edge: f32,
-    up: f32,
+    way: Way,
     /// How far its middle is from that of the glass, and how much wider it is, once both have come to rest.
     aside: f32,
     wider: f32,
@@ -154,20 +155,23 @@ struct Hangs {
     over: f32,
 }
 impl Hangs {
-    fn new(glass: Rect, mark: Rect, up: f32, k: f32) -> Hangs {
-        let edge = if up > 0.0 { mark.y } else { mark.bottom() };
-        Hangs { edge, up, aside: mark.cx() - glass.cx(), wider: mark.w - glass.w, high: mark.h, over: FLAT * k }
+    fn new(glass: Rect, mark: Rect, way: Way, k: f32) -> Hangs {
+        let (glass, mark) = (way.turned(glass), way.turned(mark));
+        let edge = if way.up() > 0.0 { mark.y } else { mark.bottom() };
+        Hangs { edge, way, aside: mark.cx() - glass.cx(), wider: mark.w - glass.w, high: mark.h, over: FLAT * k }
     }
     /// The numbers of a mark that reaches from the edge to the other side of the glass: place, size and radius. Each is a sum of
     /// those of the glass, so on the same spring the two stay together, wherever they are and however fast they move.
     /// `speed`: that is how fast they change, not what they are.
-    fn of(self, [px, py, w, h, r]: [f32; 5], (ax, ay): (f32, f32), speed: bool) -> [f32; 5] {
+    fn of(self, numbers: [f32; 5], anchor: (f32, f32), speed: bool) -> [f32; 5] {
+        let (way, up) = (self.way, self.way.up());
+        let ([px, py, w, h, r], (ax, ay)) = (way.numbers(numbers), way.turn(anchor));
         let (edge, one, high) = if speed { (0.0, 0.0, 0.0) } else { (self.edge, 1.0, self.high) };
         // Higher up than that it is too wide, but there nobody sees it.
         let part = one - (h - high) / self.over;
         let x = px + w * (0.5 - ax) + self.aside * part;
-        let far = if self.up > 0.0 { py + h * (1.0 - ay) } else { py - h * ay };
-        [x, edge, w + self.wider * part, (far - edge) * self.up, r]
+        let far = if up > 0.0 { py + h * (1.0 - ay) } else { py - h * ay };
+        way.numbers([x, edge, w + self.wider * part, (far - edge) * up, r])
     }
 }
 
@@ -175,11 +179,11 @@ impl Hangs {
 /// interface. Any later, and it would be a line of its own beside the edge.
 const NEAR: f32 = 5.0;
 const FLAT: f32 = 12.0;
-/// How much a side is shared, in formulas.
+/// How much a side is shared, in formulas. Those are the sides along the edge, whichever it is.
 const LEFT: &str = "Clamp(j.sl, 0, 1)";
 const RIGHT: &str = "Clamp(j.sr, 0, 1)";
-fn corner() -> String {
-    format!("(g.r + {})", notch::soft_expr())
+fn corner(way: Way) -> String {
+    format!("(g.r + {})", notch::soft_expr(way))
 }
 fn stroke(v: &ShapeVisual) -> Result<CompositionSpriteShape> {
     v.Shapes()?.GetAt(0)?.cast()
@@ -211,7 +215,9 @@ pub struct Glass {
     /// Its outline, and the line along it.
     outline: CompositionRoundedRectangleGeometry,
     pub(crate) line: CompositionRoundedRectangleGeometry,
-    /// 1 if its upper edge is the edge of the screen, -1 if it is the lower one, else 0. It does not leave that edge.
+    /// The edge of the screen that it hangs on, or its mark.
+    way: Cell<Way>,
+    /// It hangs there itself, and does not leave that edge: 1 or -1, as `Way::up` says. Else 0.
     joined: Cell<f32>,
     unit: Cell<f32>,
     solid: Cell<Option<Solid>>,
@@ -242,7 +248,7 @@ impl Glass {
         let outline = expr(h!("Vector2(g.w, g.h + Abs(g.up) * g.r)"))?;
         let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
-        let radius = expr(&HSTRING::from(format!("Vector2(Min(g.r, Min(g.w, g.h) / 2) + {}, Min(g.r, Min(g.w, g.h) / 2))", notch::soft_expr())))?;
+        let radius = expr(&HSTRING::from(format!("Vector2(Min(g.r, Min(g.w, g.h) / 2) + {}, Min(g.r, Min(g.w, g.h) / 2))", notch::soft_expr(Way::Top))))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.StartAnimation(h!("Offset"), &pos2)?;
@@ -305,6 +311,7 @@ impl Glass {
             bare: Cell::new(false),
             lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
+            way: Cell::default(),
             joined: Cell::new(0.0),
             unit: Cell::new(1.0),
             solid: Cell::new(None),
@@ -426,12 +433,13 @@ impl Glass {
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
     }
 
-    /// From now on it hangs on the upper edge of the screen, or on the lower one with `up` -1, with soft ends there, and is no
-    /// glass any more. `k`: pixels to a unit of the interface.
-    pub fn join(&self, up: f32, k: f32, solid: Solid, s: &GlassStyle, p: &Palette) -> Result<()> {
-        self.joined.set(up);
+    /// From now on it hangs on this edge of the screen, with soft ends there, and is no glass any more. `k`: pixels to a unit of
+    /// the interface.
+    pub fn join(&self, way: Way, k: f32, solid: Solid, s: &GlassStyle, p: &Palette) -> Result<()> {
+        self.way.set(way);
+        self.joined.set(way.up());
         self.solid.set(Some(solid));
-        self.props.InsertScalar(h!("up"), up)?;
+        self.props.InsertScalar(h!("up"), way.up())?;
         self.measure(k)?;
         let mut seam = Seam::new(self)?;
         seam.cut(self)?;
@@ -439,15 +447,17 @@ impl Glass {
         self.style(s, p)
     }
     /// It can become as small as a mark. That lies near the edge of the screen, or hangs on it: glass cannot do that, so then
-    /// another shape takes its place. `up` and `k` as for `join`.
-    pub fn shrink(&self, up: f32, k: f32, s: &GlassStyle, p: &Palette) -> Result<()> {
+    /// another shape takes its place. `way` and `k` as for `join`.
+    pub fn shrink(&self, way: Way, k: f32, s: &GlassStyle, p: &Palette) -> Result<()> {
+        self.way.set(way);
         self.measure(k)?;
         let seam = Seam::new(self)?;
         let size = self.rim.Size()?;
         let mark = Glass::new(&self.gfx, (size.X, size.Y))?;
         mark.style(s, p)?;
-        mark.set_anchor(0.5, if up > 0.0 { 0.0 } else { 1.0 })?;
-        mark.join(up, k, Solid::Mark, s, p)?;
+        let (ax, ay) = way.turn((0.5, if way.up() > 0.0 { 0.0 } else { 1.0 }));
+        mark.set_anchor(ax, ay)?;
+        mark.join(way, k, Solid::Mark, s, p)?;
         mark.show()?;
         let there = self.gfx.compositor.CreateContainerVisual()?;
         there.Children()?.InsertAtTop(&mark.root)?;
@@ -476,7 +486,7 @@ impl Glass {
         let (Some(m), Some(seam)) = (&mut *mark, &*self.seam.borrow()) else { return Ok(()) };
         let now = Instant::now();
         if let Some(at) = at {
-            m.hangs.set(Hangs::new(self.target().rect, at.rect, m.glass.up(), self.unit.get()));
+            m.hangs.set(Hangs::new(self.target().rect, at.rect, self.way(), self.unit.get()));
             if spring.is_some() && m.fade.value(now) >= 1.0 {
                 // Nobody sees it yet, so it can set out from where the glass is, and as fast.
                 self.lend(m, now)?;
@@ -509,17 +519,21 @@ impl Glass {
     fn lands(&self, now: Instant, hangs: Hangs) -> Duration {
         let v = self.values.borrow();
         let k = self.unit.get();
+        // Its place across the edge, and how high it is there.
+        let (place, high) = if hangs.way.upright() { (&v[0], &v[2]) } else { (&v[1], &v[3]) };
         // The side towards the edge moves with both.
-        let ay = self.anchor.get().1;
-        let part = if hangs.up > 0.0 { ay } else { 1.0 - ay };
-        let near = v[1].left(now, NEAR * k).max(if part > 0.0 { v[3].left(now, NEAR * k / part) } else { Duration::ZERO });
-        near.max(v[3].left(now, FLAT * k))
+        let ay = hangs.way.turn(self.anchor.get()).1;
+        let part = if hangs.way.up() > 0.0 { ay } else { 1.0 - ay };
+        let near = place.left(now, NEAR * k).max(if part > 0.0 { high.left(now, NEAR * k / part) } else { Duration::ZERO });
+        near.max(high.left(now, FLAT * k))
     }
     /// What is solid has no shine, no shadow and nothing behind it.
     fn harden(&self, seam: &Seam, (fill, low, high): (Color, Color, Color)) -> Result<()> {
         self.backdrop.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(fill))?)?;
-        self.backdrop.StartAnimation(h!("Offset"), &seam.expr(self, "Vector3(g.px - g.w * g.ax - j.wide, g.py - g.h * g.ay, 0)")?)?;
-        self.backdrop.StartAnimation(h!("Size"), &seam.expr(self, "Vector2(g.w + 2 * j.wide, g.h)")?)?;
+        let way = self.way();
+        let ((x, y), (w, h)) = (way.from(), way.size());
+        self.backdrop.StartAnimation(h!("Offset"), &seam.expr(self, &way.place(&format!("{x} - j.wide"), y))?)?;
+        self.backdrop.StartAnimation(h!("Size"), &seam.expr(self, &way.pair(&format!("{w} + 2 * j.wide"), h))?)?;
         self.tint.SetIsVisible(false)?;
         self.veil.SetIsVisible(false)?;
         self.shadow.SetIsVisible(false)?;
@@ -540,19 +554,21 @@ impl Glass {
     }
     /// Lead the line along the outline. On a side that is shared both go on, and are cut off there.
     fn trace(&self, seam: &Seam) -> Result<()> {
-        let expr = |e: String| seam.expr(self, &e);
-        let grown = format!("({} * ({LEFT} + {RIGHT}))", corner());
+        let (expr, way) = (|e: String| seam.expr(self, &e), self.way());
+        let (((x, y), (w, h)), corner) = ((way.from(), way.size()), corner(way));
+        let grown = format!("({corner} * ({LEFT} + {RIGHT}))");
         for v in seam.rims.iter().chain([&self.rim]) {
             stroke(v)?.StartAnimation(h!("StrokeThickness"), &expr("j.line".into())?)?;
         }
-        self.line.StartAnimation(h!("Offset"), &expr(format!("Vector2(g.px - g.w * g.ax - {} * {LEFT} + j.line / 2, g.py - g.h * g.ay - Max(g.up, 0) * g.r + j.line / 2)", corner()))?)?;
-        self.line.StartAnimation(h!("Size"), &expr(format!("Vector2(Max(g.w + {grown} - j.line, 0), Max(g.h + Abs(g.up) * g.r - j.line, 0))"))?)
+        self.line.StartAnimation(h!("Offset"), &expr(way.pair(&format!("{x} - {corner} * {LEFT} + j.line / 2"), &format!("{y} - Max(g.up, 0) * g.r + j.line / 2")))?)?;
+        self.line.StartAnimation(h!("Size"), &expr(way.pair(&format!("Max({w} + {grown} - j.line, 0)"), &format!("Max({h} + Abs(g.up) * g.r - j.line, 0)")))?)
     }
     /// Everything of glass that has to know the sides, and how small it is.
     fn sew(&self, seam: &Seam, s: &GlassStyle, p: &Palette) -> Result<()> {
-        let expr = |e: String| seam.expr(self, &e);
-        self.outline.StartAnimation(h!("Offset"), &expr(format!("Vector2(g.px - g.w * g.ax - {} * {LEFT}, g.py - g.h * g.ay)", corner()))?)?;
-        self.outline.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {} * ({LEFT} + {RIGHT}), g.h)", corner()))?)?;
+        let (expr, way) = (|e: String| seam.expr(self, &e), self.way());
+        let (((x, y), (w, h)), corner) = ((way.from(), way.size()), corner(way));
+        self.outline.StartAnimation(h!("Offset"), &expr(way.pair(&format!("{x} - {corner} * {LEFT}"), y))?)?;
+        self.outline.StartAnimation(h!("Size"), &expr(way.pair(&format!("{w} + {corner} * ({LEFT} + {RIGHT})"), h))?)?;
         // As a mark it is solid, and has a line that can be seen.
         let (fill, line) = p.mark();
         seam.fill.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(fill))?)?;
@@ -562,14 +578,18 @@ impl Glass {
         }
         self.trace(seam)?;
         // The shadow is that of all of it.
-        let (o, down) = (s.shadow_reach, s.shadow_drop.1);
-        self.shadow.StartAnimation(h!("Offset"), &expr(format!("Vector3(g.px - g.w * g.ax - {o} - {o} * {LEFT}, g.py - g.h * g.ay - {o} + {down}, 0)"))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {o} * (2 + {LEFT} + {RIGHT}), g.h + {o} * 2)"))?)?;
+        let (o, (along, across)) = (s.shadow_reach, way.turn(s.shadow_drop));
+        self.shadow.StartAnimation(h!("Offset"), &expr(way.place(&format!("{x} - {} - {o} * {LEFT}", o - along), &format!("{y} - {o} + {across}")))?)?;
+        self.shadow.StartAnimation(h!("Size"), &expr(way.pair(&format!("{w} + {o} * (2 + {LEFT} + {RIGHT})"), &format!("{h} + {o} * 2")))?)?;
         // A mark lies on the ground, and what still belongs together throws none on each other.
         self.shadow.StartAnimation(h!("Opacity"), &expr(format!("(1 - j.low) * (1 - Max({LEFT}, {RIGHT}))"))?)?;
         seam.close(self, o, matches!(s.backdrop, Backdrop::Wallpaper(_)))
     }
-    /// The edge it hangs on, as in `join`.
+    /// The edge that it or its mark hangs on.
+    pub(crate) fn way(&self) -> Way {
+        self.way.get()
+    }
+    /// Whether it does so itself, as in `joined`.
     pub(crate) fn up(&self) -> f32 {
         self.joined.get()
     }
@@ -688,8 +708,9 @@ impl Glass {
         if self.pressed.replace(down) == down {
             return Ok(());
         }
-        let r = self.target().rect;
-        self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy() - self.joined.get() * r.h / 2.0, Z: 0.0 })?;
+        let (r, way) = (self.target().rect, self.way());
+        let off = way.turn((0.0, self.joined.get() * way.turn((r.w, r.h)).1 / 2.0));
+        self.root.SetCenterPoint(Vector3 { X: r.cx() - off.0, Y: r.cy() - off.1, Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
     /// Rise towards the pointer by so many pixels; none to lie down again. What hangs on the edge would come off it.
@@ -703,6 +724,11 @@ impl Glass {
             go(&self.root, h!("Offset.Y"), None, by.1, on, Duration::ZERO)?;
         }
         Ok(())
+    }
+    /// It has just been put `by` pixels further on its own, at once: show that as a movement, from where it was.
+    pub fn leap(&self, by: (f32, f32), on: Option<Spring>) -> Result<()> {
+        self.lifted.set((0.0, 0.0));
+        [(h!("Offset.X"), by.0), (h!("Offset.Y"), by.1)].into_iter().filter(|p| p.1 != 0.0).try_for_each(|(n, by)| go(&self.root, n, Some(-by), 0.0, on, Duration::ZERO))
     }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
@@ -880,12 +906,13 @@ mod tests {
     #[test]
     fn a_mark_hangs_on_the_edge_all_the_way_and_ends_in_its_place() {
         // The upper edge, the lower one, and one that lies between others on the same mark.
-        let down = (rect(100.0, 0.0, 74.0, 4.0), rect(109.0, 0.0, 57.0, 4.0), 1.0, 0.0);
-        let up = (rect(100.0, 696.0, 74.0, 4.0), rect(109.0, 696.0, 57.0, 4.0), -1.0, 700.0);
-        let shared = (rect(100.0, 696.0, 25.0, 4.0), rect(109.0, 696.0, 19.0, 4.0), -1.0, 700.0);
-        for (glass, mark, side, edge) in [down, up, shared] {
+        let down = (rect(100.0, 0.0, 74.0, 4.0), rect(109.0, 0.0, 57.0, 4.0), Way::Top, 0.0);
+        let up = (rect(100.0, 696.0, 74.0, 4.0), rect(109.0, 696.0, 57.0, 4.0), Way::Bottom, 700.0);
+        let shared = (rect(100.0, 696.0, 25.0, 4.0), rect(109.0, 696.0, 19.0, 4.0), Way::Bottom, 700.0);
+        for (glass, mark, way, edge) in [down, up, shared] {
+            let side = way.up();
             let anchor = (0.5, if side > 0.0 { 0.0 } else { 1.0 });
-            let h = Hangs::new(glass, mark, side, 1.0);
+            let h = Hangs::new(glass, mark, way, 1.0);
             let [x, y, w, high, _] = h.of(numbers(glass, 2.0, anchor), anchor, false);
             assert_eq!((x, y, w, high), (mark.cx(), edge, mark.w, mark.h), "at rest it is the mark");
             // As far off the edge as an island is, and as large.
@@ -899,8 +926,19 @@ mod tests {
         }
     }
     #[test]
+    fn at_the_side_a_mark_moves_as_at_the_top() {
+        let (glass, mark) = (rect(100.0, 0.0, 74.0, 4.0), rect(109.0, 0.0, 57.0, 4.0));
+        let (at, speed) = ([140.0, 9.0, 120.0, 30.0, 15.0], [-30.0, -90.0, -400.0, -300.0, -120.0]);
+        for (lying, upright, ay) in [(Way::Top, Way::Left, 0.0), (Way::Bottom, Way::Right, 1.0)] {
+            let (a, b) = (Hangs::new(glass, mark, lying, 1.0), Hangs::new(upright.turned(glass), upright.turned(mark), upright, 1.0));
+            for (n, s) in [(at, false), (speed, true)] {
+                assert_eq!(upright.numbers(a.of(n, (0.5, ay), s)), b.of(upright.numbers(n), (ay, 0.5), s), "{upright:?}");
+            }
+        }
+    }
+    #[test]
     fn the_speed_of_a_mark_is_that_of_its_numbers() {
-        let h = Hangs::new(rect(100.0, 0.0, 74.0, 4.0), rect(109.0, 0.0, 57.0, 4.0), 1.0, 1.25);
+        let h = Hangs::new(rect(100.0, 0.0, 74.0, 4.0), rect(109.0, 0.0, 57.0, 4.0), Way::Top, 1.25);
         let (at, speed, anchor) = ([140.0, 9.0, 120.0, 30.0, 15.0], [-30.0, -90.0, -400.0, -300.0, -120.0], (0.5, 0.0));
         let later: [f32; 5] = std::array::from_fn(|i| at[i] + speed[i] * 0.01);
         let (a, b, v) = (h.of(at, anchor, false), h.of(later, anchor, false), h.of(speed, anchor, true));

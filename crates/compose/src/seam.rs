@@ -5,7 +5,7 @@
 //! away what is outside one of its corners.
 use crate::gfx::Gfx;
 use crate::glass::{drive, put, span, Glass, Sides};
-use crate::notch;
+use crate::notch::{self, Way};
 use smooth_motion::{Animated, Spring};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -18,7 +18,8 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::UI::Composition::*;
 use windows_numerics::Vector2;
 
-/// The numbers that are told, beside those of the glass: is the left side shared, and the right one?
+/// The numbers that are told, beside those of the glass: is the left side shared, and the right one? Of what hangs at the side of
+/// the screen that is the upper one, and the lower one.
 const NAMES: [&HSTRING; 2] = [h!("sl"), h!("sr")];
 /// Further than anything on a screen, and for the clips in the size of a corner.
 const FAR: f32 = 100_000.0;
@@ -40,17 +41,20 @@ impl IGeometrySource2DInterop_Impl for Path_Impl {
 }
 
 /// All that is not outside of one corner, which lies in the origin and is one unit large. `side`: 1 if the glass goes on to
-/// the right, -1 to the left. `down`: the same for up and down.
+/// the right, -1 to the left. `down`: the same for up and down. All of that is turned by `way`.
 /// A soft end goes out to the side at the origin, a round corner is cut away there.
-fn corner(gfx: &Gfx, soft: bool, side: f32, down: f32) -> Result<CompositionPathGeometry> {
-    let at = |x: f32, y: f32| Vector2 { X: x * side, Y: y * down };
+fn corner(gfx: &Gfx, way: Way, soft: bool, side: f32, down: f32) -> Result<CompositionPathGeometry> {
+    let at = |x: f32, y: f32| {
+        let (x, y) = way.turn((x * side, y * down));
+        Vector2 { X: x, Y: y }
+    };
     let (from, to, rest) = if soft {
         (at(-1.0, 0.0), at(0.0, 1.0), [at(0.0, WIDE), at(WIDE, WIDE), at(WIDE, -WIDE), at(-1.0, -WIDE)])
     } else {
         (at(0.0, 1.0), at(1.0, 0.0), [at(WIDE, 0.0), at(WIDE, WIDE), at(-WIDE, WIDE), at(-WIDE, 1.0)])
     };
     // The way round changes with each side it is turned over to.
-    let turn = if side * down > 0.0 { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE };
+    let turn = if (side * down > 0.0) != way.upright() { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE };
     unsafe {
         let g = gfx.factory.CreatePathGeometry()?;
         let s = g.Open()?;
@@ -78,16 +82,16 @@ impl Seam {
     /// `j` in formulas. `wide` and `high` are the soft ends as they are at the moment, `low` how much it is only a mark, `line`
     /// how thick the line along it is, and `whole` how much there is of the glass and not of its mark.
     pub fn new(glass: &Glass) -> Result<Seam> {
-        let props = glass.gfx.compositor.CreatePropertySet()?;
+        let (props, h) = (glass.gfx.compositor.CreatePropertySet()?, glass.way().size().1);
         for n in NAMES.iter().chain(&[h!("wide"), h!("high"), h!("low"), h!("line")]) {
             props.InsertScalar(n, 0.0)?;
         }
         props.InsertScalar(h!("whole"), 1.0)?;
         let fill = glass.gfx.compositor.CreateSpriteVisual()?;
         let seam = Seam { props, values: RefCell::new([Animated::new(0.0); 2]), told: Cell::new(false), fill, rims: vec![] };
-        seam.props.StartAnimation(h!("low"), &seam.expr(glass, &format!("Clamp(({} * g.k - g.h) / ({} * g.k), 0, 1)", MARK.1, MARK.1 - MARK.0))?)?;
+        seam.props.StartAnimation(h!("low"), &seam.expr(glass, &format!("Clamp(({} * g.k - {h}) / ({} * g.k), 0, 1)", MARK.1, MARK.1 - MARK.0))?)?;
         seam.thick(glass, 1.0)?;
-        let (wide, high) = notch::end_expr();
+        let (wide, high) = notch::end_expr(glass.way());
         seam.props.StartAnimation(h!("high"), &seam.expr(glass, &format!("Abs(g.up) * {high}"))?)?;
         seam.props.StartAnimation(h!("wide"), &seam.expr(glass, &format!("Abs(g.up) * ({wide})"))?)?;
         if glass.up() == 0.0 {
@@ -113,13 +117,14 @@ impl Seam {
 
     /// Give what hangs on an edge its outline, and the line along that.
     pub fn cut(&mut self, glass: &Glass) -> Result<()> {
-        let (gfx, up) = (&glass.gfx, glass.up());
+        let (gfx, way, up) = (&glass.gfx, glass.way(), glass.up());
         let c = &gfx.compositor;
-        let edge = if up > 0.0 { "(g.py - g.h * g.ay)" } else { "(g.py - g.h * g.ay + g.h)" };
-        let far = if up > 0.0 { "(g.py - g.h * g.ay + g.h)" } else { "(g.py - g.h * g.ay)" };
-        let q = "Min(g.r, g.h / 2)";
-        let wide = format!("({q} + {})", notch::soft_expr());
-        let sides = [("(g.px - g.w * g.ax)", 1.0, "sl"), ("(g.px - g.w * g.ax + g.w)", -1.0, "sr")];
+        let ((x, y), (w, h)) = (way.from(), way.size());
+        let (near, beyond) = (format!("({y})"), format!("({y} + {h})"));
+        let (edge, far) = if up > 0.0 { (near, beyond) } else { (beyond, near) };
+        let q = &format!("Min(g.r, {h} / 2)");
+        let wide = format!("({q} + {})", notch::soft_expr(way));
+        let sides = [(&format!("({x})"), 1.0, "sl"), (&format!("({x} + {w})"), -1.0, "sr")];
 
         let mut inner: ContainerVisual = glass.content.Parent()?;
         let kids = glass.whole.Children()?;
@@ -132,12 +137,12 @@ impl Seam {
                 outer.Children()?.InsertAtTop(&inner)?;
                 inner = outer;
             }
-            let clip = c.CreateGeometricClipWithGeometry(&corner(gfx, soft, side, if soft { up } else { -up })?)?;
+            let clip = c.CreateGeometricClipWithGeometry(&corner(gfx, way, soft, side, if soft { up } else { -up })?)?;
             let (at, large) = if soft {
-                (format!("Vector2({x}, {edge})"), "Vector2(Max(j.wide, 0.01), Max(j.high, 0.01))".into())
+                (way.pair(x, &edge), way.pair("Max(j.wide, 0.01)", "Max(j.high, 0.01)"))
             } else {
                 // On a side that is shared the corner lies out there.
-                (format!("Vector2({x} - {side} * {wide} * Clamp(j.{s}, 0, 1), {far})"), format!("Vector2(Max({wide}, 0.01), Max({q}, 0.01))"))
+                (way.pair(&format!("{x} - {side} * {wide} * Clamp(j.{s}, 0, 1)"), &far), way.pair(&format!("Max({wide}, 0.01)"), &format!("Max({q}, 0.01)")))
             };
             clip.StartAnimation(h!("Offset"), &self.expr(glass, &at)?)?;
             clip.StartAnimation(h!("Scale"), &self.expr(glass, &large)?)?;
@@ -152,22 +157,22 @@ impl Seam {
         glass.rim.SetBorderMode(CompositionBorderMode::Soft)?;
 
         // The line goes round the far corners.
-        glass.line.StartAnimation(h!("CornerRadius"), &self.expr(glass, &format!("Vector2(Max({wide} - j.line / 2, 0), Max({q} - j.line / 2, 0))"))?)?;
+        glass.line.StartAnimation(h!("CornerRadius"), &self.expr(glass, &way.pair(&format!("Max({wide} - j.line / 2, 0)"), &format!("Max({q} - j.line / 2, 0)")))?)?;
         // Each end has a quarter of a line round what it leaves free.
         for (x, side, s) in sides {
             let v = c.CreateShapeVisual()?;
             v.SetBorderMode(CompositionBorderMode::Soft)?;
             let ring = c.CreateEllipseGeometry()?;
-            ring.StartAnimation(h!("Radius"), &self.expr(glass, "Vector2(j.wide + j.line / 2, j.high + j.line / 2)")?)?;
-            let centre = (if side > 0.0 { "0".to_string() } else { "j.wide + j.line".to_string() }, if up > 0.0 { "j.high" } else { "0" });
-            ring.StartAnimation(h!("Center"), &self.expr(glass, &format!("Vector2({}, {})", centre.0, centre.1))?)?;
+            ring.StartAnimation(h!("Radius"), &self.expr(glass, &way.pair("j.wide + j.line / 2", "j.high + j.line / 2"))?)?;
+            let centre = (if side > 0.0 { "0" } else { "j.wide + j.line" }, if up > 0.0 { "j.high" } else { "0" });
+            ring.StartAnimation(h!("Center"), &self.expr(glass, &way.pair(centre.0, centre.1))?)?;
             let shape = c.CreateSpriteShapeWithGeometry(&ring)?;
             shape.SetStrokeThickness(1.0)?;
             v.Shapes()?.Append(&shape)?;
-            v.StartAnimation(h!("Size"), &self.expr(glass, "Vector2(j.wide + j.line, j.high)")?)?;
+            v.StartAnimation(h!("Size"), &self.expr(glass, &way.pair("j.wide + j.line", "j.high"))?)?;
             let left = if side > 0.0 { format!("{x} - j.wide") } else { format!("{x} - j.line") };
             let top = if up > 0.0 { edge.to_string() } else { format!("{edge} - j.high") };
-            v.StartAnimation(h!("Offset"), &self.expr(glass, &format!("Vector3({left}, {top}, 0)"))?)?;
+            v.StartAnimation(h!("Offset"), &self.expr(glass, &way.place(&left, &top))?)?;
             v.StartAnimation(h!("Opacity"), &self.expr(glass, &format!("1 - Clamp(j.{s}, 0, 1)"))?)?;
             kids.InsertAbove(&v, &glass.rim)?;
             self.rims.push(v);
@@ -178,15 +183,16 @@ impl Seam {
     /// line stops above them. Until it is no longer shared, nothing goes any further there, not even the shadow. `reach`: how
     /// far that does, `whole`: the backdrop is a picture as large as the screen.
     pub fn close(&self, glass: &Glass, reach: f32, whole: bool) -> Result<()> {
-        let (c, up) = (&glass.gfx.compositor, glass.up());
+        let (c, way, up) = (&glass.gfx.compositor, glass.way(), glass.up());
+        let ((x, y), (w, h)) = (way.from(), way.size());
         let open = c.CreateRectangleGeometry()?;
-        let y = match up {
-            0.0 => format!("g.py - {FAR}"),
-            _ if up > 0.0 => "g.py - g.h * g.ay + j.high".into(),
-            _ => format!("g.py - g.h * g.ay + g.h - j.high - {FAR}"),
+        let from = match up {
+            0.0 => format!("{} - {FAR}", way.turn(("g.px", "g.py")).1),
+            _ if up > 0.0 => format!("{y} + j.high"),
+            _ => format!("{y} + {h} - j.high - {FAR}"),
         };
-        open.StartAnimation(h!("Offset"), &self.expr(glass, &format!("Vector2(g.px - g.w * g.ax, {y})"))?)?;
-        open.StartAnimation(h!("Size"), &self.expr(glass, &format!("Vector2(g.w, {})", if up == 0.0 { 2.0 * FAR } else { FAR }))?)?;
+        open.StartAnimation(h!("Offset"), &self.expr(glass, &way.pair(x, &from))?)?;
+        open.StartAnimation(h!("Size"), &self.expr(glass, &way.pair(w, &(if up == 0.0 { 2.0 * FAR } else { FAR }).to_string()))?)?;
         let open = c.CreateGeometricClipWithGeometry(&open)?;
         glass.rim.SetClip(&open)?;
         if up == 0.0 {
@@ -197,10 +203,17 @@ impl Seam {
         let clip = c.CreateInsetClip()?;
         // Nothing has a size of its own here, so all of it is measured from the origin.
         let free = |s: &str| format!("(1 - Clamp(j.{s}, 0, 1)) * (g.r + j.high + {})", reach * 2.0);
-        clip.SetTopInset(-FAR)?;
-        clip.SetBottomInset(-FAR)?;
-        clip.StartAnimation(h!("LeftInset"), &self.expr(glass, &format!("g.px - g.w * g.ax - {}", free("sl")))?)?;
-        clip.StartAnimation(h!("RightInset"), &self.expr(glass, &format!("-(g.px - g.w * g.ax + g.w + {})", free("sr")))?)?;
+        let (first, last) = if way.upright() {
+            clip.SetLeftInset(-FAR)?;
+            clip.SetRightInset(-FAR)?;
+            (h!("TopInset"), h!("BottomInset"))
+        } else {
+            clip.SetTopInset(-FAR)?;
+            clip.SetBottomInset(-FAR)?;
+            (h!("LeftInset"), h!("RightInset"))
+        };
+        clip.StartAnimation(first, &self.expr(glass, &format!("{x} - {}", free("sl")))?)?;
+        clip.StartAnimation(last, &self.expr(glass, &format!("-({x} + {w} + {})", free("sr")))?)?;
         glass.whole.SetClip(&clip)
     }
 

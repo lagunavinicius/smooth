@@ -102,6 +102,7 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        let owner = self.owner(at.monitor, at.slot, (at.x, at.y));
         // A menu is gone once something was chosen from it.
         let chosen = at.slot == Slot::Menu;
         if chosen {
@@ -121,11 +122,11 @@ impl App {
                         self.close(false);
                         self.before = before;
                         if let Some((was, is)) = was.zip(self.screen(at.monitor).and_then(|s| s.resting_island(&self.st, i))) {
-                            point = crate::layout::follow_island(self.st.cfg.bar.edge, point, was, is);
+                            point = crate::layout::follow_island(self.st.cfg.bar.edge_of(i), point, was, is);
                         }
                     }
                 }
-                self.open_menu(What::Menu(m), at.monitor, point.0, point.1)
+                self.open_menu(What::Menu(m), at.monitor, owner, point.0, point.1)
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -951,10 +952,11 @@ impl App {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
             let mut point = (at.x, at.y);
-            if screen.edge.upright() && matches!(at.slot, Slot::Bar(_)) {
+            let edge = if let Slot::Bar(i) = at.slot { Some(self.st.cfg.bar.edge_of(i)).filter(|e| e.upright()) } else { None };
+            if let Some(edge) = edge {
                 // Programs open their menus at that point, above or below it. This way it is beside the bar.
-                let s = Seat { off: crate::layout::strip(&self.st), ..screen.seat(rect(at.x, at.y, 0.0, 0.0)) };
-                let r = screen.edge.place((screen.ctx.w, screen.ctx.h), s);
+                let all = (screen.ctx.w, screen.ctx.h);
+                let r = edge.place(all, Seat { off: crate::layout::strip(&self.st), ..edge.seat(all, rect(at.x, at.y, 0.0, 0.0)) });
                 point = (r.x, r.y);
             }
             let (x, y, place) = screen.on_desktop(point, at.from);

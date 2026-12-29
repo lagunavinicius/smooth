@@ -9,42 +9,49 @@ use smooth_core::i18n::{span, tr};
 use smooth_core::stand;
 use smooth_platform::stats::Gpu;
 
-fn high(st: &State, i: Island) -> f32 {
-    if st.cfg.bar.black(i) {
-        stand::BRIEF_BLACK
-    } else {
-        stand::BRIEF
-    }
+/// What a number needs more when it is below its sign: from one side to the other then.
+const WIDER: f32 = 8.0;
+/// How thick it is: how high, or how wide where it stands upright.
+fn thick(st: &State, i: Island) -> f32 {
+    let h = if st.cfg.bar.black(i) { stand::BRIEF_BLACK } else { stand::BRIEF };
+    h + if upright(st, i) { WIDER } else { 0.0 }
+}
+/// At the side of the screen it is one above the other, as the whole island is there.
+fn upright(st: &State, i: Island) -> bool {
+    st.cfg.bar.is_apart(i) && st.cfg.bar.edge_of(i).upright()
 }
 /// How long a title may get.
 const TITLE: f32 = 140.0;
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = high(st, i);
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: thick(st, i), down: upright(st, i) };
     island(&mut f, st, ctx, i);
-    (f.x.ceil(), h)
+    f.size()
 }
 
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c) = (ui.st, ui.ctx, ui.c);
     whole_button(ui, i);
     let sh = ui.p.shared();
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: high(st, i), down: false }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: thick(st, i), down: upright(st, i) }, st, ctx, i);
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
-    f.gap(12.0);
+    let end = if f.down { 9.0 } else { 12.0 };
+    f.gap(end);
     match i {
         Island::Pill => pill(f, st, ctx.monitor),
         Island::Music => song(f, st),
         Island::Status => {
             if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
                 f.text(sky_glyph(w.sky, w.day), 12.0, 400, c.text);
-                f.gap(4.0);
+                f.step(4.0);
                 f.text(&degrees(st, w.temp), 12.0, 600, c.text);
-                f.gap(10.0);
+                f.gap(if f.down { 6.0 } else { 10.0 });
+            }
+            if f.down {
+                return clock(f, st, end);
             }
             f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 12.5, 600, c.text);
         }
@@ -52,7 +59,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             Some(t) => {
                 let id = t.id.clone();
                 f.add(18.0, |ui, r| ui.picture(&IconRef::App(id), r.center(18.0, 18.0)));
-                f.gap(6.0);
+                f.gap(if f.down { 4.0 } else { 6.0 });
                 f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.0, c.warn));
             }
             None => {
@@ -83,7 +90,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let d = disk(st).unwrap_or_default();
             glyph(f, g::DISK, c.dim);
             match st.cfg.bar.disk {
-                DiskShows::Free => f.text(&bytes(d.free), 12.0, 600, c.text),
+                DiskShows::Free => parts(f, &bytes(d.free), c.text),
                 DiskShows::Activity => load(f, d.busy),
             }
         }
@@ -91,6 +98,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let s = &st.stats;
             let (arrow, v) = if s.up > s.down { ("↑", s.up) } else { ("↓", s.down) };
             f.text(arrow, 12.0, 600, c.accent);
+            if f.down {
+                parts(f, &speed(&st.cfg.bar, v), c.text);
+                return f.gap(end);
+            }
             f.gap(4.0);
             f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.0, 400, c.text);
         }
@@ -101,7 +112,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 Some(d) => {
                     let col = peripheral_color(d, &c);
                     glyph(f, peripheral_glyph(d), col);
-                    f.text(&device_level(d), 12.0, 600, col);
+                    let level = device_level(d);
+                    let parts: Vec<_> = if f.down { level.split(", ").collect() } else { vec![&level] };
+                    parts.into_iter().for_each(|l| f.text(l, 12.0, 600, col));
                 }
                 None => f.icon(g::BATTERY[0], 14.0, c.dim),
             }
@@ -110,7 +123,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             Some(w) => {
                 let (v, cfg) = (w.used / 100.0, &st.cfg.ai);
                 f.add(15.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 6.2, 2.4, cfg.shown(v), load_color(&c, v), load_track(&c, v)));
-                f.gap(6.0);
+                f.gap(if f.down { 3.0 } else { 6.0 });
                 f.sized(&percent(cfg.shown(v)), "88%", 12.0, 600, c.text);
             }
             // Somebody may only pay by use.
@@ -129,24 +142,46 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::ScreenTime => {
             glyph(f, g::CLOCK, c.dim);
-            f.text(&span(st.screen.total(Date::of(st.now))), 12.0, 600, c.text);
+            parts(f, &span(st.screen.total(Date::of(st.now))), c.text);
         }
         // These have none, and never ask for one.
         Island::Tray | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
     }
-    f.gap(12.0);
+    f.gap(end);
+}
+/// The hours above the minutes, and whatever else there is of a time.
+fn clock(f: &mut Flow, st: &State, end: f32) {
+    let (time, c) = (st.clock(minutes(st.now)), f.c);
+    for (n, part) in time.split([':', '.', ' ', '\u{202f}', '\u{a0}']).filter(|p| !p.is_empty()).enumerate() {
+        let (size, weight, col) = if n < 2 { (14.0, 600, c.text) } else { (10.0, 400, c.dim) };
+        f.sized(part, "", size, weight, col);
+    }
+    f.gap(end);
+}
+/// A number and its unit, which has a line of its own where they stand upright.
+fn parts(f: &mut Flow, s: &str, col: smooth_core::color::Color) {
+    if !f.down {
+        return f.text(s, 12.0, 600, col);
+    }
+    for part in s.split([' ', '\u{202f}', '\u{a0}']) {
+        let number = part.starts_with(|c: char| c.is_ascii_digit());
+        f.text(part, if number { 12.0 } else { 10.0 }, if number { 600 } else { 400 }, if number { col } else { f.c.dim });
+    }
 }
 
 fn glyph(f: &mut Flow, glyph: char, col: smooth_core::color::Color) {
     f.icon(glyph, 13.0, col);
-    f.gap(5.0);
+    f.step(5.0);
 }
 fn load(f: &mut Flow, v: f32) {
     let col = if v > 0.8 { load_color(&f.c, v) } else { f.c.text };
     f.sized(&percent(v), "88%", 12.0, 600, col);
 }
-/// As much of it as there is room for.
+/// As much of it as there is room for. That is none where it stands upright, and what they are about has a sign.
 fn words(f: &mut Flow, s: &str) {
+    if f.down {
+        return;
+    }
     let (w, c) = (f.sh.measure(s, 12.0, 600, None).0.ceil() + 1.0, f.c);
     f.add(w.min(TITLE), |ui, r| ui.text(s, r, 12.0, 600, c.text));
 }
@@ -164,6 +199,9 @@ fn song(f: &mut Flow, st: &State) {
             None => ui.picture(&IconRef::App(t.app.clone()), r),
         }
     });
+    if f.down {
+        return;
+    }
     f.gap(7.0);
     words(f, &t.title);
 }
@@ -174,11 +212,16 @@ fn pill(f: &mut Flow, st: &State, monitor: isize) {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             (AtRest::Weather, Some(w)) => {
                 f.text(sky_glyph(w.sky, w.day), 13.0, 400, c.text);
-                f.gap(5.0);
+                f.step(5.0);
                 f.text(&degrees(st, w.temp), 12.0, 600, c.text);
             }
+            (AtRest::Date | AtRest::Weather, _) if f.down => {
+                let day = Date::of(st.now);
+                f.text(smooth_core::i18n::weekday_short(day.weekday()), 10.0, 400, c.dim);
+                f.text(&day.d.to_string(), 14.0, 600, c.text);
+            }
             (AtRest::Date | AtRest::Weather, _) => words(f, &resting(st)),
-            (AtRest::Words, _) if !st.cfg.pill.words.trim().is_empty() => words(f, &resting(st)),
+            (AtRest::Words, _) if !f.down && !st.cfg.pill.words.trim().is_empty() => words(f, &resting(st)),
             _ => f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
         },
         Pill::Media => song(f, st),
@@ -197,6 +240,9 @@ fn pill(f: &mut Flow, st: &State, monitor: isize) {
         Pill::Next(start, _) => {
             let min = (start - st.now + 59) / 60;
             glyph(f, g::CALENDAR, c.accent);
+            if f.down && min > 0 {
+                return parts(f, &format!("{min} {}", tr("min")), c.text);
+            }
             f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.0, 600, c.text);
         }
         Pill::Making => {
@@ -234,6 +280,22 @@ fn pill(f: &mut Flow, st: &State, monitor: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn at_the_side_a_summary_is_narrower_than_its_island_and_not_much_longer() {
+        use smooth_core::config::{Edge, MusicColor};
+        use smooth_core::place::{Anchor, Place};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1280.0, h: 800.0 };
+        st.track = Some(crate::state::tests::song(true));
+        for (&i, color) in Island::ALL.iter().filter(|i| stand::has_summary(**i)).flat_map(|i| MusicColor::ALL.iter().map(move |c| (i, *c))) {
+            (st.cfg.bar.music_color, st.cfg.bar.places) = (color, [(i, Place { anchor: Anchor::Left, x: 0.0, y: 0.0 })].into());
+            assert_eq!(st.cfg.bar.edge_of(i), Edge::Left);
+            let (brief, whole) = (size(&st, &sh, ctx, i), super::super::bar::size(&st, &sh, ctx, i));
+            assert!(brief.0 < whole.0 && whole.0 <= PILL_H && brief.1 >= 24.0 && brief.1 <= whole.1.max(75.0), "{i:?} {brief:?} {whole:?}");
+        }
+    }
     #[test]
     fn a_summary_is_shorter_than_its_island() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
