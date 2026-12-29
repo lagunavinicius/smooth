@@ -97,7 +97,11 @@ impl App {
         if !self.at_edge(&self.screens[n]) {
             return;
         }
-        let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
+        // What is left of an island there calls only that one.
+        let (x, y) = self.screens[n].point(self.last.0 - self.screens[n].m.x, self.last.1 - self.screens[n].m.y);
+        if matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(i), _)) if self.st.cfg.bar.hides(i)) {
+            return;
+        }
         self.screens[n].touched(&self.st, self.motion, x);
         self.after(Tick::Reveal, 30);
     }
