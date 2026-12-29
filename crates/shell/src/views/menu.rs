@@ -77,6 +77,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         Part::Place => Some(g::SCREEN),
         Part::OpenApps => Some(g::WINDOW),
         Part::Colour => Some(g::BRUSH),
+        Part::Battery => Some(g::BATTERY[8]),
         Part::Date => Some(g::CALENDAR),
         Part::Keyboard => Some(g::KEYBOARD),
         _ => None,

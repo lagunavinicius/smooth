@@ -125,6 +125,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.backing = Backing::Always;
             return Some(vec![]);
         }
+        "bar-airplane" | "bar-charging" | "bar-saver" | "bar-low" => {
+            let b = st.battery.as_mut()?;
+            match name {
+                "bar-airplane" => st.net.flight = true,
+                "bar-charging" => (b.charging, b.plugged) = (true, true),
+                "bar-saver" => (b.percent, b.saver) = (18, true),
+                _ => b.percent = 8,
+            }
+            return Some(vec![]);
+        }
         "batteries-bar" => {
             st.cfg.bar.order.insert(0, Island::Batteries);
             return Some(vec![]);
@@ -379,6 +389,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
+        "tip-status" => What::Tip(views::bar::status(st).join(" · ")),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
@@ -1143,6 +1154,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         scanning: false,
         bluetooth: Some(true),
         airplane: Some(false),
+        flight: false,
         hotspot: Some(false),
         vpns: vec![vpn("Office", true), vpn("Home", false), vpn("University", false)],
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],

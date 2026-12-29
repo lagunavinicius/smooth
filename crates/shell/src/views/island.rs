@@ -2,7 +2,7 @@
 //! right-click, so the two cannot offer different things.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::config::{AppsOn, Bar, Config, DateShows, DiskShows, Edge, Island, MusicColor, Shows, Symbol, Zone};
+use smooth_core::config::{AppsOn, Bar, Config, DateShows, DiskShows, Edge, Island, MusicColor, Percentage, Shows, Status, Symbol, Zone};
 use smooth_core::i18n::tr;
 use smooth_core::stand::{has_summary, Rest};
 use smooth_core::tasks::Aside;
@@ -29,7 +29,7 @@ pub enum Row {
     /// One out of a few.
     Pick {
         part: Part,
-        sub: &'static str,
+        sub: String,
         items: Vec<(String, bool, Act)>,
     },
     /// `value` from 0 to 1, and what that is in words.
@@ -146,6 +146,12 @@ fn status(st: &State) -> Vec<Row> {
         let on = cfg.shows(s);
         Row::Switch { part: Some(Part::Symbols), title: title.into(), sub: "", on, act: set(move |c| c.status.show(s, !on)) }
     }));
+    if st.battery.is_some() && cfg.shows(Symbol::Battery) {
+        let items = [(tr("Always"), Percentage::Always), (tr("When low"), Percentage::Low), (tr("Never"), Percentage::Never)];
+        let items = items.map(|(label, how)| (label.to_string(), cfg.battery_percent == how, set(move |c| c.status.battery_percent = how)));
+        let sub = tr("Low is {} or less").replace("{}", &super::bar::percent(Status::LOW as f32 / 100.0));
+        v.push(Row::Pick { part: Part::Battery, sub, items: items.into() });
+    }
     if !super::bar::opens_quick(st) {
         v.push(Row::Note(tr("Right-click the bar to open the quick settings.")));
     }
@@ -154,14 +160,14 @@ fn status(st: &State) -> Vec<Row> {
         v.push(switch(tr("Show seconds"), "", cfg.seconds, |c| c.status.seconds ^= true));
     }
     let items = DateShows::ALL.iter().map(|&d| (date_name(st, d), cfg.date == d, set(move |c| c.status.date = d)));
-    v.push(Row::Pick { part: Part::Date, sub: "", items: items.collect() });
+    v.push(Row::Pick { part: Part::Date, sub: String::new(), items: items.collect() });
     if clock && cfg.date != DateShows::Off {
         v.push(switch(tr("Date below the time"), "", cfg.two_lines, |c| c.status.two_lines ^= true));
     }
     v.push(Row::Head(tr("Keyboard")));
     let items = [(tr("Automatic"), Shows::Auto), (tr("Always"), Shows::Always), (tr("Never"), Shows::Never)];
     let items = items.map(|(label, how)| (label.to_string(), cfg.keyboard == how, set(move |c| c.status.keyboard = how)));
-    v.push(Row::Pick { part: Part::Keyboard, sub: tr("Automatic: when there is more than one"), items: items.into() });
+    v.push(Row::Pick { part: Part::Keyboard, sub: tr("Automatic: when there is more than one").into(), items: items.into() });
     if cfg.keyboard != Shows::Never {
         let act = set(|c| c.status.keyboard_pill ^= true);
         v.push(Row::Switch { part: Some(Part::Keyboard), title: tr("Name it in the pill").into(), sub: tr("For a moment, when the language changes"), on: cfg.keyboard_pill, act });
@@ -197,7 +203,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
     if let Some(now) = bar.zone(i) {
         let items = [(tr("Left"), Zone::Left), (tr("Middle"), Zone::Middle), (tr("Right"), Zone::Right)];
         let items = items.map(|(label, z)| (label.to_string(), now == z, set(move |c| c.bar.put(i, Some(z)))));
-        v.push(Row::Pick { part: Part::Place, sub: "", items: items.into() });
+        v.push(Row::Pick { part: Part::Place, sub: String::new(), items: items.into() });
     }
     if bar.has(i) {
         let items = rests(i).into_iter().map(|(how, label)| {
@@ -209,7 +215,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             });
             (label.to_string(), bar.rest_of(i) == how, act)
         });
-        v.push(Row::Pick { part: Part::Rest, sub: "", items: items.collect() });
+        v.push(Row::Pick { part: Part::Rest, sub: String::new(), items: items.collect() });
         v.push(Row::Note(tr("Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail.")));
     }
     match i {
@@ -226,7 +232,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             if bar.all_screens {
                 let items = [(tr("All"), AppsOn::Everywhere), (tr("All on main"), AppsOn::MainAndOwn), (tr("Only its own"), AppsOn::Own)];
                 let items = items.map(|(label, on)| (label.to_string(), bar.apps_on == on, set(move |c| c.bar.apps_on = on)));
-                v.push(Row::Pick { part: Part::OpenApps, sub: tr("On the bar of each screen"), items: items.into() });
+                v.push(Row::Pick { part: Part::OpenApps, sub: tr("On the bar of each screen").into(), items: items.into() });
             }
             v.push(switch(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true));
             let value = (bar.icon_size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN);
@@ -244,7 +250,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         Island::Disk if bar.has(i) => {
             let items = [(tr("Free space"), DiskShows::Free), (tr("Activity"), DiskShows::Activity)];
             let items = items.map(|(label, on)| (label.to_string(), bar.disk == on, set(move |c| c.bar.disk = on)));
-            v.push(Row::Pick { part: Part::Disk, sub: "", items: items.into() });
+            v.push(Row::Pick { part: Part::Disk, sub: String::new(), items: items.into() });
         }
         // Whoever pins one sees the island come, so this is there without it too.
         Island::Tray => {
@@ -261,7 +267,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             if bar.has(i) {
                 let items = [(tr("Black"), MusicColor::Black), (tr("As the bar"), MusicColor::Bar)];
                 let items = items.map(|(label, on)| (label.to_string(), bar.music_color == on, set(move |c| c.bar.music_color = on)));
-                v.push(Row::Pick { part: Part::Colour, sub: "", items: items.into() });
+                v.push(Row::Pick { part: Part::Colour, sub: String::new(), items: items.into() });
                 v.push(switch(tr("Lyrics beside the player"), tr("Sends title, artist and length of each song to lrclib.net"), bar.lyrics, |c| c.bar.lyrics ^= true));
             }
             v.push(Row::Lead { page: Page::Look, sub: tr("Colour from the album cover") });
@@ -278,6 +284,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Rest => tr("When not in use"),
         Part::Colour => tr("Colour"),
         Part::Symbols => tr("What it shows"),
+        Part::Battery => tr("Battery percentage"),
         Part::Date => tr("Date"),
         Part::Keyboard => tr("Keyboard language"),
         Part::Disk => tr("On the disk island"),
@@ -377,7 +384,7 @@ pub mod tests {
         let made = after(&st.cfg, acts(&all).into_iter());
         assert!(made.iter().any(|c| c.home.new_songs != st.cfg.home.new_songs));
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 20] = [
+        let old: [(&str, Get); 21] = [
             ("colour of the music", |c| format!("{:?}", c.bar.music_color)),
             ("music at the top", |c| format!("{}", c.bar.music_top)),
             ("lyrics", |c| format!("{}", c.bar.lyrics)),
@@ -393,6 +400,7 @@ pub mod tests {
             ("islands", |c| format!("{:?}", c.bar.listed())),
             ("rows", |c| format!("{:?}{:?}{:?}", c.bar.left, c.bar.order, c.bar.right)),
             ("symbols", |c| format!("{:?}", c.status.hidden)),
+            ("percentage", |c| format!("{:?}", c.status.battery_percent)),
             ("seconds", |c| format!("{}", c.status.seconds)),
             ("date", |c| format!("{:?}", c.status.date)),
             ("two lines", |c| format!("{}", c.status.two_lines)),

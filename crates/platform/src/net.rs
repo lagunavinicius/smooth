@@ -15,6 +15,7 @@ use windows::Foundation::{IPropertyValue, IReference, TypedEventHandler};
 use windows::Networking::Connectivity::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
+use windows::Win32::System::Registry::{RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET};
 use windows_collections::{IIterable, IMapView};
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -60,6 +61,8 @@ pub struct Net {
     pub bluetooth: Option<bool>,
     /// Whether everything that sends is off. `None`: nothing here does.
     pub airplane: Option<bool>,
+    /// Airplane mode, chosen in Windows or here. Wi-Fi and Bluetooth can still be switched on in that of Windows.
+    pub flight: bool,
     /// Whether the connection is shared, as far as that is watched.
     pub hotspot: Option<bool>,
     /// Also only those that are watched.
@@ -198,6 +201,19 @@ fn is(r: &Radio, kind: RadioKind) -> bool {
 /// Each with whether it is off.
 fn resting(all: &[Radio]) -> Vec<(String, bool)> {
     all.iter().map(|r| (r.Name().unwrap_or_default().to_string(), !sends(r))).collect()
+}
+
+/// Where Windows keeps the airplane mode. There is no function that tells it.
+const AIRPLANE: &str = r"SYSTEM\CurrentControlSet\Control\RadioManagement\SystemRadioState";
+/// The radios tell of their own changes, but this one is written later, or alone when they were off already.
+fn watch_airplane(tx: Sender<Cmd>) {
+    let mut k = HKEY::default();
+    // A computer without radios has no such key, and needs no thread for it.
+    if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(AIRPLANE), None, KEY_NOTIFY, &mut k) }.is_err() {
+        return;
+    }
+    let k = k.0 as isize;
+    crate::util::thread("airplane", move || while unsafe { RegNotifyChangeKeyValue(HKEY(k as _), false, REG_NOTIFY_CHANGE_LAST_SET, None, false) }.is_ok() && tx.send(Cmd::Refresh).is_ok() {});
 }
 
 fn status(n: &mut Net) {
@@ -639,7 +655,9 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             // Keep it: the event dies with the object.
             std::mem::forget(r);
         }
+        watch_airplane(own.clone());
         let mut hush = Hush::default();
+        let mut flight = false;
         let mut watch = Watch::default();
         let mut net = Net::default();
         let mut seen = Seen::default();
@@ -687,6 +705,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
                 Cmd::Watch(w) => watch = w,
                 Cmd::Airplane(on) => {
+                    flight = on;
                     let list = hush.set(&resting(&radios()), on);
                     power(!on, |r| r.Name().is_ok_and(|n| list.contains(&n.to_string())));
                     net.asked.clear();
@@ -767,6 +786,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             let all = radios();
             let on = |k| all.iter().find(|r| is(r, k)).map(sends);
             (net.wifi, net.bluetooth, net.airplane) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth), out(&resting(&all)));
+            net.flight = flight && net.airplane == Some(true) || crate::util::reg_u32(HKEY_LOCAL_MACHINE, AIRPLANE, "") == Some(1);
             if watch.hotspot {
                 net.hotspot = hotspot::get();
             }

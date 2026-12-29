@@ -489,6 +489,10 @@ impl App {
         if matches!(s.act, Act::Tray(_)) {
             self.tray_hover.rest();
         }
+        // An open panel says more than the bubble, which would lie on top of it.
+        if matches!(slot, Slot::Bar(_)) && !self.soft && self.shown.panel.is_some() {
+            return;
+        }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
                 self.close(false);

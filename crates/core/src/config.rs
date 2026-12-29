@@ -82,6 +82,10 @@ choice!(
     Symbol { Clock, Weather, Network, Sound, Battery, Microphone, Camera }
 );
 choice!(
+    /// When the battery has its percentage next to it.
+    Percentage { Always, Low, Never }
+);
+choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
     DateShows { Day, Windows, Full, Off }
 );
@@ -639,11 +643,14 @@ pub struct Status {
     /// The date goes below the time.
     pub two_lines: bool,
     pub hidden: Vec<Symbol>,
+    pub battery_percent: Percentage,
     pub keyboard: Shows,
     /// The pill names the new language when it changes.
     pub keyboard_pill: bool,
 }
 impl Status {
+    /// With so much left a battery is low.
+    pub const LOW: u8 = 20;
     pub fn shows(&self, s: Symbol) -> bool {
         !self.hidden.contains(&s)
     }
@@ -860,7 +867,7 @@ impl Default for QuickCfg {
 }
 impl Default for Status {
     fn default() -> Self {
-        Self { seconds: false, date: DateShows::Day, two_lines: false, hidden: vec![], keyboard: Shows::Auto, keyboard_pill: true }
+        Self { seconds: false, date: DateShows::Day, two_lines: false, hidden: vec![], battery_percent: Percentage::Always, keyboard: Shows::Auto, keyboard_pill: true }
     }
 }
 impl Default for Home {

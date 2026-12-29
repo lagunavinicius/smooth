@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::battery::{DeviceKind, Peripheral};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island, Symbol};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island, Percentage, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr};
@@ -286,12 +286,11 @@ pub fn volume_glyph(st: &State) -> char {
     }
 }
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
-    battery_level_glyph(b.percent, b.plugged)
-}
-fn battery_level_glyph(percent: u8, powered: bool) -> char {
-    let i = (percent as usize + 5) / 10;
-    if powered {
+    let i = (b.percent as usize + 5) / 10;
+    if b.plugged {
         g::CHARGING[i.min(10)]
+    } else if b.saver {
+        g::SAVER[i.min(10)]
     } else {
         g::BATTERY[i.min(10)]
     }
@@ -306,7 +305,7 @@ pub(super) fn device_glyph(d: &Peripheral) -> char {
         DeviceKind::Gamepad => g::GAMEPAD,
         DeviceKind::Phone => g::PHONE,
         DeviceKind::Speaker => g::SPEAKER,
-        DeviceKind::Other => battery_level_glyph(d.percent.unwrap_or(0), false),
+        DeviceKind::Other => g::BATTERY[((d.percent.unwrap_or(0) as usize + 5) / 10).min(10)],
     }
 }
 pub(super) fn device_level(d: &Peripheral) -> String {
@@ -319,13 +318,25 @@ pub(super) fn battery_state(d: &Peripheral) -> &'static str {
         _ => "",
     }
 }
-pub(super) fn battery_color(d: &Peripheral, c: Palette) -> Color {
+pub(super) fn device_color(d: &Peripheral, c: Palette) -> Color {
     if !d.live {
         c.dim
     } else if d.percent.is_some_and(|p| p <= 15) && !d.charging {
         c.bad
     } else {
         c.text
+    }
+}
+/// What stands out about a battery. `rest` is for one that is simply there.
+pub fn battery_color(b: &smooth_platform::power::Battery, c: &Palette, rest: Color) -> Color {
+    if b.percent <= 10 && !b.plugged {
+        c.bad
+    } else if b.saver {
+        c.warn
+    } else if b.charging {
+        c.good
+    } else {
+        rest
     }
 }
 
@@ -345,14 +356,19 @@ pub fn opens_quick(st: &State) -> bool {
     symbols(st).iter().any(|s| !matches!(s, Symbol::Microphone | Symbol::Camera))
 }
 /// What they say, in words.
-fn status(st: &State, shown: &[Symbol]) -> String {
+pub fn status(st: &State) -> Vec<String> {
     let words = |s: &Symbol| match s {
+        Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
+        Symbol::Camera => Some(format!("{}: {}", tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
+        Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
         Symbol::Network if st.net.name.is_empty() => Some(tr("Not connected").to_string()),
         Symbol::Network => Some(st.net.name.clone()),
-        Symbol::Sound => Some(percent(if st.sound.muted { 0.0 } else { st.sound.volume })),
+        Symbol::Sound if st.sound.muted => Some(tr("Muted").to_string()),
+        Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
+        Symbol::Battery => st.battery.as_ref().map(|b| format!("{}, {}", smooth_core::i18n::percent(b.percent), super::quick::battery(b))),
         _ => None,
     };
-    shown.iter().filter_map(words).collect::<Vec<_>>().join(", ")
+    symbols(st).iter().filter_map(words).collect()
 }
 
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
@@ -391,7 +407,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
-            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
+            let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
                 f.gap(9.0);
@@ -402,17 +418,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     let s = ui.spot(r, label, 16.0, act);
                     s.alt = Act::Open(What::Menu(Menu::Island(i)));
                     s.detail = detail;
+                    s.tip = tip;
                 }
             };
             if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
-                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
+                chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
             if let Some(l) = st.keyboard.layout() {
-                chunk(f, tr("Keyboard language"), l.name.clone(), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
+                chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
                     // As wide as the widest of them, so that the clock stays where it is.
                     let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
                     f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
@@ -420,7 +437,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let shown = symbols(st);
             if !shown.is_empty() {
-                chunk(f, tr("Quick settings"), status(st, &shown), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                let words = status(st);
+                chunk(f, tr("Quick settings"), words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                     for (n, s) in shown.iter().enumerate() {
                         if n > 0 {
                             f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
@@ -428,12 +446,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         match (s, &st.battery) {
                             (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
                             (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
+                            // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
+                            (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
                             (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
                             (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                             (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
-                                f.gap(3.0);
-                                f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), 12.5, 400, c.dim);
+                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                let low = b.percent <= Status::LOW && !b.plugged;
+                                let number = match st.cfg.status.battery_percent {
+                                    Percentage::Always => true,
+                                    Percentage::Low => low,
+                                    Percentage::Never => false,
+                                };
+                                if number {
+                                    f.gap(3.0);
+                                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), 12.5, 400, c.dim);
+                                }
                             }
                             _ => {}
                         }
@@ -447,8 +475,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(6.0);
                 return;
             }
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+            let long = smooth_core::i18n::long_date(day);
+            chunk(f, tr("Home"), format!("{long}, {}", st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(What::Home), &mut |f| {
                 let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
                 if !clock {
                     return f.text(&date, 13.0, 400, c.dim);
@@ -531,7 +559,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             for (i, d) in devices.iter().enumerate() {
                 f.gap(if i > 0 { 12.0 } else { 0.0 });
-                let col = battery_color(d, c);
+                let col = device_color(d, c);
                 f.icon(device_glyph(d), 17.0, col);
                 let level = device_level(d);
                 if !level.is_empty() {
@@ -1014,6 +1042,9 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    fn plain() -> smooth_platform::util::SystemLook {
+        smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    }
     #[test]
     fn the_battery_island_includes_every_reading() {
         use super::*;
@@ -1064,8 +1095,7 @@ mod tests {
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        let st = State::new(Default::default(), look);
+        let st = State::new(Default::default(), plain());
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
     }
     #[test]
@@ -1132,17 +1162,23 @@ mod tests {
     #[test]
     fn the_island_says_only_what_it_shows() {
         use super::*;
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        let mut st = State::new(Default::default(), look);
+        let mut st = State::new(Default::default(), plain());
         st.sound.volume = 0.4;
-        let says = |st: &State| status(st, &symbols(st));
-        assert_eq!(says(&st), "Not connected, 40%");
+        let says = |st: &State| status(st).join(" · ");
+        assert_eq!(says(&st), "Not connected · Volume 40%");
+        st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(125) });
+        assert_eq!(says(&st), "Not connected · Volume 40% · 78%, 2h 5m left");
+        (st.battery, st.sound.muted) = (None, true);
+        assert_eq!(says(&st), "Not connected · Muted");
         st.net.name = "Lighthouse".into();
         st.cfg.status.show(Symbol::Sound, false);
         assert_eq!((says(&st), opens_quick(&st)), ("Lighthouse".into(), true));
+        st.net.flight = true;
+        assert_eq!(says(&st), "Airplane mode Lighthouse");
         st.cfg.status.show(Symbol::Network, false);
-        st.in_use.microphone = vec![Default::default()];
+        st.in_use.microphone = vec!["C:\\Recorder.exe".into()];
         assert_eq!((symbols(&st), opens_quick(&st)), (vec![Symbol::Microphone], false), "a program that listens does not do so for ever");
+        assert_eq!(says(&st), "Recorder is listening");
         // With nothing left the time stays, or there would be nothing to point at.
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
@@ -1152,6 +1188,20 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn a_battery_stands_out_when_something_is_up() {
+        use super::*;
+        let c = State::new(Default::default(), plain()).pal;
+        let look = |percent, charging, plugged, saver| {
+            let b = smooth_platform::power::Battery { percent, charging, plugged, saver, minutes: None };
+            (battery_glyph(&b), battery_color(&b, &c, c.text))
+        };
+        assert_eq!(look(48, false, false, false), (g::BATTERY[5], c.text));
+        assert_eq!(look(62, true, true, false), (g::CHARGING[6], c.good));
+        assert_eq!(look(100, false, true, false), (g::CHARGING[10], c.text), "full and plugged in all day is no news");
+        assert_eq!(look(18, false, false, true), (g::SAVER[2], c.warn));
+        assert_eq!(look(8, false, false, true), (g::SAVER[1], c.bad), "nearly empty counts for more");
     }
     #[test]
     fn codes_are_split_in_half() {

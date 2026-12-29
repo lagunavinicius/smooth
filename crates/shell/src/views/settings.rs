@@ -299,9 +299,9 @@ impl List<'_, '_, '_> {
             Row::Pick { part: part @ (Part::Rest | Part::Date), sub, items } => {
                 let label = items.iter().find(|x| x.1).map_or("", |x| &x.0);
                 let widest = items.iter().map(|x| self.ui.p.measure(&x.0, 13.0, 600)).fold(0.0, f32::max);
-                self.select(island::part_name(part), sub, label, widest, Menu::Part(i, part));
+                self.select(island::part_name(part), &sub, label, widest, Menu::Part(i, part));
             }
-            Row::Pick { part, sub, items } => self.choose(island::part_name(part), sub, &items),
+            Row::Pick { part, sub, items } => self.choose(island::part_name(part), &sub, &items),
             Row::Slide { title, value, shown, slide } => self.amount(title, &shown, value, slide),
             Row::Do { title, sub, label, act, .. } => self.button(&title, sub, label, act),
             Row::Lead { page: to, sub } => {

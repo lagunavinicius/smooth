@@ -119,6 +119,8 @@ pub enum Part {
     Disk,
     /// What the island with the clock shows.
     Symbols,
+    /// When the battery has a number there.
+    Battery,
     /// How it writes the date.
     Date,
     /// The language of the keyboard, there and in the pill.
