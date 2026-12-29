@@ -2,6 +2,7 @@
 pub mod bar;
 pub mod clips;
 pub mod drop;
+pub mod engine;
 pub mod home;
 pub mod menu;
 pub mod music;
@@ -91,7 +92,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
-        What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Wallpaper) => WALL | ICONS,
+        What::Widget(I::Wallpaper) => WALL | ICONS | EDIT,
         What::Island(I::Batteries) | What::Widget(I::Batteries) => PERIPHERALS,
         What::Widget(_) => VIEW,
         What::Island(I::Music) | What::Line => MEDIA | ICONS,
@@ -158,6 +160,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
+        What::Widget(I::Wallpaper) => ("wallpaper".into(), format!("{:?}", st.engine.side())),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),

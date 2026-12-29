@@ -547,6 +547,7 @@ impl App {
             self.batteries = batteries;
             let _ = self.to.batteries.send(os::peripherals::Cmd::Show(batteries));
         }
+        self.mind_engine();
         // The second hand: a running timer, or a song that is being looked at.
         let looked_at = matches!(self.panel(), Some(What::Home | What::Music));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -1247,6 +1248,7 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::Engine(turn, news) => self.engine_news(turn, news),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
@@ -1859,7 +1861,10 @@ impl App {
                 }
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
-            What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Wallpaper) => {
+                jobs::wallpapers(&self.link);
+                self.open_engine();
+            }
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;

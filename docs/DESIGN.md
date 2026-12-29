@@ -289,6 +289,23 @@ is shown instead.
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+## Wallpaper Engine
+
+Where it is installed, the panel of the wallpaper has a second side with its wallpapers. Where it is not, nothing is different. The panel
+opens on the side that is on the desktop, or on the one chosen last.
+
+- It is asked, watched and decoded for only while that panel is open, by two threads that end with it. The pictures, the list and the
+  watch are given back in `demand`, so it does not matter how the panel went. Each opening has a number, and an answer under an older one
+  is thrown away. An order is carried out all the same, and the pill tells if it failed.
+- It never says whether it is paused. So pause and play are two keys, and neither looks switched on. The mark on a wallpaper comes from
+  its own settings file, not from our click.
+- Nothing but the button for it starts it. `set` and `control` find out first whether it runs.
+- With several screens it decides itself where a wallpaper goes. It numbers screens in its own way, and nothing it writes down says which
+  of them is which in Windows.
+- The list keeps its order while somebody looks at it, whatever is shown by then.
+- Previews come from strangers and are often moving pictures: only the first one is decoded, small, and only for the rows near the view.
+  `KEPT` of them stay. That has to be more than are painted at once, or they would push each other out forever.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -349,6 +366,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `menu-system`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`, `pill-timer`, `update`, `updating`,
   `music`, `music-island`, `music-line`, `music-modes`, `music-paused`, `music-plain`…
+  Wallpaper Engine with wallpapers that do not exist: `wallpapers`, `wallpapers-odd` (without previews, long titles), `wallpapers-search`, `wallpapers-nothing`,
+  `wallpapers-empty`, `wallpapers-closed`, `wallpapers-starting`, `wallpapers-elevated`, `wallpapers-windows`, `wallpapers-missing`. `high=768` is a lower screen.
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

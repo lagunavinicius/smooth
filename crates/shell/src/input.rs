@@ -682,6 +682,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Widget(Island::Wallpaper) => self.st.engine.some().then_some(Field::Wallpapers),
             _ => None,
         }
     }
@@ -814,8 +815,18 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Wallpapers => self.list_top(),
             _ => {}
         }
+    }
+
+    /// Another list: begin at its top.
+    fn list_top(&mut self) {
+        let Some((n, slot)) = self.front() else { return };
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+            let what = s.what.clone();
+            s.page.scroll(cx, &what, f32::MIN)
+        });
     }
 
     // The keyboard.
@@ -836,7 +847,7 @@ impl App {
             VK_ESCAPE if menu => return self.leave_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Wallpapers) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);

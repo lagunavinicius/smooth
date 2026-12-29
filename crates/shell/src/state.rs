@@ -133,6 +133,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// And in the wallpapers of Wallpaper Engine.
+    Wallpapers,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -241,6 +243,7 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    Engine(crate::engine::Ask),
     ScreenDay(i64),
     /// The window that runs a command.
     RunDialog,
@@ -470,6 +473,7 @@ pub struct State {
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
+    pub engine: crate::engine::Engine,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -565,6 +569,7 @@ impl State {
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
+            engine: Default::default(),
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
