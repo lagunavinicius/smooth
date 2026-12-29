@@ -962,7 +962,7 @@ mod tests {
     fn only_what_comes_and_goes_is_plain() {
         let live = |what: What| matches!(behind(&Backdrop::Live, &what), Backdrop::Live);
         assert!(!live(What::Tip("Editor".into())) && !live(What::Windows("editor".into())));
-        assert!(live(What::Island(smooth_core::config::Island::Apps)) && live(What::Start) && live(What::Menu(crate::state::Menu::Bar)));
+        assert!(live(What::Island(smooth_core::config::Island::Apps)) && live(What::Start) && live(What::Menu(crate::state::Menu::System)));
     }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {

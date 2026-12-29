@@ -319,6 +319,13 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = La píldora sigue saliendo para notificaciones, códigos y volumen.
 Islands = Islas
 Drag islands along the bar to arrange them. = Arrastra las islas a lo largo de la barra para ordenarlas.
+When not in use = Cuando no se usa
+As the bar does = Como la barra
+Always visible = Siempre visible
+Summary = Resumen
+Only a detail = Solo un detalle
+A line over windows = Una línea sobre las ventanas
+Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail. = Señala un resumen o un detalle y la isla sale. Donde hay una ventana, el resumen se queda en un detalle.
 Magnify icons = Ampliar iconos
 Middle-click to close an app = Clic central para cerrar una aplicación
 Closes all its windows instead of opening a new one = Cierra todas sus ventanas en lugar de abrir una nueva

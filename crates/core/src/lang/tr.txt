@@ -319,6 +319,13 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Bildirimler, kodlar ve ses düzeyi için kapsül görünmeye devam eder.
 Islands = Adalar
 Drag islands along the bar to arrange them. = Adaları sıralamak için çubuk üzerinde sürükleyin.
+When not in use = Kullanılmadığında
+As the bar does = Çubuk gibi
+Always visible = Her zaman görünür
+Summary = Özet
+Only a detail = Yalnızca bir ayrıntı
+A line over windows = Pencerelerin üstünde bir çizgi
+Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail. = Bir özetin veya ayrıntının üzerine gelin, ada ortaya çıkar. Orada bir pencere varsa özet ayrıntıya dönüşür.
 Magnify icons = Simgeleri büyüt
 Middle-click to close an app = Orta tıkla uygulamayı kapat
 Closes all its windows instead of opening a new one = Yeni pencere açmak yerine tüm pencerelerini kapatır

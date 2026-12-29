@@ -3,9 +3,11 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::{Config, Island};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
+use smooth_core::stand::{has_summary, Rest};
 use smooth_core::stash::StashKind;
 
 struct Item {
@@ -30,6 +32,17 @@ pub fn question(st: &State, id: &str) -> String {
         _ => st.app_name(id),
     };
     tr("Uninstall {}?").replace("{}", &name)
+}
+/// What can be chosen for an island while nobody needs it, in words.
+pub fn rests(i: Island) -> Vec<(Option<Rest>, &'static str)> {
+    // The music has never had to do with the bar.
+    let unset = if i == Island::Music { tr("A line over windows") } else { tr("As the bar does") };
+    let mut v = vec![(None, unset), (Some(Rest::Full), tr("Always visible"))];
+    if has_summary(i) {
+        v.push((Some(Rest::Summary), tr("Summary")));
+    }
+    v.push((Some(Rest::Detail), tr("Only a detail")));
+    v
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
@@ -88,7 +101,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
-        Menu::Bar => {
+        Menu::Rest(island) => {
+            let (island, now) = (*island, st.cfg.bar.rest_of(*island));
+            let line = |(how, label): (Option<Rest>, &str)| {
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| {
+                    match how {
+                        Some(how) => c.bar.rest.insert(island, how),
+                        None => c.bar.rest.remove(&island),
+                    };
+                }));
+                i(if now == how { g::CHECK } else { NONE }, label, act)
+            };
+            rests(island).into_iter().map(line).collect()
+        }
+        Menu::Island(island) => {
             let mut v = vec![];
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
@@ -96,6 +122,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(g::HIDE, tr("When not in use"), Act::Open(What::Menu(Menu::Rest(*island)))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -108,7 +135,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {
                 let chosen = code.to_string();
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.general.language = chosen.clone()));
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.general.language = chosen.clone()));
                 i(if now == code { g::CHECK } else { NONE }, label, act)
             };
             let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
@@ -234,6 +261,24 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_choice_for_an_island_can_be_made_and_taken_back() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for &island in Island::ALL {
+            let count = rests(island).len();
+            assert_eq!(count, if has_summary(island) { 4 } else { 3 }, "{island:?}");
+            for n in (0..count).rev() {
+                let v: Vec<Item> = items(&st, 0, &Menu::Rest(island)).into_iter().flatten().collect();
+                let Act::Set(f) = &v[n].act else { panic!("{island:?}") };
+                f(&mut st.cfg);
+                assert_eq!(st.cfg.bar.rest_of(island), rests(island)[n].0);
+                let v: Vec<Item> = items(&st, 0, &Menu::Rest(island)).into_iter().flatten().collect();
+                assert!(v.iter().enumerate().all(|(k, i)| (i.glyph == g::CHECK) == (k == n)), "{island:?} {n}");
+            }
+        }
+        assert!(st.cfg.bar.rest.is_empty(), "nothing is left of a choice that was taken back");
+    }
     #[test]
     fn the_tools_of_windows_start_by_their_full_path() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

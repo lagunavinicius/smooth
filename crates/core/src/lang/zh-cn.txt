@@ -319,6 +319,13 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = 收到通知、验证码或调整音量时，胶囊仍会出现。
 Islands = 任务栏组件
 Drag islands along the bar to arrange them. = 在任务栏上拖动组件即可调整顺序。
+When not in use = 不使用时
+As the bar does = 与任务栏一致
+Always visible = 始终显示
+Summary = 摘要
+Only a detail = 仅留一条细线
+A line over windows = 在窗口上方变为细线
+Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail. = 指向摘要或细线，组件就会出现。有窗口的地方，摘要会变成细线。
 Magnify icons = 放大图标
 Middle-click to close an app = 中键点击关闭应用
 Closes all its windows instead of opening a new one = 关闭该应用的所有窗口

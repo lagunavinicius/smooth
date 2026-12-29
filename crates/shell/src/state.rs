@@ -82,7 +82,10 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
-    Bar,
+    /// What a right-click on an island offers.
+    Island(smooth_core::config::Island),
+    /// What is to be seen of an island while nobody needs it.
+    Rest(smooth_core::config::Island),
     /// The tools of Windows, as behind Win+X.
     System,
     Power,
