@@ -37,6 +37,9 @@ notification, a volume change, a microphone or camera in use, a login code to co
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
 
+**Lyrics** can stand beside the player at the top of the screen, lit word by word where somebody has timed them. Click a line to
+jump there. Switch them on under *Settings → Bar*.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
@@ -165,6 +168,7 @@ else talks to the network only once you switch it on:
 | New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
+| Lyrics | title, artist and length of each song that plays, to [LRCLIB](https://lrclib.net) |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
 

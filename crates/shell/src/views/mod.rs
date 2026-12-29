@@ -46,6 +46,7 @@ pub mod topic {
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
     pub const PERIPHERALS: u32 = 1 << 25;
+    pub const LYRICS: u32 = 1 << 26;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -95,7 +96,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Batteries) | What::Widget(I::Batteries) => PERIPHERALS,
         What::Widget(_) => VIEW,
         What::Island(I::Music) | What::Line => MEDIA | ICONS,
-        What::Music => MEDIA | ICONS | APPS | VIEW,
+        What::Music => MEDIA | ICONS | APPS | VIEW | LYRICS,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -154,7 +155,8 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
-        What::Island(I::Music) | What::Music => (format!("{w:?}{}", st.track.as_ref().map_or("", |t| t.title.as_str())), String::new()),
+        What::Island(I::Music) => (format!("{w:?}{}", st.track.as_ref().map_or("", |t| t.title.as_str())), String::new()),
+        What::Music => music::key(st),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -254,6 +256,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
+    ui.c = palette(ui.st, w);
     match w {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
@@ -261,6 +264,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
+        What::Music => music::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

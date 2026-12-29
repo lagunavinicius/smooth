@@ -245,6 +245,9 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.edge == Edge::Bottom {
                 l.toggle(tr("Music at the top of the screen"), tr("On an island of its own instead of in the pill"), cfg.bar.music_top, |c| c.bar.music_top ^= true);
             }
+            if cfg.bar.music_apart() {
+                l.toggle(tr("Lyrics beside the player"), tr("Sends title, artist and length of each song to lrclib.net"), cfg.bar.lyrics, |c| c.bar.lyrics ^= true);
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -470,9 +473,9 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(if crate::update::ON {
-                tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.")
+                tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.")
             } else {
-                tr("Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.")
+                tr("Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.")
             });
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }

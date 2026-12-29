@@ -299,6 +299,8 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = 屏幕位置
 Music at the top of the screen = 在屏幕顶部显示音乐
 On an island of its own instead of in the pill = 使用独立的组件，而不是显示在胶囊中
+Lyrics beside the player = 在播放器旁显示歌词
+Sends title, artist and length of each song to lrclib.net = 会将每首歌曲的标题、歌手和时长发送到 lrclib.net
 Bottom = 底部
 Top = 顶部
 On every screen = 在所有显示器上显示
@@ -393,8 +395,8 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = 记住我复制的内容
 Passwords from password managers are always skipped = 自动跳过密码管理器标记的密码
 What goes online = 联网功能
-GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 默认向 GitHub 查询新版本，可在设置中关闭。天气（Open-Meteo）、日历订阅和 GitHub 公开贡献记录仅在启用后联网。网页搜索会在浏览器中打开。
-Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 天气（Open-Meteo）、日历订阅和 GitHub 公开贡献记录仅在启用后联网。网页搜索会在浏览器中打开。
+GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 默认向 GitHub 查询新版本，可在设置中关闭。天气（Open-Meteo）、歌词（lrclib.net）、日历订阅和 GitHub 公开贡献记录仅在启用后联网。网页搜索会在浏览器中打开。
+Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 天气（Open-Meteo）、歌词（lrclib.net）、日历订阅和 GitHub 公开贡献记录仅在启用后联网。网页搜索会在浏览器中打开。
 Your data = 你的数据
 Open folder = 打开文件夹
 Version = 版本

@@ -297,6 +297,8 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Position auf dem Bildschirm
 Music at the top of the screen = Musik oben auf dem Bildschirm
 On an island of its own instead of in the pill = Auf einer eigenen Insel statt in der Pille
+Lyrics beside the player = Songtext neben dem Player
+Sends title, artist and length of each song to lrclib.net = Sendet Titel, Interpret und Länge jedes Songs an lrclib.net
 Bottom = Unten
 Top = Oben
 On every screen = Auf jedem Bildschirm
@@ -391,8 +393,8 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = Kopiertes merken
 Passwords from password managers are always skipped = Passwörter aus Passwortmanagern werden stets übersprungen
 What goes online = Was online geht
-GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = GitHub wird nach neuen Versionen gefragt, sofern aktiviert. Alles andere nur auf Wunsch: Wetter (Open-Meteo), eigene Kalender und GitHub-Beiträge. Websuchen öffnen den Browser.
-Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Nur, was du einschaltest: Wetter (Open-Meteo), eigene Kalender und GitHub-Beiträge. Websuchen öffnen den Browser.
+GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = GitHub wird nach neuen Versionen gefragt, sofern aktiviert. Alles andere nur auf Wunsch: Wetter (Open-Meteo), Songtexte (lrclib.net), eigene Kalender und GitHub-Beiträge. Websuchen öffnen den Browser.
+Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Nur, was du einschaltest: Wetter (Open-Meteo), Songtexte (lrclib.net), eigene Kalender und GitHub-Beiträge. Websuchen öffnen den Browser.
 Your data = Deine Daten
 Open folder = Ordner öffnen
 Version = Version

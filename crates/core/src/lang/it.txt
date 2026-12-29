@@ -296,6 +296,8 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Posizione sullo schermo
 Music at the top of the screen = Musica in cima allo schermo
 On an island of its own instead of in the pill = In un’isola tutta sua invece che nella pillola
+Lyrics beside the player = Testo accanto al lettore
+Sends title, artist and length of each song to lrclib.net = Invia titolo, artista e durata di ogni brano a lrclib.net
 Bottom = In basso
 Top = In alto
 On every screen = Su ogni schermo
@@ -390,8 +392,8 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = Ricorda ciò che copio
 Passwords from password managers are always skipped = Le password dai gestori vengono sempre saltate
 What goes online = Cosa va online
-GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Viene controllato GitHub per nuove versioni, salvo disattivazione. Il resto solo se lo attivi: meteo (Open-Meteo), calendari e contributi GitHub. Le ricerche aprono il browser.
-Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Solo ciò che attivi: meteo (Open-Meteo), calendari e contributi GitHub. Le ricerche aprono il browser.
+GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Viene controllato GitHub per nuove versioni, salvo disattivazione. Il resto solo se lo attivi: meteo (Open-Meteo), testi (lrclib.net), calendari e contributi GitHub. Le ricerche aprono il browser.
+Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Solo ciò che attivi: meteo (Open-Meteo), testi (lrclib.net), calendari e contributi GitHub. Le ricerche aprono il browser.
 Your data = I tuoi dati
 Open folder = Apri cartella
 Version = Versione

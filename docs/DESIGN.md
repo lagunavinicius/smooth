@@ -237,6 +237,26 @@ leaves it alone (`Bar::music_apart`, `State::pill`). With the bar at the upper e
 - While there is music, Smooth also hears of moves of the window in front, as with *hide when covered* (`wins::follow_moves`).
 - The line shows no wave, so nothing listens to the sound for it. All other waves share one listener.
 
+### Lyrics
+
+With `Bar::lyrics`, off from the start, the open player shows the words of the song on its right. `core::lyrics` knows the service and the format,
+`shell/lyrics.rs` whom to ask and when, `views/music.rs` how it looks.
+
+- lrclib.net is asked once for a song that has been there for 700 ms, whether the player is open or not, so that the panel opens at its size. The last
+  24 answers stay in memory and nowhere else. After an error it takes a minute, and a song that stands still is not asked about again. An answer
+  belongs to the song it was asked for and is never shown for another.
+- The panel is wider only if there is something to read. For what is not found, instrumental or went wrong it stays as it is without
+  lyrics: an empty place with an excuse in it is worth less than none. While the next song is looked up it keeps its width, so it changes at most once
+  for a song. With less than 200 units for the words the player is alone.
+- Getting wider is a change of page. The glass grows from its middle, and painted in place the player would jump aside.
+- The words are the scrolled part of the panel (`Out::body`), and `Out::follow` says how far. The compositor scrolls and fades them, as in any
+  list; there is nothing in the parts that blurs single lines cheaply, so they only fade.
+- `Tick::Sung` is set for the moment the next word or line begins, only while the song runs and the panel shows it, and again after every painting. So
+  a pause, a seek and a corrected clock need no code of their own. To be right to the word, the clock of the player is corrected from 0.3 s on.
+- Words light up whole when they begin. `Painter::verse` turns bytes into places in UTF-16 and never lights half a cluster.
+- Words without times stand still and are scrolled with the wheel. Elsewhere on the player the wheel is the volume.
+- Lines are list items for screen readers, the sung one is selected, and Tab only stops at that. Nothing is announced: it would talk over the song.
+
 ## Moving windows
 
 A preview dragged out of the bar becomes a card of its own (`Overlay::haul`). It follows the pointer without a spring, on every
@@ -346,9 +366,10 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `menu-system`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`, `pill-timer`, `update`, `updating`,
-  `music`, `music-island`, `music-line`, `music-modes`, `music-paused`, `music-plain`…
+  `music`, `music-island`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
+  `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

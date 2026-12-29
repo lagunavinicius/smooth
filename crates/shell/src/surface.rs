@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Out, Role, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
@@ -79,12 +79,14 @@ struct Body {
     thumb: SpriteVisual,
     area: Rect,
     total: f32,
+    /// How far everything fades towards the edges.
+    soft: f32,
     scroll: f32,
     out: Out,
 }
 
 impl Body {
-    fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32) -> Result<Body> {
+    fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32, soft: f32) -> Result<Body> {
         let c = &cx.gfx.compositor;
         let k = cx.scale;
         let a = px(area, k);
@@ -101,7 +103,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, soft, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -139,7 +141,7 @@ impl Body {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
                 if self.limit() > 0.0 {
-                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
+                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, self.soft * k)?;
                 }
                 kids.InsertAtBottom(&l.visual)?;
             }
@@ -200,14 +202,21 @@ impl Body {
         self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
         glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
     }
-    fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
+    /// Move there; returns whether that is somewhere else.
+    fn slide(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<bool> {
         let to = to.clamp(0.0, self.limit());
         if to == self.scroll {
-            return Ok(());
+            return Ok(false);
         }
         self.scroll = to;
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
+        Ok(true)
+    }
+    fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
+        if !self.slide(cx, w, to, spring)? {
+            return Ok(());
+        }
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
@@ -339,9 +348,8 @@ impl Page {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     let was = self.body.take();
-                    let mut b = Body::new(cx, &self.root, area, total)?;
+                    let mut b = Body::new(cx, &self.root, area, total, if self.out.follow.is_some() { views::music::SOFT } else { 26.0 })?;
                     if swap {
-                        b.scroll = 0.0;
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         if let Some(old) = was {
                             self.retire(cx, old)?;
@@ -352,10 +360,18 @@ impl Page {
                         glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
                     }
                     // It must be in its place before it is seen for the first time.
+                    if let Some(to) = self.out.follow {
+                        b.scroll = to.clamp(0.0, b.limit());
+                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                    }
                     b.mark(k, None)?;
                     self.body = Some(b);
                 }
-                self.body.as_mut().unwrap().paint(cx, w, true)?;
+                let b = self.body.as_mut().unwrap();
+                b.paint(cx, w, true)?;
+                if let Some(to) = self.out.follow {
+                    b.slide(cx, w, to, cx.motion.follow().map(|s| Spring::new(s.omega, 1.0)))?;
+                }
             }
             None => {
                 if let Some(b) = self.body.take() {
@@ -634,9 +650,9 @@ impl Page {
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
         if let Some(b) = self.body.as_ref().filter(|b| b.area.contains(x, y)) {
             let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
-            return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::Body);
+            return b.out.spots.iter().rposition(|s| s.r.contains(bx, by) && s.role != Role::Text).map(Place::Body);
         }
-        self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
+        self.out.spots.iter().rposition(|s| s.r.contains(x, y) && s.role != Role::Text).map(Place::Chrome)
     }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
@@ -656,11 +672,20 @@ impl Page {
     pub fn in_view(&self, r: Rect) -> bool {
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
     }
-    /// All places in reading order: what is above the scrolled part, the part itself, the rest.
+    /// Whether a point is on something that is scrolled by hand.
+    pub fn scrolls_at(&self, x: f32, y: f32) -> bool {
+        self.out.follow.is_none() && self.body.as_ref().is_some_and(|b| b.limit() > 0.0 && b.area.contains(x, y))
+    }
+    /// The places where the keyboard stops, in that order.
+    pub fn stops(&self) -> Vec<Place> {
+        self.order().into_iter().filter(|p| self.spot(*p).is_some_and(|s| s.role.stops())).collect()
+    }
+    /// All places in reading order: what is above the scrolled part, the part itself, the rest. What moves by itself
+    /// comes last.
     pub fn order(&self) -> Vec<Place> {
         let chrome = (0..self.out.spots.len()).map(Place::Chrome);
         let Some(b) = &self.body else { return chrome.collect() };
-        let (top, bottom): (Vec<_>, Vec<_>) = chrome.partition(|p| matches!(p, Place::Chrome(i) if self.out.spots[*i].r.y < b.area.y));
+        let (top, bottom): (Vec<_>, Vec<_>) = chrome.partition(|p| matches!(p, Place::Chrome(i) if self.out.follow.is_some() || self.out.spots[*i].r.y < b.area.y));
         top.into_iter().chain((0..b.out.spots.len()).map(Place::Body)).chain(bottom).collect()
     }
     /// The place of a field's text on the page and the size of its letters.
@@ -748,6 +773,9 @@ impl Page {
                     b.focus = Some(f);
                 }
                 b.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)?;
+                if self.out.follow.is_some() {
+                    return Ok(());
+                }
                 b.show(cx, w, r)
             }
         }

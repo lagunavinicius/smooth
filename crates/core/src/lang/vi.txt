@@ -300,6 +300,8 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Vị trí trên màn hình
 Music at the top of the screen = Nhạc ở đầu màn hình
 On an island of its own instead of in the pill = Trong một tiện ích riêng thay vì ở nút trung tâm
+Lyrics beside the player = Lời bài hát bên cạnh trình phát
+Sends title, artist and length of each song to lrclib.net = Gửi tên bài, nghệ sĩ và độ dài của mỗi bài hát tới lrclib.net
 Bottom = Dưới cùng
 Top = Trên cùng
 On every screen = Trên mọi màn hình
@@ -394,8 +396,8 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = Ghi nhớ những gì tôi sao chép
 Passwords from password managers are always skipped = Mật khẩu từ trình quản lý mật khẩu luôn bị bỏ qua
 What goes online = Những gì cần kết nối mạng
-GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Smooth hỏi GitHub về phiên bản mới, trừ khi bạn tắt. Phần còn lại chỉ hoạt động khi bạn bật: thời tiết (Open-Meteo), lịch từ địa chỉ bạn thêm, đóng góp công khai trên GitHub. Tìm kiếm web mở trong trình duyệt của bạn.
-Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Chỉ những gì bạn bật: thời tiết (Open-Meteo), lịch từ địa chỉ bạn thêm, đóng góp công khai trên GitHub. Tìm kiếm web mở trong trình duyệt của bạn.
+GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Smooth hỏi GitHub về phiên bản mới, trừ khi bạn tắt. Phần còn lại chỉ hoạt động khi bạn bật: thời tiết (Open-Meteo), lời bài hát (lrclib.net), lịch từ địa chỉ bạn thêm, đóng góp công khai trên GitHub. Tìm kiếm web mở trong trình duyệt của bạn.
+Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Chỉ những gì bạn bật: thời tiết (Open-Meteo), lời bài hát (lrclib.net), lịch từ địa chỉ bạn thêm, đóng góp công khai trên GitHub. Tìm kiếm web mở trong trình duyệt của bạn.
 Your data = Dữ liệu của bạn
 Open folder = Mở thư mục
 Version = Phiên bản

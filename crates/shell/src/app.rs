@@ -3,6 +3,7 @@
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::layout;
+use crate::lyrics::{Step, Words};
 use crate::overlay::{in_the_middle, Music, MusicScene, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
@@ -39,6 +40,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Tick {
     Minute,
     Second,
+    /// Look for the words of the song.
+    Lyrics,
+    /// Another word of them is being sung.
+    Sung,
     Stats,
     /// Something the pill shows has run out.
     Pill,
@@ -479,6 +484,8 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        let was = self.st.lyrics.beside && self.panel() == Some(&What::Music);
+        self.st.lyrics.beside = crate::lyrics::beside(was, &self.st.words());
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -557,6 +564,15 @@ impl App {
         } else if looked_at && self.st.song_runs() {
             self.after(Tick::Second, 1000);
         }
+        // Words that are being sung to, until the next one. A song that has been moved or stopped makes this wrong.
+        self.cancel(Tick::Sung);
+        if self.st.song_runs() && self.screens.iter().any(|s| s.sings()) {
+            if let (Words::Here(song), Some(t)) = (self.st.words(), &self.st.track) {
+                if let Some(d) = crate::lyrics::next_in(&song.lines, t.now(), t.duration) {
+                    self.at(Tick::Sung, Instant::now() + d);
+                }
+            }
+        }
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
@@ -596,6 +612,8 @@ impl App {
                 }
                 self.dirty |= topic::TIMER | if self.st.song_runs() && matches!(self.panel(), Some(What::Home | What::Music)) { topic::MEDIA } else { 0 };
             }
+            Tick::Lyrics => self.look_for_words(),
+            Tick::Sung => self.dirty |= topic::LYRICS,
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(i)) => Some(*i),
@@ -764,6 +782,20 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+        }
+    }
+
+    /// Ask for the words of the song, unless they are here or it is too early to ask again.
+    fn look_for_words(&mut self) {
+        let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
+        let Some(id) = self.st.song() else { return };
+        match self.st.lyrics.step(&id, playing, Instant::now()) {
+            Step::Nothing => {}
+            Step::Ask => {
+                self.st.lyrics.asked(id.clone());
+                crate::lyrics::ask(&self.link, id);
+            }
+            Step::Wait(d) => self.at(Tick::Lyrics, Instant::now() + d),
         }
     }
 
@@ -988,6 +1020,7 @@ impl App {
                     win::capture(None);
                 }
                 let had = st.music_words();
+                let sung = (st.song(), st.song_runs());
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -1001,6 +1034,7 @@ impl App {
                 st.track = t;
                 self.dirty |= topic::MEDIA;
                 let has = st.music_words();
+                let other = sung != (st.song(), st.song_runs());
                 // Another song makes the island wider or narrower, so a window may lie under it that did not before.
                 if had != has {
                     if has.is_none() && self.panel() == Some(&What::Music) {
@@ -1008,6 +1042,17 @@ impl App {
                     }
                     self.follow();
                     self.look_around();
+                }
+                if other {
+                    self.later(Tick::Lyrics, crate::lyrics::SETTLED);
+                }
+            }
+            Msg::Lyrics(id, answer) => {
+                let now = st.song().as_ref() == Some(&id);
+                if st.lyrics.answered(id, answer, Instant::now()) && now {
+                    self.dirty |= topic::LYRICS;
+                    // If there was none, find out when to ask again.
+                    self.after(Tick::Lyrics, 0);
                 }
             }
             Msg::Levels(v) => {
@@ -2301,6 +2346,11 @@ impl App {
             }
             self.follow();
             self.look_around();
+        }
+        if was.bar.lyrics_wanted() != now.bar.lyrics_wanted() {
+            // Who switches it off does not want to be remembered either.
+            self.st.lyrics = Default::default();
+            self.later(Tick::Lyrics, 0);
         }
         let g = |c: &Config| {
             let g = &c.general;

@@ -296,6 +296,8 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = Положение на экране
 Music at the top of the screen = Музыка вверху экрана
 On an island of its own instead of in the pill = На отдельном островке, а не в капсуле
+Lyrics beside the player = Текст песни рядом с плеером
+Sends title, artist and length of each song to lrclib.net = Отправляет название, исполнителя и длительность каждой песни на lrclib.net
 Bottom = Снизу
 Top = Сверху
 On every screen = На каждом экране
@@ -390,8 +392,8 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = Сохранять скопированное
 Passwords from password managers are always skipped = Пароли из менеджеров паролей всегда пропускаются
 What goes online = Что выходит в сеть
-GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = GitHub проверяется на наличие обновлений, если вы это не отключили. Остальное подключается по вашему выбору: погода (Open-Meteo), календари по добавленным адресам, публичная активность GitHub. Поиск в интернете открывается в браузере
-Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Только то, что вы включите: погода (Open-Meteo), календари по добавленным адресам, публичная активность GitHub. Поиск в интернете открывается в браузере
+GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = GitHub проверяется на наличие обновлений, если вы это не отключили. Остальное подключается по вашему выбору: погода (Open-Meteo), тексты песен (lrclib.net), календари по добавленным адресам, публичная активность GitHub. Поиск в интернете открывается в браузере
+Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Только то, что вы включите: погода (Open-Meteo), тексты песен (lrclib.net), календари по добавленным адресам, публичная активность GitHub. Поиск в интернете открывается в браузере
 Your data = Ваши данные
 Open folder = Открыть папку
 Version = Версия

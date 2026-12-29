@@ -299,6 +299,8 @@ Animation effects are switched off in Windows, so everything appears at once her
 Place on the screen = 画面での位置
 Music at the top of the screen = 画面の上端に音楽を表示
 On an island of its own instead of in the pill = ピルの中ではなく、専用のアイランドに表示します
+Lyrics beside the player = プレーヤーの横に歌詞を表示
+Sends title, artist and length of each song to lrclib.net = 各曲のタイトル、アーティスト、長さをlrclib.netに送信します
 Bottom = 下
 Top = 上
 On every screen = すべての画面に表示
@@ -393,8 +395,8 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = コピーしたものを覚えておく
 Passwords from password managers are always skipped = パスワードマネージャーのパスワードは常に除外されます
 What goes online = 通信するもの
-GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = オフにしない限り、新しいバージョンをGitHubに確認します。そのほかは有効にした場合だけ通信します: 天気（Open-Meteo）、追加したアドレスのカレンダー、GitHubの公開コントリビューション。ウェブ検索はブラウザーで開きます。
-Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 有効にしたものだけ通信します: 天気（Open-Meteo）、追加したアドレスのカレンダー、GitHubの公開コントリビューション。ウェブ検索はブラウザーで開きます。
+GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = オフにしない限り、新しいバージョンをGitHubに確認します。そのほかは有効にした場合だけ通信します: 天気（Open-Meteo）、歌詞（lrclib.net）、追加したアドレスのカレンダー、GitHubの公開コントリビューション。ウェブ検索はブラウザーで開きます。
+Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = 有効にしたものだけ通信します: 天気（Open-Meteo）、歌詞（lrclib.net）、追加したアドレスのカレンダー、GitHubの公開コントリビューション。ウェブ検索はブラウザーで開きます。
 Your data = あなたのデータ
 Open folder = フォルダーを開く
 Version = バージョン

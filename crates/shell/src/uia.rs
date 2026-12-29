@@ -313,9 +313,9 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
     fn GetPatternProvider(&self, p: UIA_PATTERN_ID) -> Result<IUnknown> {
         let role = self.get(|n| n.role)?;
         match (p, role) {
-            (UIA_InvokePatternId, Some(Role::Button | Role::Radio(_))) => IInvokeProvider::from(self.again()).cast(),
+            (UIA_InvokePatternId, Some(Role::Button | Role::Radio(_) | Role::Line(_))) => IInvokeProvider::from(self.again()).cast(),
             (UIA_TogglePatternId, Some(Role::Toggle(_))) => IToggleProvider::from(self.again()).cast(),
-            (UIA_SelectionItemPatternId, Some(Role::Radio(_))) => ISelectionItemProvider::from(self.again()).cast(),
+            (UIA_SelectionItemPatternId, Some(Role::Radio(_) | Role::Line(_))) => ISelectionItemProvider::from(self.again()).cast(),
             (UIA_RangeValuePatternId, Some(Role::Slider)) => IRangeValueProvider::from(self.again()).cast(),
             (UIA_ValuePatternId, Some(Role::Field)) => IValueProvider::from(self.again()).cast(),
             _ => nothing(),
@@ -333,10 +333,12 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,
                     Some(Role::Slider) => UIA_SliderControlTypeId,
                     Some(Role::Field) => UIA_EditControlTypeId,
+                    Some(Role::Line(_)) => UIA_ListItemControlTypeId,
+                    Some(Role::Text) => UIA_TextControlTypeId,
                 }
                 .0,
             ),
-            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(n.role.is_some()),
+            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(n.role.is_some_and(Role::stops)),
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(focus),
             UIA_IsEnabledPropertyId | UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => VARIANT::from(true),
             UIA_IsOffscreenPropertyId => VARIANT::from(n.hidden),
@@ -416,7 +418,7 @@ impl ISelectionItemProvider_Impl for Item_Impl {
         Ok(())
     }
     fn IsSelected(&self) -> Result<BOOL> {
-        self.get(|n| BOOL::from(n.role == Some(Role::Radio(true))))
+        self.get(|n| BOOL::from(matches!(n.role, Some(Role::Radio(true) | Role::Line(true)))))
     }
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
         nothing()
