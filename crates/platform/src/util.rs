@@ -440,7 +440,7 @@ pub fn user_name() -> String {
 }
 
 pub mod session {
-    //! Lock, sleep, sign out, restart, shut down.
+    //! Lock, sleep, hibernate, sign out, restart, shut down.
     use windows::core::*;
     use windows::Win32::Foundation::*;
     use windows::Win32::Security::*;
@@ -448,6 +448,8 @@ pub mod session {
     use windows::Win32::System::Shutdown::*;
     use windows::Win32::System::Threading::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
+
+    const HIBERFILE_REDUCED: u8 = 1;
 
     pub fn lock() {
         unsafe {
@@ -493,10 +495,24 @@ pub mod session {
             }
         });
     }
-    pub fn restart() {
+    pub fn hibernate() {
         let _ = allow();
+        std::thread::spawn(|| unsafe { SetSuspendState(true, false, false) });
+    }
+    /// Whether Windows can do it, and nobody has taken it out of the power menu of Windows.
+    pub fn can_hibernate() -> bool {
+        const MENU: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings";
+        let mut c = SYSTEM_POWER_CAPABILITIES::default();
+        // The small file is only good for a fast start.
+        let able = unsafe { GetPwrCapabilities(&mut c) } && c.SystemS4 && c.HiberFilePresent && c.HiberFileType != HIBERFILE_REDUCED;
+        able && super::reg_u32(super::HKEY_LOCAL_MACHINE, MENU, "ShowHibernateOption") != Some(0)
+    }
+    /// With `recovery`, Windows shows its recovery options before it starts again.
+    pub fn restart(recovery: bool) {
+        let _ = allow();
+        let how = EWX_REBOOT | EWX_RESTARTAPPS;
         unsafe {
-            let _ = ExitWindowsEx(EWX_REBOOT | EWX_RESTARTAPPS, SHTDN_REASON_FLAG_PLANNED);
+            let _ = ExitWindowsEx(if recovery { how | EWX_BOOTOPTIONS } else { how }, SHTDN_REASON_FLAG_PLANNED);
         }
     }
     pub fn shut_down() {

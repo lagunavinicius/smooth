@@ -8,6 +8,7 @@ pub mod audio;
 pub mod clipboard;
 pub mod convert;
 pub mod files;
+mod headset;
 pub mod image;
 pub mod keys;
 pub mod media;

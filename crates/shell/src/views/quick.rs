@@ -4,12 +4,15 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::net::{Bluetooth, Wifi};
 use smooth_platform::power::Mode;
 use std::rc::Rc;
 
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+/// Where Windows has its Bluetooth devices, and pairs new ones.
+const DEVICES: &str = "ms-settings:bluetooth";
 
 fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
@@ -48,6 +51,33 @@ fn brightness_never_controls_a_different_screen() {
     assert!(brightness(&st, ctx).is_none());
     st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
+}
+
+#[test]
+fn one_click_does_not_cut_the_connection() {
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    let net = |ssid: &str, connected| Wifi { ssid: ssid.into(), secure: true, known: connected, connected, ..Default::default() };
+    let (home, other) = (net("home", true), net("other", false));
+    assert!(matches!(click(&st, &home), Some(Act::Network(s)) if s == "home"));
+    assert!(matches!(click(&st, &other), Some(Act::Connect(s, true)) if s == "other"));
+    st.wifi_open = Some("home".into());
+    assert!(opened(&st, &home) && !opened(&st, &other));
+    st.net.joining = Some("other".into());
+    assert!(click(&st, &other).is_none());
+
+    // A password is hidden until somebody wants to see it, and nothing else ever is.
+    assert!(st.masked(Field::WifiPassword) && !st.masked(Field::Search));
+    st.wifi_show = true;
+    assert!(!st.masked(Field::WifiPassword));
+
+    // One that could not be joined can be forgotten, if there is something to forget.
+    (st.net.joining, st.net.failed) = (None, Some("other".into()));
+    assert!(!opened(&st, &other));
+    let saved = Wifi { known: true, ..other };
+    assert!(opened(&st, &saved));
+    st.net.joining = Some("other".into());
+    assert!(!opened(&st, &saved));
 }
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
@@ -307,8 +337,35 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     } else if st.net.networks.is_empty() {
         ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
     } else {
-        let ask = st.wifi_ask.is_some() as u8 as f32 * 46.0;
-        ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + ask));
+        let more = st.wifi_ask.is_some() as usize + st.net.networks.iter().filter(|w| opened(st, w)).count();
+        ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + more as f32 * 46.0));
+    }
+}
+
+/// What a click on a paired device does. Only headphones and speakers can be asked, and one that was asked is left alone
+/// until it has answered. Windows knows more about the others.
+fn device(st: &State, d: &Bluetooth) -> Option<Act> {
+    match st.net.asked(d) {
+        Some(a) if !a.failed => None,
+        _ if d.audio => Some(Act::Device(d.id, !d.connected)),
+        _ => Some(Act::Url(DEVICES.into())),
+    }
+}
+
+/// Whether there are buttons under a network: when the one in use was clicked, and when a saved one could not be joined.
+/// Its password may have changed, and Windows asks for the new one only after the old one is forgotten.
+fn opened(st: &State, w: &Wifi) -> bool {
+    let is = |n: &Option<String>| n.as_deref() == Some(&w.ssid);
+    !is(&st.net.joining) && if w.connected { is(&st.wifi_open) } else { w.known && is(&st.net.failed) }
+}
+
+/// What a click on a network does. The one in use is not given up before somebody has seen what the button says,
+/// and one that is being joined is left alone.
+fn click(st: &State, w: &Wifi) -> Option<Act> {
+    match () {
+        _ if st.net.joining.as_deref() == Some(&w.ssid) => None,
+        _ if w.connected => Some(Act::Network(w.ssid.clone())),
+        _ => Some(Act::Connect(w.ssid.clone(), w.secure && !w.known)),
     }
 }
 
@@ -317,7 +374,7 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let on = st.net.bluetooth.unwrap_or(false);
     head(ui, &mut a, "Bluetooth", st.net.bluetooth.map(|on| (on, Act::Bluetooth(!on))));
     let foot = a.cut_bottom(36.0);
-    ui.button(foot, Some(g::ADD), tr("Devices"), Kind::Normal, Act::Url("ms-settings:bluetooth".into()));
+    ui.button(foot, Some(g::ADD), tr("Devices"), Kind::Normal, Act::Url(DEVICES.into()));
     a.cut_bottom(10.0);
     if !on {
         ui.empty(a, g::BLUETOOTH, tr("Bluetooth is off"), "");
@@ -395,15 +452,21 @@ pub fn body(ui: &mut Ui, q: Quick) {
         Quick::Wifi => {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
-                let ask = w.secure && !w.known;
-                ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
+                let act = click(st, w);
+                let joining = act.is_none();
+                if let Some(act) = act {
+                    ui.spot(r, &w.ssid, 12.0, act).role = Role::Radio(w.connected);
+                }
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
                 r.cut_left(12.0);
                 if w.secure {
                     ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);
                 }
-                if w.connected {
+                if joining {
+                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
+                    ui.text(tr("Connecting…"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                } else if w.connected {
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
                     ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
                 } else if st.net.failed.as_deref() == Some(&w.ssid) {
@@ -412,34 +475,83 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 } else {
                     ui.text(&w.ssid, r, 13.0, 400, c.text);
                 }
+                if opened(st, w) {
+                    let mut f = a.cut_top(46.0).inset(0.0, 4.0);
+                    if st.wifi_forget.as_deref() == Some(&w.ssid) {
+                        ui.button(f.cut_right(84.0), None, tr("Forget"), Kind::Primary, Act::Forget(w.ssid.clone()));
+                        f.cut_right(8.0);
+                        ui.button(f.cut_right(84.0), None, tr("Cancel"), Kind::Normal, Act::AskForget(None));
+                        f.cut_right(8.0);
+                        f.cut_left(12.0);
+                        ui.text(tr("Forget this network?"), f, 13.0, 400, c.text);
+                    } else {
+                        if w.connected {
+                            let half = if w.known { (f.w - 8.0) / 2.0 } else { f.w };
+                            ui.button(f.cut_left(half), None, tr("Disconnect"), Kind::Normal, Act::Disconnect);
+                            f.cut_left(8.0);
+                        }
+                        if w.known {
+                            ui.button(f, None, tr("Forget"), Kind::Normal, Act::AskForget(Some(w.ssid.clone())));
+                        }
+                    }
+                }
                 if st.wifi_ask.as_deref() == Some(&w.ssid) {
                     let mut f = a.cut_top(46.0).inset(0.0, 4.0);
                     ui.button(f.cut_right(90.0), None, tr("Connect"), Kind::Primary, Act::Submit(Field::WifiPassword));
-                    f.cut_right(8.0);
+                    f.cut_right(4.0);
+                    let eye = f.cut_right(34.0);
+                    ui.icon_button(eye, if st.wifi_show { g::HIDE } else { g::SEE }, tr("Show password"), Act::ShowPassword).role = Role::Toggle(st.wifi_show);
+                    f.cut_right(4.0);
                     ui.field(f, Field::WifiPassword, tr("Password"), Some(g::KEY), 13.0);
                 }
             }
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
-                ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
-                r.cut_left(12.0);
-                if let Some(b) = d.battery {
-                    ui.right(&smooth_core::i18n::percent(b), r.cut_right(44.0), 12.5, 600, c.dim);
+                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                let (sub, col) = match st.net.asked(d) {
+                    Some(a) if !a.failed => (if a.connect { tr("Connecting…") } else { tr("Disconnecting…") }, c.dim),
+                    Some(a) => (if a.connect { tr("Could not connect") } else { tr("That did not work") }, c.warn),
+                    None => (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim),
+                };
+                let act = device(st, d);
+                let mut q = r.inset(12.0, 0.0);
+                ui.p.icon(g::BLUETOOTH, q.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
+                q.cut_left(12.0);
+                match &act {
+                    Some(Act::Device(_, connect)) => {
+                        let label = if *connect { tr("Connect") } else { tr("Disconnect") };
+                        let b = q.cut_right(ui.p.measure(label, 12.0, 600) + 22.0);
+                        let b = b.center(b.w, 28.0);
+                        ui.p.fill(b, 10.0, c.track);
+                        ui.center(label, b, 12.0, 600, c.text);
+                    }
+                    Some(_) => ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.faint),
+                    None => {}
                 }
-                ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                if let Some(b) = d.battery {
+                    q.cut_right(if act.is_some() { 10.0 } else { 0.0 });
+                    ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, c.dim);
+                }
+                q.cut_right(8.0);
+                ui.text(&d.name, rect(q.x, q.y + 4.0, q.w, 20.0), 13.0, 600, c.text);
+                ui.text(sub, rect(q.x, q.y + 22.0, q.w, 16.0), 11.5, 400, col);
+                if let Some(act) = act {
+                    let s = ui.spot(r, &d.name, 12.0, act);
+                    s.detail = sub.into();
+                    s.alt = Act::Url(DEVICES.into());
+                }
             }
         }
         Quick::Sound => {
-            ui.text(tr("Play through"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+            // Windows also has spatial sound, and an output of its own for each app.
+            part(ui, a.cut_top(28.0), tr("Play through"), "ms-settings:sound");
             for d in &st.sound.devices {
                 let r = a.cut_top(44.0).inset(0.0, 2.0);
                 choice(ui, r, &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
             }
             a.cut_top(12.0);
-            ui.text(tr("Apps"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+            part(ui, a.cut_top(28.0), tr("Apps"), "ms-settings:apps-volume");
             a.cut_top(4.0);
             sessions(ui, a);
         }
@@ -451,6 +563,15 @@ pub fn body(ui: &mut Ui, q: Quick) {
         Quick::Main if st.mixer => sessions(ui, a),
         _ => {}
     }
+}
+
+/// A heading with the way to the page of Windows that can do more.
+fn part(ui: &mut Ui, r: Rect, title: &str, page: &str) {
+    let mut r = r.inset(4.0, 0.0);
+    let more = tr("Windows settings");
+    let b = ui.icon_button(r.cut_right(28.0).center(28.0, 28.0), g::SETTINGS, &format!("{title}: {more}"), Act::Url(page.into()));
+    b.tip = Some(more.into());
+    ui.text(title, r, 12.5, 600, ui.c.dim);
 }
 
 fn session_height(st: &State) -> f32 {
@@ -493,6 +614,21 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_paired_device_answers_a_click() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let id = windows::core::GUID::from_u128;
+        let (phones, mouse) = (Bluetooth { id: id(1), audio: true, ..Default::default() }, Bluetooth { id: id(2), ..Default::default() });
+        assert!(matches!(device(&st, &phones), Some(Act::Device(d, true)) if d == id(1)));
+        assert!(matches!(device(&st, &Bluetooth { connected: true, ..phones.clone() }), Some(Act::Device(_, false))));
+        assert!(matches!(device(&st, &mouse), Some(Act::Url(u)) if u == DEVICES));
+        let asked = |failed| vec![smooth_platform::net::Asked { device: id(1), connect: true, failed }];
+        st.net.asked = asked(false);
+        assert!(device(&st, &phones).is_none() && device(&st, &mouse).is_some());
+        st.net.asked = asked(true);
+        assert!(matches!(device(&st, &phones), Some(Act::Device(_, true))));
+    }
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

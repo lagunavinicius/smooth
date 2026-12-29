@@ -5,6 +5,7 @@ use crate::overlay::{floats, grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use crate::win;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -13,6 +14,7 @@ use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{feeds, quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
 /// Where an action was started.
 #[derive(Clone, Copy)]
@@ -51,6 +53,11 @@ impl App {
         util::thread("run", || {
             taskbar::run_dialog();
         });
+    }
+    /// Switch something of the network on or off. Answers from before that do not count.
+    fn switch(&mut self, c: net::Cmd) {
+        self.switched += 1;
+        let _ = self.to.net.send(c);
     }
     pub fn show_desktop(&mut self) {
         self.close(false);
@@ -342,20 +349,23 @@ impl App {
             }
 
             Act::Session(s) => {
+                // As in Windows, Shift with Restart leads to the recovery options.
+                let shift = win::held(VK_SHIFT);
                 self.close(false);
                 self.save_now();
                 match s {
                     Session::Lock => util::session::lock(),
                     Session::Sleep => util::session::sleep(),
+                    Session::Hibernate => util::session::hibernate(),
                     Session::SignOut => util::session::sign_out(),
-                    Session::Restart => util::session::restart(),
+                    Session::Restart => util::session::restart(shift),
                     Session::ShutDown => util::session::shut_down(),
                 }
             }
 
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
-                let _ = self.to.net.send(net::Cmd::WifiPower(on));
+                self.switch(net::Cmd::WifiPower(on));
                 if on {
                     self.after(Tick::Rescan, 0);
                 }
@@ -364,10 +374,14 @@ impl App {
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
-                let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
+                self.switch(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::Device(id, connect) => {
+                let _ = self.to.net.send(net::Cmd::Ask(id, connect));
+            }
             Act::Connect(ssid, ask) => {
+                (self.st.wifi_open, self.st.wifi_forget, self.st.wifi_show) = (None, None, false);
                 if ask {
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
                     self.st.wifi_ask = Some(ssid);
@@ -378,8 +392,30 @@ impl App {
                     let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
                 }
             }
+            Act::Network(ssid) => {
+                let open = (self.st.wifi_open.as_ref() != Some(&ssid)).then_some(ssid);
+                self.set_field(None);
+                self.forget_password();
+                self.st.wifi_open = open;
+                self.dirty |= topic::VIEW;
+            }
             Act::Disconnect => {
+                self.st.wifi_open = None;
+                self.dirty |= topic::VIEW;
                 let _ = self.to.net.send(net::Cmd::Disconnect);
+            }
+            Act::ShowPassword => {
+                self.st.wifi_show ^= true;
+                self.dirty |= topic::VIEW | topic::EDIT;
+            }
+            Act::AskForget(ssid) => {
+                self.st.wifi_forget = ssid;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Forget(ssid) => {
+                (self.st.wifi_open, self.st.wifi_forget) = (None, None);
+                self.dirty |= topic::VIEW;
+                let _ = self.to.net.send(net::Cmd::Forget(ssid));
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
@@ -687,6 +723,7 @@ impl App {
                     let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
                 }
                 clear(self);
+                self.st.wifi_show = false;
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
