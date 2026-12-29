@@ -71,6 +71,16 @@ impl Place {
 }
 
 impl Place {
+    /// The middle of the upper edge, where the music hangs from the beginning.
+    pub const TOP: Place = Place { anchor: Anchor::Top, x: 0.0, y: 0.0 };
+    /// The edge it is nearer to, so that whatever opens there opens away from that. In the very middle it is the upper one.
+    pub fn side(self) -> Edge {
+        match self.anchor as usize / 3 {
+            0 => Edge::Top,
+            1 if self.y <= 0.0 => Edge::Top,
+            _ => Edge::Bottom,
+        }
+    }
     /// The edge it is at, on every screen and in every size. The same as `edge` says of where it is laid, except where a screen is
     /// so low that it reaches the edge without being meant to.
     pub fn edge(self) -> Option<Edge> {
@@ -89,7 +99,7 @@ fn anchored(at: f32, len: f32, span: f32) -> (usize, f32) {
 }
 
 /// Moved onto the screen. What is larger than that begins at its top left.
-fn within(r: Rect, area: Rect) -> Rect {
+pub fn within(r: Rect, area: Rect) -> Rect {
     let clamp = |v: f32, a: f32, b: f32| v.clamp(a, b.max(a));
     rect(clamp(r.x, area.x, area.right() - r.w), clamp(r.y, area.y, area.bottom() - r.h), r.w, r.h)
 }
@@ -138,15 +148,14 @@ pub struct Snap {
     pub lines: (Option<f32>, Option<f32>),
 }
 
-/// Draws an island to the margins and the middle of the screen, the middle of the bar (`bar`) and other free islands. `want` is
-/// where the pointer wants it, not where it was drawn to: that is what lets it go again without a jolt.
-pub fn snap(want: Rect, area: Rect, bar: f32, others: &[Rect]) -> Snap {
+/// Draws an island to the margins and the middle of the screen and to other free islands. `want` is where the pointer wants it, not
+/// where it was drawn to: that is what lets it go again without a jolt.
+pub fn snap(want: Rect, area: Rect, others: &[Rect]) -> Snap {
     let want = within(want, area);
     // Each line with the part of the island that goes there: 0 its beginning, 0.5 its middle, 1 its end.
     let screen = |at: f32, len: f32| vec![(at, 0.0), (at + len / 2.0, 0.5), (at + len, 1.0)];
     let island = |at: f32, len: f32| [(at, 0.0), (at, 1.0), (at + len / 2.0, 0.5), (at + len, 0.0), (at + len, 1.0)];
     let (mut across, mut down) = (screen(area.x, area.w), screen(area.y, area.h));
-    down.push((bar, 0.5));
     for o in others {
         across.extend(island(o.x, o.w));
         down.extend(island(o.y, o.h));
@@ -156,10 +165,15 @@ pub fn snap(want: Rect, area: Rect, bar: f32, others: &[Rect]) -> Snap {
     Snap { to: rect(x, y, want.w, want.h), lines: (v, h) }
 }
 
-/// One of the row, held in the hand: along the bar it goes where that is, and only its middle is drawn to the line of the others.
-pub fn on_line(want: Rect, area: Rect, line: f32) -> Rect {
+/// One of the row, held in the hand: along the bar it goes where that is, and only its middle is drawn to the line of the others,
+/// which runs from top to bottom for an upright bar.
+pub fn on_line(want: Rect, area: Rect, line: f32, upright: bool) -> Rect {
     let want = within(want, area);
-    rect(want.x, pull(want.y, want.h, vec![(line, 0.5)]).0, want.w, want.h)
+    if upright {
+        rect(pull(want.x, want.w, vec![(line, 0.5)]).0, want.y, want.w, want.h)
+    } else {
+        rect(want.x, pull(want.y, want.h, vec![(line, 0.5)]).0, want.w, want.h)
+    }
 }
 
 /// In one direction: where the nearest line takes it, and that line. Never off the screen, because the margin is always nearer than
@@ -177,7 +191,6 @@ mod tests {
     use crate::config::Island;
     use std::collections::BTreeMap;
 
-    const BAR: f32 = 1049.0;
     fn areas() -> [Rect; 4] {
         [rect(0.0, 0.0, 1920.0, 1080.0), rect(-1707.0, 360.0, 1707.0, 1067.0), rect(0.0, 0.0, 420.0, 300.0), rect(0.0, -1920.0, 1080.0, 1920.0)].map(|s| s.inset(8.0, 8.0))
     }
@@ -282,7 +295,7 @@ mod tests {
                 assert_eq!(edge(Place { anchor, x: 0.0, y: 0.0 }.lay(size, area), area), wanted, "{anchor:?} {size:?}");
             }
         }
-        let bar = rect(100.0, BAR - 20.0, 200.0, 40.0);
+        let bar = rect(100.0, 1029.0, 200.0, 40.0);
         assert_eq!([0.0, -9.0, -9.5].map(|up| edge(bar.offset(0.0, up), area)), [Some(Edge::Bottom), Some(Edge::Bottom), None]);
     }
 
@@ -337,6 +350,26 @@ mod tests {
         }
     }
     #[test]
+    fn a_place_opens_away_from_the_edge_it_is_nearer_to() {
+        for (area, size) in fitting() {
+            for r in spots(size, area) {
+                // What is at the edge although its middle is in the second third is so high that both are near.
+                let p = Place::of(r, area);
+                let down = panel(r, (r.w, r.h + 1.0), area).y == r.y;
+                assert!((p.side() == Edge::Top) == down || (r.cy() - area.cy()).abs() < 0.01, "{p:?} {r:?} on {area:?}");
+                assert!(p.edge().is_none_or(|e| e == p.side()));
+            }
+        }
+        assert_eq!((Place::TOP.side(), Place::TOP.edge()), (Edge::Top, Some(Edge::Top)));
+    }
+    #[test]
+    fn in_the_row_it_is_drawn_to_the_line_of_that_whichever_way_it_runs() {
+        let area = areas()[0];
+        assert_eq!(on_line(rect(300.0, 1020.0, 100.0, 40.0), area, 1049.0, false), rect(300.0, 1029.0, 100.0, 40.0));
+        assert_eq!(on_line(rect(20.0, 300.0, 40.0, 100.0), area, 31.0, true), rect(11.0, 300.0, 40.0, 100.0));
+        assert_eq!(on_line(rect(60.0, 300.0, 40.0, 100.0), area, 31.0, true), rect(60.0, 300.0, 40.0, 100.0), "pulled away from it");
+    }
+    #[test]
     fn what_belongs_to_an_island_is_beside_it_and_on_the_screen() {
         let apart = |a: Rect, b: Rect| a.right() <= b.x + 0.01 || b.right() <= a.x + 0.01 || a.bottom() <= b.y + 0.01 || b.bottom() <= a.y + 0.01;
         for (area, size) in fitting() {
@@ -381,14 +414,12 @@ mod tests {
         let area = areas()[0];
         let other = rect(300.0, 500.0, 200.0, 60.0);
         let to = |x: f32, y: f32| {
-            let s = snap(rect(x, y, 100.0, 40.0), area, BAR, &[other]);
+            let s = snap(rect(x, y, 100.0, 40.0), area, &[other]);
             (s.to.x, s.to.y, s.lines)
         };
         assert_eq!(to(19.0, 200.0), (8.0, 200.0, (Some(8.0), None)));
         assert_eq!(to(1801.0, 19.0), (1812.0, 8.0, (Some(1912.0), Some(8.0))));
         assert_eq!(to(905.0, 514.0), (910.0, 510.0, (Some(960.0), Some(530.0))), "the other island is nearer than the middle");
-        assert_eq!(to(700.0, 1024.0), (700.0, BAR - 20.0, (None, Some(BAR))));
-        assert_eq!(to(700.0, 1032.0), (700.0, 1032.0, (None, Some(1072.0))), "at the margin, though the bar is near");
         // Each end of the other one with each end of this one, and the middles.
         for (x, line) in [(200.0, 300.0), (300.0, 300.0), (350.0, 400.0), (400.0, 500.0), (500.0, 500.0)] {
             for d in [-12.0, -5.0, 0.0, 5.0, 12.0] {
@@ -401,7 +432,7 @@ mod tests {
     }
     #[test]
     fn the_nearest_line_wins_and_a_draw_always_ends_alike() {
-        let of = |others: &[Rect]| snap(rect(100.0, 200.0, 40.0, 40.0), areas()[0], BAR, others);
+        let of = |others: &[Rect]| snap(rect(100.0, 200.0, 40.0, 40.0), areas()[0], others);
         let (left, right, nearer) = (rect(95.0, 600.0, 200.0, 40.0), rect(105.0, 700.0, 300.0, 40.0), rect(103.0, 800.0, 400.0, 40.0));
         assert_eq!((of(&[left, right]).to.x, of(&[right, left]).to.x), (95.0, 95.0));
         assert_eq!((of(&[left, right, nearer]).to.x, of(&[nearer, right, left]).to.x), (103.0, 103.0));
@@ -418,7 +449,7 @@ mod tests {
                     // A slow way across the screen.
                     let t = n as f32 / 2000.0;
                     let want = rect(area.x + (area.w - size.0) * t, area.y + (area.h - size.1) * t, size.0, size.1);
-                    let s = snap(want, area, area.bottom() - 23.0, &others);
+                    let s = snap(want, area, &others);
                     assert!((s.to.x - want.x).abs() <= REACH && (s.to.y - want.y).abs() <= REACH, "{want:?} {s:?}");
                     assert!(covers(area, s.to), "{s:?} on {area:?}");
                     let touches = |line: f32, at: f32, len: f32| [0.0, 0.5, 1.0].iter().any(|p| close(at + len * p, line));

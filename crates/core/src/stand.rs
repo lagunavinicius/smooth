@@ -60,7 +60,7 @@ pub enum Follows {
 pub struct Scene {
     pub rest: Option<Rest>,
     pub follows: Follows,
-    /// It is at the top or the bottom of the screen. Only there is something to join a summary or a detail to.
+    /// It is at the top or the bottom of the screen. Only there is something to join a detail to.
     pub edge: bool,
     /// A window lies under it.
     pub covered: bool,
@@ -112,11 +112,12 @@ impl Stand {
             (Some(Rest::Detail), _) if s.edge && s.floats && !s.covered => Stand::Afloat,
             // A summary would lie on the tabs of a browser; a detail leaves them free.
             (Some(_), _) if s.edge => Stand::Detail,
-            // In the middle of the screen it is as if nothing were chosen.
+            // In the middle of the screen nothing can be a part of the edge. What has been put there stays, also over windows: there
+            // is no edge either that would bring it back.
+            (Some(_), _) => Stand::Summary,
             (_, Follows::Bar(Hide::Always)) => Stand::Away,
             (_, Follows::Bar(Hide::Covered)) if s.covered => Stand::Away,
             (_, Follows::Itself) if s.covered && s.edge => Stand::Detail,
-            (_, Follows::Itself) if s.covered => Stand::Away,
             _ => Stand::Out,
         }
     }
@@ -270,7 +271,7 @@ mod tests {
         assert_eq!(Stand::of(Scene { out: true, ..s }), Stand::Detail);
     }
     #[test]
-    fn a_choice_wins_over_the_bar_but_only_at_the_edge() {
+    fn a_choice_wins_over_the_bar_wherever_it_is() {
         for s in scenes().into_iter().filter(|s| !s.full && !needed(s)) {
             let unset = Stand::of(Scene { rest: None, ..s });
             let wanted = match s.rest {
@@ -279,18 +280,19 @@ mod tests {
                 Some(Rest::Summary) if s.edge => Stand::Summary,
                 Some(Rest::Detail) if s.edge && s.floats && !s.covered => Stand::Afloat,
                 Some(Rest::Detail) if s.edge => Stand::Detail,
-                _ => unset,
+                Some(_) => Stand::Summary,
+                None => unset,
             };
             assert_eq!(Stand::of(s), wanted, "{s:?}");
-            assert!(s.edge || matches!(wanted, Stand::Out | Stand::Away), "{s:?}");
+            assert!(s.edge || !wanted.small(), "{s:?}");
         }
     }
     #[test]
     fn without_a_choice_the_row_leaves_with_the_bar_and_the_others_when_covered() {
         for s in scenes().into_iter().filter(|s| s.rest.is_none() && !s.full && !needed(s)) {
             let wanted = match (s.follows, s.covered, s.edge) {
-                (Follows::Bar(Hide::Never), ..) | (Follows::Bar(Hide::Covered) | Follows::Itself, false, _) => Stand::Out,
-                (Follows::Bar(_), ..) | (Follows::Itself, true, false) => Stand::Away,
+                (Follows::Bar(Hide::Never), ..) | (Follows::Bar(Hide::Covered) | Follows::Itself, false, _) | (Follows::Itself, _, false) => Stand::Out,
+                (Follows::Bar(_), ..) => Stand::Away,
                 (Follows::Itself, true, true) => Stand::Detail,
             };
             assert_eq!(Stand::of(s), wanted, "{s:?}");

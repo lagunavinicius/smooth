@@ -411,9 +411,9 @@ mod tests {
     /// A whole drag, the way the shell will do it.
     #[test]
     fn a_drag_is_one_change_or_none() {
-        let area = rect(0.0, 0.0, 1920.0, 1080.0).inset(8.0, 8.0);
+        let screen = rect(0.0, 0.0, 1920.0, 1080.0);
         let bar = [rect(0.0, 1026.0, 1920.0, 46.0)];
-        let around = Around { area, docks: &bar, line: bar[0].cy(), others: &[] };
+        let around = Around { screen, area: rect(8.0, 8.0, 1904.0, 1001.0), docks: &bar, upright: false, others: &[] };
         let size = (140.0, 40.0);
         let slot = |r: Rect| Slot::In { row: ((r.cx() / 640.0) as usize).min(2), after: None };
         let way = [(960.0, 1049.0), (100.0, 1049.0), (960.0, 600.0), (1900.0, 20.0), (1800.0, 1049.0), (300.0, 300.0)];

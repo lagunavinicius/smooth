@@ -3,7 +3,7 @@
 //!
 //! Nothing is changed by a drag that is going on. What is seen meanwhile is always the state before it with this one island put
 //! somewhere else, so a drag that ends in any other way than by letting go leaves nothing behind.
-use crate::place::{loose, snap, Place, Snap};
+use crate::place::{loose, on_line, snap, Place, Snap};
 use crate::{rect, Rect};
 
 /// Pointer travel that turns a click into a drag.
@@ -19,13 +19,15 @@ pub enum At<S> {
 /// What is on the screen besides the island that is held, in units of the interface.
 #[derive(Clone, Copy, Debug)]
 pub struct Around<'a> {
-    /// The screen within its margins.
+    /// All of the screen, for one of the row.
+    pub screen: Rect,
+    /// Where free ones can be: the screen within its margins and without the bar.
     pub area: Rect,
     /// Where an island is one of the row again. That is the bar from side to side, for on the way to its other end nothing may
     /// come loose; for one that hangs somewhere by itself it is its place there. The middle of it is the line they stand on.
     pub docks: &'a [Rect],
-    /// The middle of the bar, which draws free ones to it as well.
-    pub line: f32,
+    /// The bar is at the side of the screen, so that line runs from top to bottom.
+    pub upright: bool,
     /// The other free islands.
     pub others: &'a [Rect],
 }
@@ -86,18 +88,23 @@ impl<S: Copy + PartialEq> Drag<S> {
         let want = rect(at.0 - size.0 * self.hold.0, at.1 - size.1 * self.hold.1, size.0, size.1);
         let was_free = matches!(self.now.as_ref().map_or(self.from, |n| n.0.at), At::Free(_));
         let (to, at, lines, grip) = if around.docks.iter().all(|d| loose(was_free, want, *d)) {
-            let Snap { to, lines } = snap(want, around.area, around.line, around.others);
+            let Snap { to, lines } = snap(want, around.area, around.others);
             (to, At::Free(Place::of(to, around.area)), lines, (lines.0.map(|_| to.x), lines.1.map(|_| to.y)))
         } else {
-            let far = |d: &&Rect| (d.cy() - want.cy()).abs();
-            let line = around.docks.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(around.line, Rect::cy);
             // Along the row it goes with the hand. Only a pull away from its line shows that it can leave it.
-            let to = crate::place::on_line(want, around.area, line);
-            (to, At::Row(slot(want)), (None, None), (None, (to.cy() == line).then_some(to.y)))
+            let across = |r: &Rect| if around.upright { r.cx() } else { r.cy() };
+            let far = |d: &f32| (d - across(&want)).abs();
+            let line = around.docks.iter().map(across).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or_default();
+            let to = on_line(want, around.screen, line, around.upright);
+            let kept = across(&to) == line;
+            let grip = if around.upright { (kept.then_some(to.x), None) } else { (None, kept.then_some(to.y)) };
+            (to, At::Row(slot(want)), (None, None), grip)
         };
         let off = (to.x - want.x, to.y - want.y);
-        let leap = self.now.as_ref().map_or((0.0, 0.0), |(_, before, was)| {
-            let one = |now: Option<f32>, before: Option<f32>, d: f32| if now == before { 0.0 } else { d };
+        let leap = self.now.as_ref().map_or((0.0, 0.0), |(held, before, was)| {
+            // One of the row may go where a free one may not.
+            let other = matches!(held.at, At::Free(_)) != matches!(at, At::Free(_));
+            let one = |now: Option<f32>, before: Option<f32>, d: f32| if now == before && !other { 0.0 } else { d };
             (one(grip.0, before.0, off.0 - was.0), one(grip.1, before.1, off.1 - was.1))
         });
         let held = Held { rect: to, at, lines, leap };
@@ -127,16 +134,22 @@ mod tests {
     /// A screen with the bar at one of its edges.
     #[derive(Clone, Copy)]
     struct Desk {
+        screen: Rect,
         area: Rect,
         bar: [Rect; 1],
     }
     fn desks() -> Vec<Desk> {
-        let desk = |(w, h): (f32, f32), y: f32| Desk { area: rect(0.0, 0.0, w, h).inset(8.0, 8.0), bar: [rect(0.0, y, w, 46.0)] };
+        // Between the bar and the free ones there is a little more than what takes them back into it.
+        let desk = |(w, h): (f32, f32), y: f32| {
+            let from = if y < 100.0 { y + 46.0 + 17.0 } else { 8.0 };
+            let to = if y < 100.0 { h - 8.0 } else { y - 17.0 };
+            Desk { screen: rect(0.0, 0.0, w, h), area: rect(8.0, from, w - 16.0, to - from), bar: [rect(0.0, y, w, 46.0)] }
+        };
         SCREENS.into_iter().flat_map(|s| [desk(s, s.1 - 54.0), desk(s, 8.0)]).collect()
     }
     impl Desk {
         fn around<'a>(&'a self, others: &'a [Rect]) -> Around<'a> {
-            Around { area: self.area, docks: &self.bar, line: self.bar[0].cy(), others }
+            Around { screen: self.screen, area: self.area, docks: &self.bar, upright: false, others }
         }
         fn top(&self) -> bool {
             self.bar[0].y < 100.0
@@ -209,17 +222,19 @@ mod tests {
         for d in desks() {
             for (n, anchor) in Anchor::ALL.into_iter().enumerate() {
                 // The hand goes a little past it, or stops just before.
-                for miss in [(-7.0, -7.0), (6.0, 9.0), (0.0, 0.0)] {
+                for (x, y) in [(-7.0, -7.0), (6.0, 9.0), (0.0, 0.0)] {
+                    // Any closer to the bar it would be one of its rows.
+                    let at_the_bar = n / 3 == if d.top() { 0 } else { 2 };
+                    let miss = (x, if at_the_bar && (y > 0.0) != d.top() { -y } else { y });
                     let place = Place { anchor, x: 0.0, y: 0.0 };
                     let there = place.lay(SIZE, d.area);
                     let mut drag = taken(&d, 300.0);
                     let middle = rect(d.area.cx(), d.area.cy(), SIZE.0, SIZE.1);
                     drag.moved(at(middle), SIZE, &d.around(&[]), slot);
                     let h = drag.moved(at(there.offset(miss.0, miss.1)), SIZE, &d.around(&[]), slot).unwrap();
-                    // The three at the bar belong to its rows.
-                    if n / 3 == if d.top() { 0 } else { 2 } {
-                        assert!(matches!(h.at, At::Row(_)), "{anchor:?} {h:?}");
-                        continue;
+                    // The three at the bar are beside that, far enough from it to be taken again without going back.
+                    if at_the_bar {
+                        assert!(loose(true, h.rect, d.bar[0]), "{anchor:?} {h:?}");
                     }
                     assert_eq!((h.at, h.rect), (At::Free(place), there), "{miss:?}");
                     assert!(h.lines.0.is_some() && h.lines.1.is_some());
@@ -271,7 +286,8 @@ mod tests {
                 if d.area.inset(150.0, 60.0).contains(p.0, p.1) {
                     assert!((held.0 - p.0).abs() <= 12.01 && (held.1 - p.1).abs() <= 12.01, "{p:?} {h:?}");
                 }
-                assert!(h.rect.x >= d.area.x && h.rect.right() <= d.area.right() + 0.01 && h.rect.y >= d.area.y && h.rect.bottom() <= d.area.bottom() + 0.01, "{h:?}");
+                let on = if matches!(h.at, At::Free(_)) { d.area } else { d.screen };
+                assert!(h.rect.x >= on.x && h.rect.right() <= on.right() + 0.01 && h.rect.y >= on.y && h.rect.bottom() <= on.bottom() + 0.01, "{h:?}");
                 if let Some((was, r)) = last {
                     let own = |to: f32, from: f32, leap: f32, by: f32| {
                         let rest = to - from - leap;
@@ -308,6 +324,24 @@ mod tests {
             assert!(!to(d.area.cx(), 34.0) && to(d.area.cx(), 100.0) && !to(d.area.cx(), 35.0));
             // Along the edge it comes loose too, and on the bar it is free: it is none of the row.
             assert!(to(d.area.cx() + 240.0, 20.0) && to(d.area.cx(), d.bar[0].cy()));
+        }
+    }
+    #[test]
+    fn an_upright_bar_is_left_to_the_side() {
+        for x in [8.0, 1866.0] {
+            let (screen, bar) = (rect(0.0, 0.0, 1920.0, 1080.0), [rect(x, 0.0, 46.0, 1080.0)]);
+            let area = if x < 100.0 { rect(71.0, 8.0, 1841.0, 1064.0) } else { rect(8.0, 8.0, 1841.0, 1064.0) };
+            let around = Around { screen, area, docks: &bar, upright: true, others: &[] };
+            let (size, inwards) = ((40.0, 100.0), if x < 100.0 { 1.0 } else { -1.0 });
+            let r = rect(x + 3.0, 300.0, size.0, size.1);
+            let mut drag = Drag::press(At::Row(3), r, r.center_point());
+            let mut to = |dx: f32, y: f32| drag.moved((r.cx() + dx * inwards, y), size, &around, |r| (r.cy() / 100.0) as i32).unwrap();
+            // Up and down it stays on the line of the others.
+            for (dx, y) in [(0.0, 420.0), (9.0, 700.0), (-5.0, 900.0)] {
+                let h = to(dx, y);
+                assert_eq!((h.at, h.rect.cx(), h.rect.cy()), (At::Row((y / 100.0) as i32), bar[0].cx(), y));
+            }
+            assert_eq!([50.0, 74.0, 80.0, 60.0, 58.0].map(|dx| matches!(to(dx, 500.0).at, At::Free(_))), [false, false, true, true, false]);
         }
     }
     #[test]

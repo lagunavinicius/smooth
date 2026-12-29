@@ -1,8 +1,10 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::agents::Maker;
+use crate::arrange::Arrangement;
 use crate::color::Color;
 use crate::feeds::Town;
-use crate::stand::{Rest, Stand};
+use crate::place::Place;
+use crate::stand::{has_summary, Rest, Stand};
 use crate::stash::Stash;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -492,6 +494,10 @@ pub struct Bar {
     /// What is seen of an island while nobody needs it. One that is not in here hides with the bar.
     #[serde(deserialize_with = "crate::stand::each")]
     pub rest: BTreeMap<Island, Rest>,
+    /// Where on the screen the islands are that stand by themselves. They keep their place in a row, to go back there, and their
+    /// place here while they are switched off.
+    #[serde(deserialize_with = "crate::stand::each")]
+    pub places: BTreeMap<Island, Place>,
     /// For all that hide.
     pub finish: Finish,
     pub music_color: MusicColor,
@@ -656,9 +662,17 @@ impl Bar {
             Zone::Right => &mut self.right,
         }
     }
-    /// Every island that is switched on, from left to right.
+    /// Every island that is switched on, from left to right, those that stand by themselves among them. The music is not.
     pub fn islands(&self) -> impl Iterator<Item = Island> + '_ {
         Self::ZONES.into_iter().flat_map(|z| self.row(z).iter().copied())
+    }
+    /// Those that are really shown in the rows. There may be none.
+    pub fn in_rows(&self) -> impl Iterator<Item = Island> + '_ {
+        self.islands().filter(|i| !self.places.contains_key(i))
+    }
+    /// Those that stand by themselves.
+    pub fn apart(&self) -> impl Iterator<Item = Island> + '_ {
+        self.islands().filter(|i| self.places.contains_key(i)).chain(self.music_apart().then_some(Island::Music))
     }
     /// Which row an island is in, if it is on the bar at all.
     pub fn zone(&self, i: Island) -> Option<Zone> {
@@ -683,12 +697,29 @@ impl Bar {
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
+        self.places.remove(&i);
         let row = self.row_mut(to);
         let at = after.and_then(|a| row.iter().position(|x| *x == a)).map_or(0, |n| n + 1);
         row.insert(at, i);
     }
+    /// Back into a row from wherever it stands.
+    pub fn dock(&mut self, i: Island, to: Zone) {
+        self.places.remove(&i);
+        self.put(i, Some(to));
+    }
+    /// All that can be changed by moving islands about, and all of it at once.
+    pub fn arrangement(&self) -> Arrangement {
+        Arrangement { rows: Self::ZONES.map(|z| self.row(z).clone()), music: self.music_top, free: self.places.clone(), rest: self.rest.clone() }
+    }
+    pub fn set_arrangement(&mut self, a: Arrangement) {
+        [self.left, self.order, self.right] = a.rows;
+        (self.music_top, self.places, self.rest) = (a.music, a.free, a.rest);
+    }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
+        if self.in_rows().count() < self.islands().count() {
+            return None;
+        }
         if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
             return Some(Layout::Middle);
         }
@@ -700,6 +731,7 @@ impl Bar {
         if self.layout() == Some(to) {
             return;
         }
+        self.places.retain(|i, _| *i == Island::Music);
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
         let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
@@ -716,7 +748,7 @@ impl Bar {
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
-        (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        (self.left, self.order, self.right, self.places) = (new.left, new.order, new.right, new.places);
         if self.has_tray() {
             self.place_tray();
         }
@@ -793,29 +825,41 @@ impl Bar {
 }
 
 impl Bar {
-    /// Does the music hang by itself at the top? With the bar at that edge the pill is there already
-    /// and keeps the music.
+    /// Does the music hang by itself? It does so in the middle of the upper edge, unless it was put elsewhere. With the bar at that
+    /// edge the pill is there already and keeps the music.
     pub fn music_apart(&self) -> bool {
-        self.music_top && self.edge != Edge::Top
+        self.music_top && (self.edge != Edge::Top || self.places.contains_key(&Island::Music))
+    }
+    /// Where an island stands by itself, if it does.
+    pub fn place_of(&self, i: Island) -> Option<Place> {
+        self.places.get(&i).copied().or((i == Island::Music).then_some(Place::TOP))
     }
     /// Is anybody asked for the words of a song? Only the player at the top has room for them.
     pub fn lyrics_wanted(&self) -> bool {
         self.lyrics && self.music_apart()
     }
-    /// The edge an island hangs on.
+    /// The edge an island belongs to: whatever opens there opens away from it. For one that stands by itself that is the upper or the
+    /// lower one, even if it is not there.
     pub fn edge_of(&self, i: Island) -> Edge {
-        if i == Island::Music {
-            Edge::Top
-        } else {
-            self.edge
-        }
+        self.place_of(i).map_or(self.edge, Place::side)
+    }
+    /// The edge an island is at. `None` for one in the middle of the screen. Along the bar nobody else is at the edge, but beside
+    /// the bar.
+    pub fn hangs(&self, i: Island) -> Option<Edge> {
+        self.place_of(i).map_or(Some(self.edge), |p| p.edge().filter(|e| *e != self.edge))
     }
     /// What is chosen for an island. `None`: it does as the bar does. An upright bar has neither summaries nor details: what
-    /// was chosen for them counts again when it lies.
+    /// was chosen for them counts again when it lies. In the middle of the screen there is nothing a detail could be a part of,
+    /// so that is a summary there.
     pub fn rest_of(&self, i: Island) -> Option<Rest> {
-        Rest::of(&self.rest, i).filter(|r| *r == Rest::Full || self.can_shrink(i))
+        let chosen = Rest::of(&self.rest, i)?;
+        match self.hangs(i) {
+            Some(_) => Some(chosen).filter(|r| *r == Rest::Full || self.can_shrink(i)),
+            None if chosen == Rest::Detail => Some(if has_summary(i) { Rest::Summary } else { Rest::Full }),
+            None => Some(chosen),
+        }
     }
-    /// Is the edge it hangs on one where it can be something small?
+    /// Can it be something small where it is?
     pub fn can_shrink(&self, i: Island) -> bool {
         !self.edge_of(i).upright()
     }
@@ -823,13 +867,13 @@ impl Bar {
     pub fn hides(&self, i: Island) -> bool {
         matches!(self.rest_of(i), Some(Rest::Summary | Rest::Detail))
     }
-    /// Can it become something small there? The music always can, over a window.
+    /// Can it become something small there? At an edge the music always can, over a window.
     pub fn shrinks(&self, i: Island) -> bool {
-        i == Island::Music || self.hides(i)
+        i == Island::Music && self.hangs(i).is_some() || self.hides(i)
     }
-    /// Is it black, whatever the bar looks like?
+    /// Is it black, whatever the bar looks like? Only what hangs on the edge can look like a part of the frame.
     pub fn black(&self, i: Island) -> bool {
-        i == Island::Music && self.music_color == MusicColor::Black
+        i == Island::Music && self.music_color == MusicColor::Black && self.hangs(i).is_some()
     }
     /// Is it a part of the edge of the screen while it stands like that? What is black always is, and of the others only a detail.
     pub fn joins(&self, i: Island, s: Stand) -> bool {
@@ -846,24 +890,24 @@ impl Bar {
     }
     /// Is nothing of the row as high as a whole island while nobody needs it? The summaries lie closer to the edge then.
     pub fn low(&self) -> bool {
-        self.islands().all(|i| self.hides(i))
+        self.in_rows().all(|i| self.hides(i))
     }
     /// Does any island that is there?
     pub fn any_hides(&self) -> bool {
         self.islands().any(|i| self.hides(i)) || self.music_apart() && self.hides(Island::Music)
     }
-    /// Is there anything left in the row that comes and goes with the bar?
+    /// Is there anything left that comes and goes with the bar?
     pub fn leaves(&self) -> bool {
         self.islands().any(|i| self.rest_of(i).is_none())
     }
     /// Does anything get out of the way of a window that comes near? `music`: its island is there.
     pub fn gives_way(&self, music: bool) -> bool {
         let moves = |i: Island| match self.rest_of(i) {
-            Some(Rest::Summary) => true,
+            Some(Rest::Summary) => self.hangs(i).is_some(),
             Some(Rest::Detail) => self.floats(i),
             _ => false,
         };
-        self.hide == Hide::Covered || self.islands().any(moves) || music && (self.rest_of(Island::Music).is_none() || moves(Island::Music))
+        self.hide == Hide::Covered || self.islands().any(moves) || music && (self.rest_of(Island::Music).is_none() && self.hangs(Island::Music).is_some() || moves(Island::Music))
     }
     /// How far summaries are from the edge when there is only them: nearer than a bar, as they are lower.
     pub fn lower(&self) -> f32 {
@@ -871,7 +915,7 @@ impl Bar {
     }
     /// How much of the edge is kept free of windows, out of the `full` strip of a whole bar.
     pub fn strip(&self, full: f32) -> f32 {
-        crate::stand::strip(self.islands().map(|i| self.rest_of(i)), full, self.lower())
+        crate::stand::strip(self.in_rows().map(|i| self.rest_of(i)), full, self.lower())
     }
     fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
@@ -1276,6 +1320,7 @@ impl Default for Bar {
             lyrics: false,
             hide: Hide::Never,
             rest: BTreeMap::new(),
+            places: BTreeMap::new(),
             finish: Finish::Curve,
             music_color: MusicColor::Black,
             edge_glow: true,
@@ -1666,6 +1711,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::place::Anchor;
     #[test]
     fn a_file_from_somebody_else_neither_starts_programs_nor_leads_to_another_computer() {
         use crate::start::{Folder, Pin, StartPins};
@@ -1897,6 +1943,80 @@ mod tests {
         assert_eq!(odd.bar.order, [Island::Status, Island::Pill, Island::Apps]);
     }
 
+    fn spot(anchor: Anchor, y: f32) -> Place {
+        Place { anchor, x: 0.0, y }
+    }
+    #[test]
+    fn an_island_can_stand_by_itself_and_goes_back_to_its_row() {
+        use Island::*;
+        // A file from before this. Nothing is anywhere else than it was.
+        let mut c = Config::parse("[bar]\nmagnify = false\n");
+        assert!(c.bar.places.is_empty() && c.bar.in_rows().eq(c.bar.islands()) && c.bar.apart().eq([Music]));
+        assert_eq!((c.bar.place_of(Music), c.bar.place_of(Cpu), c.bar.hangs(Cpu), c.bar.hangs(Music)), (Some(Place::TOP), None, Some(Edge::Bottom), Some(Edge::Top)));
+        // One wrong entry costs only itself.
+        c = Config::parse(
+            "[bar]\nmagnify = false\n[bar.places.cpu]\nanchor = 'top-right'\nx = 0\ny = 4\n[bar.places.disk]\nanchor = 'moon'\nx = 0\ny = 0\n[bar.places.jukebox]\nanchor = 'top'\nx = 0\ny = 0\n",
+        );
+        assert_eq!((c.bar.magnify, &c.bar.places), (false, &BTreeMap::from([(Cpu, spot(Anchor::TopRight, 4.0))])));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert!(c.bar.apart().eq([Cpu, Music]) && !c.bar.in_rows().any(|i| i == Cpu) && c.bar.has(Cpu) && c.bar.listed().contains(&Cpu));
+        assert_eq!(c.bar.zone(Cpu), Some(Zone::Middle), "that is where it goes back to");
+        // Off and on again it is where it was.
+        let was = c.bar.clone();
+        c.bar.show(Cpu, false);
+        assert!(!c.bar.has(Cpu) && c.bar.apart().eq([Music]));
+        c.repair();
+        c.bar.show(Cpu, true);
+        assert_eq!(c.bar.places, was.places);
+        // Whoever puts it into a row means it.
+        let ways: [fn(&mut Bar); 6] = [
+            |b: &mut Bar| b.dock(Cpu, Zone::Middle),
+            |b| b.dock(Cpu, Zone::Left),
+            |b| b.move_to(Cpu, Zone::Right, None),
+            |b| b.reset_layout(),
+            |b| b.arrange(Layout::Middle),
+            |b| b.arrange(Layout::Windows),
+        ];
+        for f in ways {
+            let mut b = was.clone();
+            assert_eq!(b.layout(), None, "a ready-made layout has nothing standing by itself");
+            f(&mut b);
+            assert!(b.places.is_empty() && b.in_rows().any(|i| i == Cpu));
+        }
+        // All of it at once, there and back.
+        let mut b = was.clone();
+        b.set_arrangement(was.arrangement());
+        assert_eq!(b, was);
+        b.set_arrangement(was.arrangement().with(Pill, crate::drag::At::Free(spot(Anchor::Left, 0.0))));
+        assert_eq!((b.in_rows().any(|i| i == Pill), b.apart().count(), b.zone(Pill)), (false, 3, Some(Zone::Middle)));
+        // Without anything in the rows there is no strip to keep free, but still somebody who comes and goes with the bar.
+        b.places = b.islands().map(|i| (i, spot(Anchor::Top, 0.0))).collect();
+        assert!(b.in_rows().count() == 0 && b.strip(58.0) == 0.0 && b.leaves());
+    }
+    #[test]
+    fn what_an_island_can_be_depends_on_the_edge_it_is_at() {
+        let all = [Anchor::Top, Anchor::Middle, Anchor::BottomLeft].map(|a| spot(a, 0.0));
+        for (edge, at) in Edge::ALL.iter().flat_map(|e| all.map(|p| (*e, p))) {
+            let mut b = Bar { edge, places: BTreeMap::from([(Island::Cpu, at), (Island::Tray, at), (Island::Music, at)]), ..Default::default() };
+            // Along the bar the edge is taken.
+            let hangs = at.edge().filter(|e| *e != edge);
+            assert_eq!((b.hangs(Island::Cpu), b.hangs(Island::Music), b.edge_of(Island::Cpu)), (hangs, hangs, at.side()), "{edge:?} {at:?}");
+            assert_eq!((b.black(Island::Music), b.shrinks(Island::Music), b.can_shrink(Island::Cpu)), (hangs.is_some(), hangs.is_some(), true));
+            assert!(b.music_apart(), "somebody has put it there");
+            for (chosen, there, away, tray) in [
+                (Rest::Full, Rest::Full, Rest::Full, Rest::Full),
+                (Rest::Summary, Rest::Summary, Rest::Summary, Rest::Full),
+                // In the middle of the screen there is nothing a detail could be a part of.
+                (Rest::Detail, Rest::Detail, Rest::Summary, Rest::Full),
+            ] {
+                b.rest = BTreeMap::from([(Island::Cpu, chosen), (Island::Tray, chosen)]);
+                assert_eq!(b.rest_of(Island::Cpu), Some(if hangs.is_some() { there } else { away }));
+                assert_eq!(b.rest_of(Island::Tray), Some(if hangs.is_some() && chosen == Rest::Detail { Rest::Detail } else { tray }));
+                // Only what is at an edge gets out of the way of a window.
+                assert_eq!((b.gives_way(false), b.gives_way(true)), (hangs.is_some() && chosen == Rest::Summary, hangs.is_some()), "{edge:?} {at:?} {chosen:?}");
+            }
+        }
+    }
     #[test]
     fn each_island_rests_as_it_was_told() {
         let c = Config::parse("[bar]\nmagnify = false\n");
