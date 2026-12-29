@@ -1,4 +1,5 @@
 //! Right-click menus.
+use super::island::{self, Row};
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
@@ -7,7 +8,6 @@ use smooth_core::config::{Config, Island};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
-use smooth_core::stand::{has_summary, Rest};
 use smooth_core::stash::StashKind;
 
 struct Item {
@@ -15,6 +15,24 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    /// Whether it is chosen, for those who cannot see the mark, and what it is a choice for.
+    role: Role,
+    detail: String,
+    /// Where a slider in it stands.
+    slide: Option<f32>,
+}
+impl Item {
+    fn new(glyph: char, label: &str, act: Act) -> Item {
+        Item { glyph, label: label.into(), act, bad: false, role: Role::Button, detail: String::new(), slide: None }
+    }
+    /// One of several, of which one is chosen.
+    fn choice(on: bool, label: &str, act: Act) -> Item {
+        Item { role: Role::Radio(on), ..Item::new(if on { g::CHECK } else { NONE }, label, act) }
+    }
+    /// Does it lead to another menu?
+    fn leads(&self) -> bool {
+        matches!(self.act, Act::Open(What::Menu(Menu::Power | Menu::Part(..))))
+    }
 }
 /// Windows Terminal, where it is installed.
 const TERMINAL: &str = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
@@ -22,8 +40,12 @@ const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
+/// Marks a line that says what those below it are about.
+const HEAD: char = '\u{1}';
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
+/// How wide a slider is, with the space in front of it.
+const SLIDER: f32 = 132.0;
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -33,20 +55,66 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
-/// What can be chosen for an island while nobody needs it, in words.
-pub fn rests(i: Island) -> Vec<(Option<Rest>, &'static str)> {
-    // The music has never had to do with the bar.
-    let unset = if i == Island::Music { tr("A line over windows") } else { tr("As the bar does") };
-    let mut v = vec![(None, unset), (Some(Rest::Full), tr("Always visible"))];
-    if has_summary(i) {
-        v.push((Some(Rest::Summary), tr("Summary")));
+/// What can be chosen for an island, as lines of a menu. What is about another page, or only explains, stays on the page of
+/// the island, which is the last line. What can get long opens by itself.
+fn own(st: &State, i: Island) -> Vec<Option<Item>> {
+    let mut v: Vec<Option<Item>> = vec![];
+    // After a list of choices comes a line, or what follows would look like one more of them.
+    let mut listed = false;
+    let mut add = |new: Vec<Item>, list: bool| {
+        if new.is_empty() {
+            return;
+        }
+        if std::mem::replace(&mut listed, list) {
+            v.push(None);
+        }
+        v.extend(new.into_iter().map(Some));
+    };
+    let mut opened = vec![];
+    for row in island::rows(st, i) {
+        let list = matches!(row, Row::Pick { part, .. } if part != Part::OpenApps);
+        let new = match row {
+            Row::There { title, on, off, act, .. } => vec![if on { Item::new(g::HIDE, off, act) } else { Item::new(g::ADD, title, act) }],
+            Row::Switch { title, on, act, .. } => vec![Item { role: Role::Toggle(on), ..Item::new(if on { g::CHECK } else { NONE }, title, act) }],
+            Row::Pick { part: Part::OpenApps, .. } => vec![Item::new(g::WINDOW, island::part_name(Part::OpenApps), Act::Open(What::Menu(Menu::Part(i, Part::OpenApps))))],
+            Row::Pick { part, .. } => std::iter::once(Item::new(HEAD, island::part_name(part), Act::None)).chain(choices(st, i, part)).collect(),
+            Row::Slide { title, value, slide, .. } => vec![Item { slide: Some(value), ..Item::new(g::SHRINK, title, Act::Slide(slide)) }],
+            // All of them are behind one line.
+            Row::Do { part: Some(p), .. } if opened.contains(&p) => vec![],
+            Row::Do { part: Some(p), .. } => {
+                opened.push(p);
+                vec![Item::new(g::HIDE, island::part_name(p), Act::Open(What::Menu(Menu::Part(i, p))))]
+            }
+            Row::Do { title, act, .. } => vec![Item::new(g::PIN, &title, act)],
+            Row::Lead { .. } | Row::Note(_) => vec![],
+        };
+        add(new, list);
     }
-    v.push((Some(Rest::Detail), tr("Only a detail")));
+    add(vec![Item::new(island::glyph(i), tr("All settings of this island"), Act::Open(What::Settings(Page::Island(i))))], false);
+    v
+}
+/// One of the choices for an island.
+fn choices(st: &State, i: Island, part: Part) -> Vec<Item> {
+    let mut v = vec![];
+    for row in island::rows(st, i) {
+        match row {
+            Row::Pick { part: p, items, .. } if p == part => {
+                v.extend(items.into_iter().map(|(label, on, act)| Item { detail: island::part_name(part).into(), ..Item::choice(on, label, act) }));
+            }
+            Row::Do { part: Some(p), title, label, act, .. } if p == part => {
+                if v.is_empty() {
+                    v.push(Item::new(HEAD, label, Act::None));
+                }
+                v.push(Item { detail: label.into(), ..Item::new(NONE, &title, act) });
+            }
+            _ => {}
+        }
+    }
     v
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item::new(glyph, label, act));
+    let bad = |glyph, label: &str, act| Some(Item { bad: true, ..Item::new(glyph, label, act) });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -95,25 +163,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
-            vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+            vec![i(QUESTION, &question(st, id), Act::None), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
-        Menu::Rest(island) => {
-            let (island, now) = (*island, st.cfg.bar.rest_of(*island));
-            let line = |(how, label): (Option<Rest>, &str)| {
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| {
-                    match how {
-                        Some(how) => c.bar.rest.insert(island, how),
-                        None => c.bar.rest.remove(&island),
-                    };
-                }));
-                i(if now == how { g::CHECK } else { NONE }, label, act)
-            };
-            rests(island).into_iter().map(line).collect()
-        }
+        Menu::Part(island, part) => choices(st, *island, *part).into_iter().map(Some).collect(),
         Menu::Islands => {
             let order = st.cfg.bar.order.iter().copied().chain(st.music_shown().then_some(Island::Music));
             // What the pill happens to say may be gone by the time it is chosen.
@@ -121,15 +176,14 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             order.filter_map(|island| i(NONE, super::settings::island_name(island), open(island)?)).map(Some).collect()
         }
         Menu::Island(island) => {
-            let mut v = vec![];
+            // First what was clicked, then the program.
+            let mut v: Vec<_> = own(st, *island).into_iter().chain([None]).collect();
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v.push(i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)));
             }
             v.extend([
+                i(g::TILES, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
-                i(g::HIDE, tr("When not in use"), Act::Open(What::Menu(Menu::Rest(*island)))),
-                None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
@@ -142,7 +196,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let line = |code: &str, label: &str| {
                 let chosen = code.to_string();
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.general.language = chosen.clone()));
-                i(if now == code { g::CHECK } else { NONE }, label, act)
+                Some(Item::choice(now == code, label, act))
             };
             let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
@@ -230,8 +284,21 @@ fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
-    let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
-    let w = w.fold(120.0, f32::max).min(320.0);
+    let width = |i: &Item| match i.glyph {
+        QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
+        HEAD => sh.measure(&i.label, 12.0, 600, None).0 - 28.0,
+        _ => {
+            sh.measure(&i.label, 13.0, 400, None).0
+                + if i.slide.is_some() {
+                    SLIDER
+                } else if i.leads() {
+                    20.0
+                } else {
+                    0.0
+                }
+        }
+    };
+    let w = v.iter().flatten().map(width).fold(120.0, f32::max).min(320.0);
     let row = row_height(ctx, &v);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
@@ -252,8 +319,25 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        if i.glyph == HEAD {
+            ui.text(&i.label, r.inset(11.0, 0.0), 12.0, 600, c.dim);
+            continue;
+        }
         let mut q = r.inset(11.0, 0.0);
+        let leads = i.leads();
+        match (i.slide, i.act) {
+            (Some(value), Act::Slide(s)) => {
+                let bar = q.cut_right(SLIDER).center(SLIDER, 20.0);
+                ui.slider(rect(bar.x + 12.0, bar.y, bar.w - 12.0, bar.h), value, None, &i.label, s);
+            }
+            (_, act) => {
+                let s = ui.spot(r, &i.label, 11.0, act);
+                (s.role, s.detail) = (i.role, i.detail);
+            }
+        }
+        if leads {
+            ui.p.icon(g::RIGHT, q.cut_right(12.0), 10.0, c.dim);
+        }
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
         if i.glyph != NONE {
@@ -278,23 +362,38 @@ mod tests {
         assert!(names.len() == Island::ALL.len() && Island::ALL.iter().all(|i| names.contains(&super::super::settings::island_name(*i))), "{names:?}");
         assert!(v.iter().all(|i| !matches!(i.act, Act::None)));
     }
+    /// Its page is made of the same rows, so this is all that could differ.
     #[test]
-    fn every_choice_for_an_island_can_be_made_and_taken_back() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        let mut st = State::new(Default::default(), look);
-        for &island in Island::ALL {
-            let count = rests(island).len();
-            assert_eq!(count, if has_summary(island) { 4 } else { 3 }, "{island:?}");
-            for n in (0..count).rev() {
-                let v: Vec<Item> = items(&st, 0, &Menu::Rest(island)).into_iter().flatten().collect();
-                let Act::Set(f) = &v[n].act else { panic!("{island:?}") };
-                f(&mut st.cfg);
-                assert_eq!(st.cfg.bar.rest_of(island), rests(island)[n].0);
-                let v: Vec<Item> = items(&st, 0, &Menu::Rest(island)).into_iter().flatten().collect();
-                assert!(v.iter().enumerate().all(|(k, i)| (i.glyph == g::CHECK) == (k == n)), "{island:?} {n}");
+    fn a_right_click_offers_all_that_the_page_of_the_island_does() {
+        use super::super::island::tests::{acts, after, cases};
+        for st in cases() {
+            for &island in Island::ALL {
+                let page = island::rows(&st, island);
+                let mut menu: Vec<Item> = items(&st, 0, &Menu::Island(island)).into_iter().flatten().collect();
+                assert!(menu.iter().any(|i| matches!(i.act, Act::Open(What::Settings(Page::Island(x))) if x == island)), "{island:?}");
+                let slides = |v: &[Item]| v.iter().filter(|i| i.slide.is_some() && matches!(i.act, Act::Slide(_))).count();
+                assert_eq!(slides(&menu), page.iter().filter(|r| matches!(r, Row::Slide { .. })).count());
+                let parts: Vec<Menu> = menu.iter().filter_map(|i| if let Act::Open(What::Menu(m @ Menu::Part(..))) = &i.act { Some(m.clone()) } else { None }).collect();
+                for m in parts {
+                    let v: Vec<Item> = items(&st, 0, &m).into_iter().flatten().collect();
+                    assert!(!v.is_empty(), "{m:?}");
+                    menu.extend(v);
+                }
+                let (page, menu) = (after(&st.cfg, acts(&page).into_iter()), after(&st.cfg, menu.iter().map(|i| &i.act)));
+                assert!(page.len() == menu.len() && page.iter().all(|c| menu.contains(c)), "{island:?}: {} on the page, {} in the menu", page.len(), menu.len());
             }
         }
-        assert!(st.cfg.bar.rest.is_empty(), "nothing is left of a choice that was taken back");
+    }
+    #[test]
+    fn the_program_is_still_there_below_the_island() {
+        let st = super::super::engine::tests::state();
+        for &island in Island::ALL {
+            let v = items(&st, 0, &Menu::Island(island));
+            let last = v.iter().position(|i| i.as_ref().is_some_and(|i| matches!(i.act, Act::Open(What::Settings(Page::Island(_)))))).unwrap();
+            assert!(v[last + 1].is_none(), "{island:?}");
+            let below: Vec<_> = v[last..].iter().flatten().skip(1).map(|i| i.label.as_str()).collect();
+            assert_eq!(below, ["What is on the bar", "Settings", "Task Manager", "Restart Explorer", "Quit"], "{island:?}");
+        }
     }
     #[test]
     fn the_tools_of_windows_start_by_their_full_path() {

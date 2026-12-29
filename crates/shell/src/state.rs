@@ -85,9 +85,9 @@ pub enum Menu {
     /// All of them, for those who have no pointer to find them with.
     Islands,
     /// What a right-click on an island offers.
-    Island(smooth_core::config::Island),
-    /// What is to be seen of an island while nobody needs it.
-    Rest(smooth_core::config::Island),
+    Island(Island),
+    /// One of the choices for it, by itself.
+    Part(Island, Part),
     /// The tools of Windows, as behind Win+X.
     System,
     Power,
@@ -98,11 +98,27 @@ pub enum Menu {
     Tray(Option<u32>, String),
 }
 
+/// A choice for an island that can be opened by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// What is to be seen of it while nobody needs it.
+    Rest,
+    /// What the island of the disks tells.
+    Disk,
+    /// Which open apps the bar of each screen shows.
+    OpenApps,
+    /// The apps that were hidden from the bar.
+    Hidden,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
     Look,
     Bar,
+    Islands,
+    /// All about one of them.
+    Island(Island),
     Home,
     Search,
     Alerts,
@@ -113,7 +129,12 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    /// Those that are listed at the side.
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    /// The page this one was opened from, where the way back leads.
+    pub fn up(self) -> Option<Page> {
+        matches!(self, Page::Island(_)).then_some(Page::Islands)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

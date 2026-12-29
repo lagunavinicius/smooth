@@ -5,6 +5,7 @@ pub mod clips;
 pub mod drop;
 pub mod engine;
 pub mod home;
+pub mod island;
 pub mod menu;
 pub mod music;
 pub mod quick;
@@ -68,13 +69,15 @@ pub fn title(st: &State, w: &What) -> String {
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
+        What::Settings(Page::Island(i)) => format!("{}, {}", settings::island_name(*i), tr("Settings")),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::System) => tr("System tools").into(),
         What::Menu(Menu::Islands) => tr("The islands of the bar").into(),
-        What::Menu(Menu::Rest(i)) => format!("{}, {}", settings::island_name(*i), tr("When not in use")),
+        What::Menu(Menu::Island(i)) => format!("{}, {}", settings::island_name(*i), tr("Menu")),
+        What::Menu(Menu::Part(i, p)) => format!("{}, {}", settings::island_name(*i), island::part_name(*p)),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Brief(i) | What::Line(i) | What::Widget(i) => settings::island_name(*i).into(),

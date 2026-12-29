@@ -528,7 +528,8 @@ mod tests {
         // The second one is a notebook of 1366×768 at 150 %.
         for (w, h) in [(1920.0, 1080.0), (911.0, 512.0), (800.0, 600.0)] {
             let (mut ctx, mut st) = screen(w, h);
-            for (edge, what) in [Edge::Top, Edge::Bottom].into_iter().flat_map(|e| [Menu::System, Menu::Language].map(|m| (e, What::Menu(m)))) {
+            for (edge, what) in [Edge::Top, Edge::Bottom].into_iter().flat_map(|e| [Menu::System, Menu::Language, Menu::Island(Island::Apps), Menu::Island(Island::Music)].map(|m| (e, What::Menu(m))))
+            {
                 st.cfg.bar.edge = edge;
                 let apps = islands(&st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Apps).unwrap().1;
                 let (x, y) = start(&st, &sh, ctx).unwrap();

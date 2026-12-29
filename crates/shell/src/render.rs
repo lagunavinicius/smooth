@@ -276,7 +276,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-islands" => What::Menu(Menu::Islands),
-        "menu-rest" => What::Menu(Menu::Rest(Island::Status)),
+        "menu-rest" => What::Menu(Menu::Part(Island::Status, Part::Rest)),
+        "menu-apps" => What::Menu(Menu::Part(Island::Apps, Part::OpenApps)),
+        "menu-hidden" => What::Menu(Menu::Part(Island::Apps, Part::Hidden)),
         "menu-island" => What::Menu(Menu::Island(Island::Status)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -330,7 +332,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             Some(("wallpapers", mode)) => engine(st, mode)?,
-            Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("settings", p)) => What::Settings(match p.strip_prefix("island-") {
+                Some(i) => Page::Island(island(i)?),
+                None => page(p)?,
+            }),
+            Some(("menu", i)) => What::Menu(Menu::Island(island(i.strip_prefix("island-")?)?)),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 if mode != "music" {
