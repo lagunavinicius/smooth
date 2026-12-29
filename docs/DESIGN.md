@@ -221,6 +221,31 @@ reaches it), whether the pointer called it back, whether something of it is open
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
+## Islands that hide
+
+Each island can be told what is to be seen of it while nobody needs it (`Bar::rest`, `core/stand.rs`): all of it, a *summary* of 27 units, or
+a *detail*, which is only a curve of 74×4 units. One for which nothing is chosen comes and goes with the bar and is not touched by any of this.
+
+- A pure function (`Stand::of`) says how an island stands: out, summary, detail or away. `stand` in `shell/overlay.rs` puts together what is
+  known about it, for the music too. `What::Line` and `What::Brief` are what it looks like then, on the same glass.
+- What hides is one with the edge of the screen, black, and all that grows out of it is black too, in the light theme as well (`views::palette`).
+  Glass that was joined to the edge cannot come off it, so another choice gets the island a new one. It comes over the edge in its place, without
+  setting out from the pointer.
+- The row is laid out as if nothing were out. A detail keeps the place of its island, so nothing moves when that comes out; for a
+  summary the others make room (`widen`).
+- Neighbouring details share one curve and come out together, since nobody could tell which part of it is whose. They all lie on the same
+  place, which is one shape in black on black, and each keeps its name for a screen reader. While they are out, the gaps between them and the
+  curve still belong to them, or they would go back under the pointer.
+- The curve takes the pointer only where it is black. The pointer calls it after 30 ms, or at once where another screen begins behind the edge:
+  it does not stop there. What was called goes back 400 ms after the pointer has left the whole row, never one by one.
+- A summary lies on the tabs of a browser, so it shrinks to the curve while a window reaches it. Only for this, and for the music, are moves of
+  windows listened to (`Bar::gives_way`). Which windows lie under it is asked for the place where it rests, not for where it is now.
+- The strip kept free of windows is as high as the row needs: nothing for details, 27 units for summaries (`stand::strip`).
+- An island comes out by itself only with news: the pill as always, the apps when a window newly asks for attention, the music for
+  three seconds with another song. Do not disturb, focus and full screen hold for all of them, and nothing takes the keyboard.
+- What only a curve is left of measures nothing. The numbers are asked for when it comes out.
+- Win+T lists the islands by name while any of them hides. Otherwise the key stays with Windows.
+
 ## The island of the music
 
 With the bar at the lower edge, music has an island of its own in the middle of the upper one (`Island::Music`, `views/music.rs`), and the pill
@@ -229,12 +254,12 @@ leaves it alone (`Bar::music_apart`, `State::pill`). With the bar at the upper e
 
 - It is there as long as a player offers a song, on every screen that has a bar, and does not hide with the bar. In full screen it is gone.
 - Where a window reaches its place, tabs and title buttons are in the way, so it becomes a line of 74×4 units. A pure function decides
-  (`Music::of` in `shell/overlay.rs`). The line takes clicks and moves like any island, so touching it is an ordinary mouse message; the island comes
+  (`Stand::of`, as for the islands that hide). It can be told to rest in another way, like those; *always visible* keeps it whole. The line takes clicks and moves like any island, so touching it is an ordinary mouse message; the island comes
   out after 160 ms and goes back 300 ms after the pointer left.
 - A click opens the player, resting on it does too. Opened by resting, it closes when the pointer leaves.
 - The input region is the body of the shape. The soft ends belong to the program below. Files cannot be dropped there.
 - It comes over the edge without swinging too far, or what lies behind would show between the two.
-- While there is music, Smooth also hears of moves of the window in front, as with *hide when covered* (`wins::follow_moves`).
+- While there is music that gives way, Smooth also hears of moves of the window in front, as with *hide when covered* (`wins::follow_moves`).
 - The line shows no wave, so nothing listens to the sound for it. All other waves share one listener.
 
 ### Lyrics
@@ -280,7 +305,7 @@ The parser accepts any bytes without panicking.
 
 ## Batteries of devices
 
-`platform/peripherals.rs` listens only while the bar is out and its island is on. Windows tells when a paired Bluetooth device connects or
+`platform/peripherals.rs` listens only while its island shows something. Windows tells when a paired Bluetooth device connects or
 its level changes (`net::watch_devices`), and only then the levels are read again. Some drivers may change a level without saying so,
 so while there is one, it is also read every ten minutes. With no device and no BatteryHub there is no timer at all.
 
@@ -383,9 +408,10 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `menu-system`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`, `pill-timer`, `update`, `updating`,
-  `music`, `music-island`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
+- `smooth --render <view> out.png [light] [top] [pl|ru] [scale=1.5] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
+  `month`, `notes`, `menu-system`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
+  `bar-details`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-islands`, `pill-timer`, `update`, `updating`,
+  `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…
   Wallpaper Engine with wallpapers that do not exist: `wallpapers`, `wallpapers-odd` (without previews, long titles), `wallpapers-search`, `wallpapers-nothing`,
   `wallpapers-empty`, `wallpapers-closed`, `wallpapers-starting`, `wallpapers-elevated`, `wallpapers-windows`, `wallpapers-missing`. `screen=1366x768` is a lower screen.
