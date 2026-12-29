@@ -1247,7 +1247,7 @@ mod tests {
         let test = move || unsafe {
             enter(there);
             let told = host();
-            let (small, huge) = (icon(32), icon(1024));
+            let (small, huge) = (icon(32), icon(1025));
             let send = |uid, i: HICON| {
                 let mut b = wire(ADD, uid, NIF_ICON.0, "");
                 b[8 + 20..][..4].copy_from_slice(&(i.0 as u32).to_le_bytes());

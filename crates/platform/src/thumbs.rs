@@ -21,8 +21,10 @@ pub const MOST: usize = 7;
 const HEAD: usize = 4;
 const TIP: usize = 260;
 const EACH: usize = 16 + TIP * 2 + 4;
-/// No program needs a larger icon for a button of 16 units, nor for the notification area or a badge. A side of it, in pixels.
-const LARGEST: i32 = 256;
+/// Nothing is drawn larger than that here, neither on a button nor in the notification area or as a badge. A side of it, in pixels.
+const KEPT: u32 = 256;
+/// Some programs hand over the large picture they have. More than that is not even looked at.
+const LARGEST: i32 = 1024;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Button {
@@ -180,10 +182,13 @@ fn apply(all: &mut Rows, m: u32, window: isize, pid: u32, told: &[Told], image: 
     true
 }
 
-/// The icon belongs to its program, which takes it away again as soon as it has its answer. One that is huge is left out.
+/// The icon belongs to its program, which takes it away again as soon as it has its answer. A large one is made smaller,
+/// and one that is huge left out.
 pub(crate) fn picture(icon: isize) -> Option<Pixels> {
     let icon = HICON(icon as _);
-    (!icon.is_invalid() && fits(icon)).then(|| image::from_hicon(icon)).flatten()
+    let p = (!icon.is_invalid() && fits(icon)).then(|| image::from_hicon(icon)).flatten()?;
+    let side = p.w.max(p.h);
+    Some(if side > KEPT { p.shrink(p.w * KEPT / side, p.h * KEPT / side) } else { p })
 }
 fn fits(icon: HICON) -> bool {
     unsafe {
@@ -367,9 +372,11 @@ pub mod tests {
         assert_eq!((p.w, p.h, &p.bgra[..4]), (16, 16, &[10, 20, 30, 255][..]));
         unsafe { DestroyIcon(small).unwrap() };
         assert_eq!(picture(small.0 as isize), None);
-        for (side, there) in [(LARGEST, true), (LARGEST + 1, false), (1024, false)] {
+        for (side, kept) in [(256, Some(256)), (257, Some(256)), (512, Some(256)), (LARGEST, Some(256)), (LARGEST + 1, None)] {
             let i = icon(side);
-            assert_eq!(picture(i.0 as isize).is_some(), there, "{side}");
+            let p = picture(i.0 as isize);
+            assert_eq!(p.as_ref().map(|p| (p.w, p.h)), kept.map(|k| (k, k)), "{side}");
+            assert!(p.is_none_or(|p| p.bgra.len() == 256 * 256 * 4 && p.bgra.ends_with(&[10, 20, 30, 255])));
             unsafe { DestroyIcon(i).unwrap() };
         }
         for none in [0, 1, -1, 0x7FFF_FFFF] {
