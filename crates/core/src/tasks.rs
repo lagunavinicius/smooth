@@ -60,6 +60,46 @@ pub fn by_use(windows: &[isize], recent: &[isize]) -> Vec<isize> {
     out
 }
 
+/// How far the first press of Alt+Tab goes from the window that was used last. That one is in use, unless it is the `desktop`,
+/// as after “Show desktop”: then it is the one to go back to.
+pub fn first_step(desktop: bool, back: bool) -> isize {
+    match () {
+        _ if back => -1,
+        _ if desktop => 0,
+        _ => 1,
+    }
+}
+
+/// Leave out of Alt+Tab what is not open any more. Returns which one is chosen now: the same as before, or the one after it if
+/// that is gone.
+pub fn still_open(list: &mut Vec<isize>, chosen: usize, open: impl Fn(isize) -> bool) -> usize {
+    let before = list.iter().take(chosen).filter(|w| open(**w)).count();
+    list.retain(|w| open(*w));
+    before.min(list.len().saturating_sub(1))
+}
+
+/// What stands for a window in the previews of the bar and in Alt+Tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Likeness {
+    /// What it looks like, or did before it was minimised. Windows draws that, in the shape of the window, so nothing is
+    /// painted behind it: it would show as an edge.
+    Picture,
+    /// The cover of what it plays.
+    Cover,
+    /// The icon of its app, on a tile.
+    Icon,
+}
+impl Likeness {
+    /// `refused`: Windows was asked and has no picture of it. `cover`: there is one of the song it plays.
+    pub fn of(minimized: bool, refused: bool, cover: bool) -> Likeness {
+        match () {
+            _ if minimized && cover => Likeness::Cover,
+            _ if refused => Likeness::Icon,
+            _ => Likeness::Picture,
+        }
+    }
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -257,6 +297,38 @@ mod tests {
             used(&mut recent, h);
         }
         assert_eq!(recent, [1, 2]);
+    }
+    #[test]
+    fn from_the_desktop_alt_tab_goes_to_the_window_used_last() {
+        assert_eq!((first_step(false, false), first_step(true, false)), (1, 0));
+        assert_eq!((first_step(false, true), first_step(true, true)), (-1, -1), "backwards the last one is the first in any case");
+    }
+    #[test]
+    fn what_closes_during_alt_tab_leaves_no_empty_place() {
+        let after = |chosen, gone: &[isize]| {
+            let mut list = vec![1, 2, 3, 4];
+            let chosen = still_open(&mut list, chosen, |w| !gone.contains(&w));
+            (list.get(chosen).copied(), list.len())
+        };
+        assert_eq!(after(2, &[]), (Some(3), 4));
+        assert_eq!(after(2, &[1]), (Some(3), 3), "still the same one");
+        assert_eq!(after(2, &[4]), (Some(3), 3));
+        assert_eq!(after(2, &[3]), (Some(4), 3), "the next one has moved up");
+        assert_eq!(after(3, &[4]), (Some(3), 3));
+        assert_eq!(after(1, &[1, 2, 3, 4]), (None, 0));
+    }
+    #[test]
+    fn a_window_without_a_picture_has_its_icon() {
+        let (open, minimized) = (false, true);
+        assert_eq!(Likeness::of(open, false, false), Likeness::Picture);
+        assert_eq!(Likeness::of(minimized, false, false), Likeness::Picture, "Windows keeps the last one");
+        assert_eq!(Likeness::of(open, true, false), Likeness::Icon);
+        assert_eq!(Likeness::of(minimized, true, false), Likeness::Icon, "it was never open");
+        // A player that is out of the way shows its song, one in sight itself.
+        assert_eq!(Likeness::of(minimized, false, true), Likeness::Cover);
+        assert_eq!(Likeness::of(minimized, true, true), Likeness::Cover);
+        assert_eq!(Likeness::of(open, false, true), Likeness::Picture);
+        assert_eq!(Likeness::of(open, true, true), Likeness::Icon);
     }
     #[test]
     fn apps_that_were_opened() {

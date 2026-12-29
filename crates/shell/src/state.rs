@@ -415,6 +415,8 @@ pub struct State {
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
+    /// Windows on show of which Windows has no picture.
+    pub refused: HashSet<isize>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
@@ -516,6 +518,7 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
+            refused: Default::default(),
             agents: None,
             tasks: vec![],
             order: vec![],

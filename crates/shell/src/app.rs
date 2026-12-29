@@ -468,6 +468,13 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
+        let refused = self.screens.iter().flat_map(|s| s.refused().iter().copied()).collect();
+        if self.st.refused != refused {
+            // Windows was asked after the places were painted, so those without a picture need another look at once.
+            self.st.refused = refused;
+            self.dirty |= topic::ICONS;
+            return Some(now);
+        }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
@@ -1528,6 +1535,11 @@ impl App {
         if st.prompt != prompt {
             st.prompt = prompt;
             self.dirty |= topic::PILL;
+        }
+        if st.switch.iter().any(|h| !owner.contains_key(h)) {
+            st.selected = smooth_core::tasks::still_open(&mut st.switch, st.selected, |h| owner.contains_key(&h));
+            self.switch_all.retain(|h| owner.contains_key(h));
+            self.dirty |= topic::VIEW;
         }
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.recent.retain(|h| wins::exists(*h));

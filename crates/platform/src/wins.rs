@@ -168,6 +168,10 @@ pub fn icon(h: isize) -> Option<Pixels> {
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
+/// Is it the desktop that is in front?
+pub fn at_desktop() -> bool {
+    matches!(class(hwnd(foreground())).as_str(), "Progman" | "WorkerW")
+}
 /// Does the program in front show a menu? `known` are the windows on the taskbar, which are none.
 pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
     let h = foreground();
