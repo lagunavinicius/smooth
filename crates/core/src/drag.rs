@@ -116,10 +116,8 @@ impl<S: Copy + PartialEq> Drag<S> {
             (to, At::Row(slot(want)), (None, None), grip)
         };
         let off = (to.x - want.x, to.y - want.y);
-        let leap = self.now.as_ref().map_or((0.0, 0.0), |(held, before, was)| {
-            // One of the row may go where a free one may not.
-            let other = matches!(held.at, At::Free(_)) != matches!(at, At::Free(_));
-            let one = |now: Option<f32>, before: Option<f32>, d: f32| if now == before && !other { 0.0 } else { d };
+        let leap = self.now.as_ref().map_or((0.0, 0.0), |(_, before, was)| {
+            let one = |now: Option<f32>, before: Option<f32>, d: f32| if now == before { 0.0 } else { d };
             (one(grip.0, before.0, off.0 - was.0), one(grip.1, before.1, off.1 - was.1))
         });
         let held = Held { rect: to, at, lines, leap };

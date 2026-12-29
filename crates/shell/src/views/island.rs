@@ -660,6 +660,7 @@ pub mod tests {
         for mut st in cases() {
             for &i in Island::ALL.iter().filter(|i| st.cfg.bar.has(**i)).collect::<Vec<_>>() {
                 let all = rests(&st.cfg.bar, i);
+                assert_eq!(all.iter().any(|r| r.0 == Some(Rest::Detail)), st.cfg.bar.can_shrink(i) && st.cfg.bar.hangs(i).is_some(), "{i:?}");
                 for how in [None, Some(Rest::Full), Some(Rest::Summary), Some(Rest::Detail)] {
                     match how {
                         Some(h) => st.cfg.bar.rest.insert(i, h),

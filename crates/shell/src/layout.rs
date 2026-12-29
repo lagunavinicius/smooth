@@ -1558,6 +1558,28 @@ mod tests {
         (at, whole(st, sh, ctx, i))
     }
     #[test]
+    fn taking_an_island_changes_nothing_yet_and_the_music_has_one_way_home() {
+        let sh = shared();
+        for (edge, i) in Edge::ALL.iter().flat_map(|e| [Island::Music, Island::Cpu, Island::Pill].map(|i| (*e, i))) {
+            let (ctx, mut st) = screen(1920.0, 1080.0);
+            st.cfg.bar.edge = edge;
+            let spot = Place { anchor: Anchor::Right, x: 0.0, y: 0.0 };
+            for places in [vec![], vec![(Island::Cpu, spot)], vec![(i, spot)]] {
+                st.cfg.bar.places = places.into_iter().collect();
+                let was = st.cfg.clone();
+                let ground = Ground::new(&mut st, &sh, ctx, i);
+                assert!(st.cfg == was, "{i:?} {edge:?}");
+                // Where the bar is at the upper edge the pill has the music.
+                assert_eq!(ground.around().docks.len(), (i != Island::Music || edge != Edge::Top) as usize, "{i:?} {edge:?}");
+            }
+        }
+        // Until it comes loose the music goes along its edge, and never off it.
+        let (ctx, st) = screen(1920.0, 1080.0);
+        let r = whole(&st, &sh, ctx, Island::Music);
+        let to = held(&st, ctx, Island::Music, r, r.offset(20.0, 15.0));
+        assert_eq!((to.x, to.y), (r.x + 20.0, r.y));
+    }
+    #[test]
     fn it_stands_where_it_was_held() {
         let sh = shared();
         for i in ALONE.into_iter().chain([Island::Music]) {

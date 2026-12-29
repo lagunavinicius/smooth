@@ -684,6 +684,7 @@ mod tests {
         let at = smooth_core::place::Place { anchor: smooth_core::place::Anchor::Left, x: 0.0, y: 0.0 };
         st.cfg.bar.places = [Island::Pill, Island::Music, Island::Github].map(|i| (i, at)).into();
         st.cfg.bar.rest.insert(Island::Pill, smooth_core::stand::Rest::Full);
+        st.cfg.bar.order.reverse();
         let v = items(&st, HERE, &Menu::Gather);
         // A second click where the first one was hits only the question.
         assert!(matches!(v[0].as_ref().unwrap().act, Act::None));
