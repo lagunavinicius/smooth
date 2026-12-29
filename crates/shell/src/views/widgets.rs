@@ -38,6 +38,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, if st.engine.installed() { super::engine::HEIGHT } else { 460.0 }.min(max)),
+            Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -68,6 +69,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             return;
         }
+        What::Widget(Island::Tray) => return super::quick::tray_panel(ui),
         What::Widget(i) => *i,
         _ => return,
     };
@@ -174,9 +176,8 @@ fn more_apps(ui: &mut Ui) {
         let mut line = a.cut_top(86.0);
         for t in row {
             let r = line.cut_left(84.0).inset(2.0, 2.0);
-            let name = st.app_name(&t.id);
-            let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
-            s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+            let AppButton { name, act, menu, .. } = button(st, t);
+            ui.spot(r, &name, 14.0, act).alt = menu;
             let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
             ui.picture(&IconRef::App(t.id.clone()), icon);
             if let Some(b) = st.badge(t) {

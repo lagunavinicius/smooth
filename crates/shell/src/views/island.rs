@@ -2,8 +2,10 @@
 //! right-click, so the two cannot offer different things.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::config::{AppsOn, AtRest, Bar, Config, DateShows, Desks, DiskShows, Edge, Island, MusicColor, Percentage, Shows, StartButton, Status, Symbol, Zone};
-use smooth_core::i18n::tr;
+use smooth_core::config::{
+    AppsOn, AtRest, Bar, Config, DateShows, Desks, DiskShows, Edge, Island, Marks, MotionStyle, MusicColor, Percentage, Previews, Several, Shows, StartButton, Status, Symbol, Wheel, Zone,
+};
+use smooth_core::i18n::{percent, tr};
 use smooth_core::stand::{has_summary, Rest};
 use smooth_core::tasks::Aside;
 use std::rc::Rc;
@@ -34,6 +36,7 @@ pub enum Row {
     },
     /// `value` from 0 to 1, and what that is in words.
     Slide {
+        part: Option<Part>,
         title: &'static str,
         value: f32,
         shown: String,
@@ -101,7 +104,7 @@ pub fn rests(i: Island) -> Vec<(Option<Rest>, &'static str)> {
 pub fn state(bar: &Bar, i: Island) -> &'static str {
     match i {
         _ if !bar.has(i) => tr("Off"),
-        Island::Tray if bar.tray_pins.is_empty() => tr("No icon is pinned"),
+        Island::Tray if !bar.has_tray() => tr("No icon is pinned"),
         _ => rests(i).into_iter().find(|r| r.0 == bar.rest_of(i)).map_or("", |r| r.1),
     }
 }
@@ -299,21 +302,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
                 let items = items.map(|(label, on)| (label.to_string(), bar.apps_on == on, set(move |c| c.bar.apps_on = on)));
                 v.push(Row::Pick { part: Part::OpenApps, sub: tr("On the bar of each screen").into(), items: items.into() });
             }
-            v.push(switch(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true));
-            let value = (bar.icon_size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN);
-            v.push(Row::Slide { title: tr("App icon size"), value, shown: format!("{} px", bar.icon_size as u32), slide: Slide::IconSize });
-            v.push(switch(tr("Magnify icons"), "", bar.magnify, |c| c.bar.magnify ^= true));
-            v.push(switch(tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true));
-            // Not every one of them has room in the menu of the island.
-            let mut wears = |title: &str, sub, on, f: fn(&mut Config)| v.push(Row::Switch { part: Some(Part::Symbols), title: title.into(), sub, on, act: set(f) });
-            wears(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), bar.jumps, |c| c.bar.jumps ^= true);
-            wears(tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), bar.badges, |c| c.bar.badges ^= true);
-            v.push(switch(tr("Peek at windows"), tr("Shows a window whole while pointing at its preview"), bar.peek, |c| c.bar.peek ^= true));
-            v.extend(bar.hidden_apps.iter().map(|id| {
-                let gone = id.clone();
-                let act = set(move |c| c.bar.hidden_apps.retain(|x| *x != gone));
-                Row::Do { part: Some(Part::Hidden), title: st.app_name(id), sub: tr("Hidden from the bar"), label: tr("Show again"), act }
-            }));
+            v.extend(apps(st));
             v.extend(left_out(st));
         }
         Island::Disk if bar.has(i) => {
@@ -323,8 +312,14 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         }
         // Whoever pins one sees the island come, so this is there without it too.
         Island::Tray => {
-            let sub = if bar.tray_pins.is_empty() { tr("There is nothing to see of this island until an icon is pinned") } else { "" };
+            let sub = if !bar.has_tray() { tr("There is nothing to see of this island until an icon is pinned") } else { "" };
             v.push(Row::Do { part: None, title: tr("Pin icons").into(), sub, label: tr("Choose"), act: Act::Open(What::Quick(Quick::Tray)) });
+            v.push(switch(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), bar.tray_arrow, |c| {
+                c.bar.tray_arrow ^= true;
+                if c.bar.tray_arrow {
+                    c.bar.show(Island::Tray, true);
+                }
+            }));
         }
         Island::Desktops if bar.has(i) => {
             let items = [(tr("Dots"), Desks::Dots), (tr("Numbers"), Desks::Numbers)];
@@ -350,6 +345,58 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
     }
     v
+}
+
+/// How the open and pinned apps look and what they do. A menu has room for a few lines of it only, so most is behind one.
+fn apps(st: &State) -> Vec<Row> {
+    let bar = &st.cfg.bar;
+    let one = |p: Part, title: &str, sub, on, f: fn(&mut Config)| Row::Switch { part: Some(p), title: title.into(), sub, on, act: set(f) };
+    let several = |label: &str, to| (label.to_string(), bar.several == to, set(move |c| c.bar.several = to));
+    let items = vec![several(tr("Next one"), Several::Next), several(tr("Show all"), Several::Show), several(tr("An icon each"), Several::Apart)];
+    let mut v = vec![Row::Pick { part: Part::Several, sub: String::new(), items }];
+    let apart = bar.several == Several::Apart;
+    if apart {
+        v.push(one(Part::Several, tr("Titles next to the icons"), tr("While there is room for them"), bar.titles, |c| c.bar.titles ^= true));
+    }
+    let wheel = |label: &str, to| (label.to_string(), bar.wheel == to, set(move |c| c.bar.wheel = to));
+    v.push(Row::Pick { part: Part::Wheel, sub: String::new(), items: vec![wheel(tr("Off"), Wheel::Nothing), wheel(tr("Its windows"), Wheel::Windows), wheel(tr("Volume"), Wheel::Volume)] });
+    v.push(switch(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true));
+    if !apart {
+        let look = |label: &str, to| (label.to_string(), bar.previews == to, set(move |c| c.bar.previews = to));
+        let items = vec![look(tr("Always"), Previews::Always), look(tr("Several windows"), Previews::Several), look(tr("Off"), Previews::Never)];
+        v.push(Row::Pick { part: Part::Previews, sub: tr("While pointing at an app").into(), items });
+    }
+    v.push(one(Part::Previews, tr("Peek at windows"), tr("Shows a window while pointing at its preview, and the desktop at its button"), bar.peek, |c| c.bar.peek ^= true));
+    let value = bar.recent as f32 / Bar::RECENT_MAX as f32;
+    v.push(Row::Slide { part: Some(Part::Symbols), title: tr("Recently used apps"), value, shown: bar.recent.to_string(), slide: Slide::Recent });
+    v.push(one(Part::Symbols, tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true));
+    v.push(one(Part::Symbols, tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), bar.jumps, |c| c.bar.jumps ^= true));
+    v.push(one(Part::Symbols, tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), bar.badges, |c| c.bar.badges ^= true));
+    v.extend(bar.hidden_apps.iter().map(|id| {
+        let gone = id.clone();
+        let act = set(move |c| c.bar.hidden_apps.retain(|x| *x != gone));
+        Row::Do { part: Some(Part::Hidden), title: st.app_name(id), sub: tr("Hidden from the bar"), label: tr("Show again"), act }
+    }));
+    v.push(Row::Head(part_name(Part::Icons)));
+    let value = (bar.icon_size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN);
+    v.push(Row::Slide { part: Some(Part::Icons), title: tr("App icon size"), value, shown: format!("{} px", bar.icon_size as u32), slide: Slide::IconSize });
+    v.push(one(Part::Icons, tr("Magnify icons"), "", bar.magnify, |c| c.bar.magnify ^= true));
+    if bar.magnify {
+        let value = (bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
+        v.push(Row::Slide { part: Some(Part::Icons), title: tr("How much they grow"), value, shown: percent((bar.growth * 100.0).round() as u8), slide: Slide::Growth });
+    }
+    if st.cfg.look.style == MotionStyle::Springy {
+        v.push(one(Part::Icons, tr("Let icons hop"), tr("On a click, while an app starts and when it wants attention"), bar.hop, |c| c.bar.hop ^= true));
+    }
+    v.push(one(Part::Icons, tr("Round off square icons"), "", bar.round_icons, |c| c.bar.round_icons ^= true));
+    let mark = |label: &str, to| (label.to_string(), bar.marks == to, set(move |c| c.bar.marks = to));
+    v.push(Row::Pick { part: Part::Marks, sub: String::new(), items: vec![mark(tr("Dots"), Marks::Dots), mark(tr("Lines"), Marks::Lines), mark(tr("Off"), Marks::None)] });
+    v
+}
+
+/// Behind which other choices one stands in the menu, where there is no room for it.
+pub fn within(p: Part) -> Option<Part> {
+    (p == Part::Marks).then_some(Part::Icons)
 }
 
 /// What the button of Start looks like. It stands on the island of the apps, and is a matter of Start as well.
@@ -384,6 +431,11 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Disk => tr("On the disk island"),
         Part::Desktops => tr("On the desktops island"),
         Part::OpenApps => tr("Open apps"),
+        Part::Several => tr("Several windows of an app"),
+        Part::Wheel => tr("Scrolling over an app"),
+        Part::Previews => tr("Window previews"),
+        Part::Icons => tr("Icons of the apps"),
+        Part::Marks => tr("Marks under open apps"),
         Part::Hidden => tr("Hidden from the bar"),
         Part::Always => tr("Always show"),
     }
@@ -402,6 +454,9 @@ pub mod tests {
             let bar = &mut st.cfg.bar;
             (bar.edge, bar.all_screens, bar.hidden_apps) = (edge, true, vec!["a".into(), "b".into()]);
             Island::ALL.iter().for_each(|i| bar.show(*i, on));
+            if edge == Edge::Top {
+                bar.several = Several::Apart;
+            }
             // One of them is open, one is not, and one was never chosen.
             bar.always_show = vec!["c".into(), "d".into()];
             st.left_out = vec![("d".into(), Aside::Asked), ("e".into(), Aside::ClickThrough)];
@@ -482,10 +537,18 @@ pub mod tests {
         let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
         let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 37] = [
+        let old: [(&str, Get); 45] = [
             ("start button", |c| format!("{:?}", c.bar.start_button)),
             ("menus of the apps", |c| format!("{}", c.bar.jumps)),
             ("badges", |c| format!("{}", c.bar.badges)),
+            ("several windows", |c| format!("{:?}", c.bar.several)),
+            ("titles", |c| format!("{}", c.bar.titles)),
+            ("wheel over an app", |c| format!("{:?}", c.bar.wheel)),
+            ("previews", |c| format!("{:?}", c.bar.previews)),
+            ("marks", |c| format!("{:?}", c.bar.marks)),
+            ("hop", |c| format!("{}", c.bar.hop)),
+            ("round icons", |c| format!("{}", c.bar.round_icons)),
+            ("arrow of the tray", |c| format!("{}", c.bar.tray_arrow)),
             ("new songs", |c| format!("{}", c.home.new_songs)),
             ("colour of the music", |c| format!("{:?}", c.bar.music_color)),
             ("music at the top", |c| format!("{}", c.bar.music_top)),
@@ -525,7 +588,9 @@ pub mod tests {
             assert!(made.iter().any(|(st, c)| get(c) != get(&st.cfg)), "{name}");
         }
         let all = &all[0].1;
-        assert!(all.iter().any(|r| matches!(r, Row::Slide { slide: Slide::IconSize, .. })));
+        for s in [Slide::IconSize, Slide::Growth, Slide::Recent] {
+            assert!(all.iter().any(|r| matches!(r, Row::Slide { slide, .. } if *slide == s)));
+        }
         assert!(all.iter().any(|r| matches!(r, Row::Do { act: Act::Open(What::Quick(Quick::Tray)), .. })));
     }
 }

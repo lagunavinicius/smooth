@@ -303,7 +303,7 @@ impl List<'_, '_, '_> {
                 self.select(island::part_name(part), &sub, label, widest, Menu::Part(i, part));
             }
             Row::Pick { part, sub, items } => self.choose(island::part_name(part), &sub, &items),
-            Row::Slide { title, value, shown, slide } => self.amount(title, &shown, value, slide),
+            Row::Slide { title, value, shown, slide, .. } => self.amount(title, &shown, value, slide),
             Row::Do { title, sub, label, act, .. } => self.button(&title, sub, label, act),
             Row::Lead { page: to, sub } => {
                 let (glyph, title) = page(to);
@@ -551,7 +551,7 @@ fn islands(l: &mut List) {
             return;
         }
         l.section(tr("On the bar of this screen"));
-        for i in bar.islands().chain(bar.music_apart().then_some(Island::Music)).filter(|i| *i != Island::Pill && (*i != Island::Tray || !bar.tray_pins.is_empty())) {
+        for i in bar.islands().chain(bar.music_apart().then_some(Island::Music)).filter(|i| *i != Island::Pill && (*i != Island::Tray || bar.has_tray())) {
             let (on, key) = (bar.is_on(i, &key), key.clone());
             let act = Act::Set(Rc::new(move |c: &mut Config| {
                 c.bar.on_screen(&key, |s| {

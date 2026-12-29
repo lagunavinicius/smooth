@@ -55,8 +55,6 @@ fn tile(k: f32) -> f32 {
 const PUSHED: f32 = 0.3;
 /// How wide the edge is that a list can be dragged by.
 const GRIP: f32 = 8.0;
-/// How much an icon grows right under the pointer. It stays within the bar.
-pub const GROWTH: f32 = 1.12;
 /// How far from the pointer an icon still grows. While one is pointed at in the middle, those beside it keep their size.
 const REACH: f32 = 40.0;
 const _: () = assert!(REACH <= views::bar::SLOT);
@@ -815,7 +813,7 @@ impl Page {
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, REACH * k, GROWTH)?;
+                            cx.lens.attach(&holder.cast()?, REACH * k, cx.st.cfg.bar.grows())?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {

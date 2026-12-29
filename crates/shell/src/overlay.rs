@@ -10,7 +10,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Solid, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Bar, Corner, Edge, Island, StartAt, SwitcherAt};
+use smooth_core::config::{Backing, Bar, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Placed;
 use smooth_core::stand::{self, Follows, Rest, Run, Stand};
 use smooth_core::{rect, Rect};
@@ -715,8 +715,8 @@ impl Overlay {
             (&self.row, &self.runs) != (&row.rest, &row.runs) && row.rest.iter().any(|p| st.cfg.bar.rest_of(p.kind) == Some(Rest::Summary) || st.cfg.bar.hides(p.kind) && st.cfg.bar.floats(p.kind));
         (self.row, self.runs) = (row.rest, row.runs);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
-        if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
-            if let Some(x) = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray)).map(|s| s.rect.x) {
+        if let Some(what @ What::Quick(Quick::Tray | Quick::Main)) = panel.as_ref().map(|p| &p.what) {
+            if let Some(x) = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == *what).map(|s| s.rect.x) {
                 layout::hold(st, self.ctx, &mut places, Island::Status, x, |i| self.looks.of(st, i).small());
             }
         }
@@ -1274,6 +1274,30 @@ impl Overlay {
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx.on(&surface.what), surface))
+    }
+    /// Where a tray icon goes that is let go at this point. `pinned`: it was taken from the bar.
+    pub fn tray_drop(&self, st: &State, (x, y): (f32, f32), key: &str, pinned: bool) -> TrayDrop {
+        // Open panels are not the bar, even where they lie on it.
+        let panels = [&self.menu, &self.sheet, &self.pop].into_iter().flatten().chain(self.bar.iter().map(|b| &b.1).filter(|s| !matches!(s.what, What::Island(_) | What::Brief(_) | What::Line(_))));
+        if let Some(s) = panels.into_iter().find(|s| s.rect.contains(x, y)) {
+            let over = s.page.out.spots.iter().find(|p| p.drag.is_some() && p.r.inset(-2.0, -2.0).offset(s.rect.x, s.rect.y).contains(x, y));
+            return over.and_then(|p| p.drag.clone()).map_or(TrayDrop::Keep, TrayDrop::Among);
+        }
+        // The music hangs at the other edge.
+        let islands = self.bar.iter().filter(|b| b.0 != Island::Music && self.stand(b.0) == Stand::Out && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect);
+        let Some(all) = islands.reduce(|a, r| rect(a.x.min(r.x), a.y.min(r.y), a.right().max(r.right()) - a.x.min(r.x), a.bottom().max(r.bottom()) - a.y.min(r.y))) else { return TrayDrop::Keep };
+        if !all.inset(-12.0, -12.0).contains(x, y) {
+            return if pinned { TrayDrop::Out } else { TrayDrop::Keep };
+        }
+        let others: Vec<&String> = st.cfg.bar.tray_pins.iter().filter(|k| *k != key && st.tray.iter().any(|t| t.available() && t.pin_key == **k)).collect();
+        // Without pins there is no place of their own yet, so the whole bar takes it.
+        if others.is_empty() {
+            return if pinned { TrayDrop::Keep } else { TrayDrop::Pin(None) };
+        }
+        let Some(tray) = self.surface(Slot::Bar(Island::Tray)).filter(|s| s.rect.inset(-14.0, -14.0).contains(x, y)) else { return TrayDrop::Keep };
+        // The gap for the one on the pointer does not count.
+        let centres = tray.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref()?, p.r.cx() + tray.rect.x))).filter(|p| p.0 != key);
+        TrayDrop::Pin(centres.filter(|p| p.1 > x).map(|p| p.0.clone()).next())
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {

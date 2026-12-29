@@ -141,11 +141,11 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let n = st.tasks_on(ctx.monitor).len();
     let owner = grown.map(|(i, _)| i);
+    let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - margin * 2.0 - others);
+        let (least, room) = (10.0 + bar::SLOT, ctx.w - margin * 2.0 - others - titles);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -765,6 +765,18 @@ mod tests {
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
         assert!(width > 42.0 && width <= ctx.w * 0.2);
+        // The arrow has the rest: what has no room and what is not pinned, but nothing that is hidden.
+        st.cfg.bar.tray_arrow = true;
+        st.cfg.bar.toggle_tray_pin("app:chat:2");
+        let others = bar::other_tray(&st, ctx);
+        assert!(!others.contains(&0) && others.contains(&1) && others.contains(&29));
+        st.cfg.bar.tray_pins.clear();
+        assert_eq!(bar::other_tray(&st, ctx).len(), 30);
+        assert!(bar::size(&st, &sh, ctx, Island::Tray).0 > 0.0);
+        for i in 1..=30 {
+            st.cfg.bar.toggle_tray_hidden(&format!("app:chat:{i}"));
+        }
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
     }
 
     #[test]
@@ -993,6 +1005,21 @@ mod tests {
         let (r, by) = aside(ctx, (880.0, 620.0), (5000.0, -5000.0));
         assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
         assert_eq!(aside(ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
+    }
+    #[test]
+    fn titles_stand_next_to_the_icons_while_there_is_room() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        (st.cfg.bar.several, st.cfg.bar.titles) = (smooth_core::config::Several::Apart, true);
+        let mut wide = |n: isize, on| {
+            st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=n).collect(), pinned: true }];
+            st.cfg.bar.titles = on;
+            let all = islands(&st, &sh, &mut ctx, None);
+            (all.iter().find(|i| i.0 == Island::Apps).unwrap().1.w, ctx.apps)
+        };
+        assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (390.0, 3));
+        assert!(wide(9, true).0 > wide(9, false).0 + 300.0, "narrower ones");
+        assert_eq!(wide(16, true), wide(16, false), "too many to read any");
     }
     #[test]
     fn knows_when_there_are_more_apps() {

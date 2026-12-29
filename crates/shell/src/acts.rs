@@ -6,7 +6,7 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
-use smooth_core::config::{Tool, Tools};
+use smooth_core::config::{Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -157,12 +157,22 @@ impl App {
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
 
+            Act::App(id) if at.slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
+                let w = What::Windows(id);
+                // Those that pointing has brought stay with the first click.
+                if self.is_open(&w, at.monitor) && !self.soft {
+                    self.close(true)
+                } else {
+                    self.open(w, Some(at.monitor), Some(at.from))
+                }
+            }
             Act::App(id) => self.app(&id, at.monitor),
             Act::Playing(id) => {
                 let own: Vec<(isize, &str)> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| (w.hwnd, w.title.as_str())).collect();
                 let song = self.st.track.as_ref().map_or("", |t| &t.title);
                 self.bring(&id, smooth_core::tasks::playing(song, &own, self.st.active));
             }
+            Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -177,9 +187,14 @@ impl App {
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.pins = Some(v));
+                let profile = self.st.profile(&id).cloned();
+                self.set(|c| {
+                    c.bar.pins = Some(v);
+                    c.bar.hidden_apps.retain(|h| *h != id);
+                    c.bar.profiles.extend(profile.map(|p| (id, p)));
+                });
             }
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
@@ -224,7 +239,13 @@ impl App {
                     jobs::uninstall(&self.link, a);
                 }
             }
-            Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::HideApp(id) => {
+                let profile = self.st.profile(&id).cloned();
+                self.set(|c| {
+                    c.bar.hidden_apps.push(id.clone());
+                    c.bar.profiles.extend(profile.map(|p| (id, p)));
+                });
+            }
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -719,17 +740,21 @@ impl App {
         }
     }
 
-    fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
+    pub fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
+        if w.is_empty() {
+            return self.launch(id.to_string(), false);
+        }
+        self.turn_to(id, &w);
+    }
+    /// The same for some windows, front to back, and the picture they share.
+    fn turn_to(&mut self, id: &str, w: &[isize]) {
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| wins::minimized(w[i]));
-        let Some(first) = w.first().copied() else {
-            return self.launch(id.to_string(), false);
-        };
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
                 self.close(false);
@@ -745,14 +770,19 @@ impl App {
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                wins::activate(w[0]);
             }
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
-        let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
+        let of = |mine: &dyn Fn(&str) -> bool| self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| mine(o))).map(|w| w.hwnd).collect::<Vec<_>>();
+        let mut all = of(&|o| o == id);
+        if all.is_empty() {
+            // A browser does not say which of its profiles it was.
+            all = of(&|o| smooth_core::tasks::is_profile(o, id));
+        }
         self.bring(id, smooth_core::tasks::to_show(&all, self.st.active));
     }
     fn bring(&mut self, id: &str, window: Option<isize>) {
@@ -760,15 +790,21 @@ impl App {
             return self.launch(id.to_string(), false);
         };
         self.close(false);
-        self.poke(id, Poke::Hop(STEP));
+        self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
         wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let profile = self.st.profile(&id).cloned();
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            if let Some(p) = profile {
+                let (program, args) = p.start();
+                util::run(&program, &args, admin);
+            } else {
+                apps::launch(&id, admin);
+            }
         });
     }
     /// Files were dropped on an app: it opens them.
@@ -777,9 +813,11 @@ impl App {
         self.close(false);
         self.starts(&id);
         let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
-        let (link, name) = (self.link.clone(), self.st.app_name(&id));
+        let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
         util::thread("open", move || {
-            if !apps::open_files(&id, &exe, &files) {
+            let opened =
+                if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &smooth_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&id, &exe, &files) };
+            if !opened {
                 link.send(crate::jobs::Msg::NotOpened(name));
             }
         });

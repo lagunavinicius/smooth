@@ -109,6 +109,23 @@ Not released yet. This is what is in so far; more is on its way.
 - Alt+Tab can show only the windows of the screen you are on, choose windows only by click, and open at the bar instead of in the middle.
   All off by default, under Settings → Apps and windows.
 - Alt and the key above Tab can go through the windows of the app in front. Off by default, under Settings → Shortcuts.
+- Apps on the bar show their badges, such as the number of unread messages, and how far they are with a copy or a download. Can be switched
+  off under Settings → Apps and windows.
+- Drop files on an app to open them with it. Drop a program or a shortcut between the apps to pin it there. Files held over the button for
+  the desktop bring the desktop out.
+- Choose what a click on an app with several windows does: go to the next one, as before, or show all of them. Or give every window an icon
+  of its own, if you like with its title.
+- Every open profile of a browser has an icon of its own, with its picture, and can be pinned.
+- Shift and a click on an app opens a new window.
+- The wheel over an app can go through its windows, or change how loud that app is (off).
+- With "Peek at windows" switched on, pointing at the button for the desktop shows the desktop.
+- Choose which apps show their windows while you point at them: all, only those with several windows, or none.
+- The apps you used last can stay at the end of the bar, up to five of them (off).
+- Under open apps there can be lines instead of dots, or nothing at all.
+- Choose how much the icons grow under the pointer, and whether they hop. Square icons, as many games have them, can be rounded off (off).
+- Drag the icons of programs in the background from quick settings onto the bar, put them in the order you like, and drag them off again.
+- Icons in the background that you never need can be hidden, under Settings → Islands → "Tray icons".
+- A small arrow on the bar can open the other icons in the background, instead of quick settings (Settings → Islands, off).
 
 ### Better
 
@@ -174,6 +191,9 @@ Not released yet. This is what is in so far; more is on its way.
 - A click beside Alt+Tab closes it without switching.
 - Alt+Tab opens a little faster.
 - Windows on all desktops are on the bar and in Alt+Tab when Windows is set that way.
+- The settings for the icons of the apps have a group of their own.
+- Scrolling over an icon in the background goes to its program, some of which change the volume that way, and no longer to the volume of
+  Windows.
 
 ### Fixed
 
@@ -237,6 +257,8 @@ Not released yet. This is what is in so far; more is on its way.
 - After minimising a window, Alt+Tab goes back to it first.
 - Win+← and Win+→ also move windows while a game keeps other shortcuts from working.
 - A second click on the button that opened Start or a panel closes it, also when the panel has grown over that button.
+- An app that is hidden from the bar shows again when you pin it from Start or the search.
+- File Explorer can be pinned and started also where Windows leaves it out of its list of apps.
 
 ## 0.6.0
 

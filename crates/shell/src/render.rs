@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Finish, Island, Layout, MusicColor, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Finish, Island, Layout, MusicColor, Several, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
@@ -150,6 +150,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "bar-no-start" => {
             st.cfg.bar.start_button = StartButton::Hidden;
+            return Some(vec![]);
+        }
+        "bar-apart" | "bar-titles" => {
+            (st.cfg.bar.several, st.cfg.bar.titles) = (Several::Apart, name == "bar-titles");
+            return Some(vec![]);
+        }
+        "bar-lines" => {
+            st.cfg.bar.marks = smooth_core::config::Marks::Lines;
+            st.tasks.iter_mut().filter(|t| t.windows.is_empty()).for_each(|t| t.pinned = true);
+            let lately: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
+            st.tasks.extend(smooth_core::tasks::recent(&st.tasks, lately.iter().map(String::as_str), 2));
             return Some(vec![]);
         }
         "bar-progress" => {
@@ -416,7 +427,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.quick.percent = true;
             What::Quick(Quick::Main)
         }
-        "tray-quick" | "tray-pins" | "tray-bar" => {
+        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -445,6 +456,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
                     st.code = None;
                     return Some(vec![]);
+                }
+                "tray-arrow" => {
+                    st.cfg.bar.tray_arrow = true;
+                    What::Widget(Island::Tray)
                 }
                 "tray-quick" => What::Quick(Quick::Main),
                 _ => What::Quick(Quick::Tray),
@@ -520,6 +535,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-music" => What::Menu(Menu::Island(Island::Music)),
         "menu-colour" => What::Menu(Menu::Part(Island::Music, Part::Colour)),
         "menu-hidden" => What::Menu(Menu::Part(Island::Apps, Part::Hidden)),
+        "menu-island-apps" => What::Menu(Menu::Island(Island::Apps)),
+        "menu-icons" => What::Menu(Menu::Part(Island::Apps, Part::Icons)),
         "menu-island" => What::Menu(Menu::Island(Island::Status)),
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),
@@ -645,6 +662,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         st.keys = Some(Keys { monitor: 1, width: 0.0, hold: true });
                     }
                     "volume" => st.volume_until = Some(soon),
+                    "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
                     "keyboard" => st.keyboard_until = Some(soon),
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
                     "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),
@@ -1334,6 +1352,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.left_out = vec![("MSEdge".into(), Aside::ClickThrough), ("Notes".into(), Aside::Asked)];
     st.active = 21;
+    st.opened = st.wins.iter().map(|w| w.hwnd).collect();
     st.attention.insert(61);
     // A red dot, the plainest badge there is.
     let round: Vec<u8> = (0..1024i32).flat_map(|i| if (i % 32 * 2 - 31).pow(2) + (i / 32 * 2 - 31).pow(2) < 900 { [60, 60, 230, 255] } else { [0; 4] }).collect();
@@ -1379,6 +1398,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
+        stepped: None,
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: u128, name: &str, kind, connected, battery| os::net::Bluetooth { name: name.into(), connected, battery, kind, container: n, audio: n < 4 };

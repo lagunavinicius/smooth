@@ -77,6 +77,9 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         Part::Place => Some(g::SCREEN),
         Part::OpenApps => Some(g::WINDOW),
         Part::StartButton => Some(g::APPS),
+        Part::Several => Some(g::COPY),
+        Part::Wheel => Some(g::MOUSE),
+        Part::Previews => Some(g::SEE),
         Part::Colour => Some(g::BRUSH),
         Part::Battery => Some(g::BATTERY[8]),
         Part::Date | Part::Click => Some(g::CALENDAR),
@@ -89,11 +92,12 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         let new = match row {
             Row::There { title, on, off, act, .. } => vec![if on { Item::new(g::HIDE, off, act) } else { Item::new(g::ADD, title, act) }],
             // All of them are behind one line.
-            Row::Do { part: Some(p), .. } | Row::Switch { part: Some(p), .. } => {
+            Row::Do { part: Some(p), .. } | Row::Switch { part: Some(p), .. } | Row::Slide { part: Some(p), .. } => {
                 let glyph = match p {
                     Part::Always => g::WINDOW,
                     Part::Symbols if i == Island::Apps => g::INFO,
                     Part::Symbols => g::CLOCK,
+                    Part::Icons => g::PICTURE,
                     Part::Music | Part::Players => g::MUSIC,
                     _ => g::HIDE,
                 };
@@ -102,6 +106,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
                 new.then(|| Item::new(glyph, island::part_name(p), Act::Open(What::Menu(Menu::Part(i, p))))).into_iter().collect()
             }
             Row::Switch { title, on, act, .. } => vec![toggle(on, &title, act)],
+            Row::Pick { part, .. } if island::within(part).is_some() => vec![],
             Row::Pick { part, .. } => match behind(part) {
                 Some(glyph) => {
                     opened.push(part);
@@ -109,7 +114,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
                 }
                 None => std::iter::once(Item::new(HEAD, island::part_name(part), Act::None)).chain(choices(st, i, part).into_iter().flatten()).collect(),
             },
-            Row::Slide { title, value, slide, .. } => vec![Item { slide: Some(value), ..Item::new(g::SHRINK, title, Act::Slide(slide)) }],
+            Row::Slide { title, value, slide, .. } => vec![slider(title, value, slide)],
             Row::Do { title, act, .. } => vec![Item::new(g::PIN, &title, act)],
             Row::Lead { .. } | Row::Write { .. } | Row::Note(_) | Row::Head(_) => vec![],
         };
@@ -122,6 +127,12 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
 fn choices(st: &State, i: Island, part: Part) -> Vec<Option<Item>> {
     let mut v: Vec<Option<Item>> = vec![];
     let mut picked = false;
+    // What more than one thing is about has a name above it.
+    let head = |v: &mut Vec<Option<Item>>| {
+        if v.is_empty() {
+            v.push(Some(Item::new(HEAD, island::part_name(part), Act::None)));
+        }
+    };
     for row in island::rows(st, i) {
         match row {
             Row::Pick { part: p, items, .. } if p == part => {
@@ -135,19 +146,28 @@ fn choices(st: &State, i: Island, part: Part) -> Vec<Option<Item>> {
                 v.push(Some(Item { detail: label.into(), ..Item::new(NONE, &title, act) }));
             }
             Row::Switch { part: Some(p), title, on, act, .. } if p == part => {
-                if v.is_empty() {
-                    v.push(Some(Item::new(HEAD, island::part_name(part), Act::None)));
-                }
+                head(&mut v);
                 // What can be on or off does not belong to those of which one is on.
                 if std::mem::take(&mut picked) {
                     v.push(None);
                 }
                 v.push(Some(Item { detail: island::part_name(part).into(), ..toggle(on, &title, act) }));
             }
+            Row::Slide { part: Some(p), title, value, slide, .. } if p == part => {
+                head(&mut v);
+                v.push(Some(slider(title, value, slide)));
+            }
+            Row::Pick { part: p, .. } if island::within(p) == Some(part) => {
+                head(&mut v);
+                v.push(Some(Item::new(NONE, island::part_name(p), Act::Open(What::Menu(Menu::Part(i, p))))));
+            }
             _ => {}
         }
     }
     v
+}
+fn slider(title: &str, value: f32, slide: Slide) -> Item {
+    Item { slide: Some(value), ..Item::new(g::SHRINK, title, Act::Slide(slide)) }
 }
 fn toggle(on: bool, label: &str, act: Act) -> Item {
     Item { role: Role::Toggle(on), ..Item::new(if on { g::CHECK } else { NONE }, label, act) }
@@ -200,6 +220,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 }
                 // Last, where Windows has it.
                 v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
+            }
+            v
+        }
+        Menu::One(id, window) => {
+            let mut v = items(st, ctx, &Menu::App(id.clone()));
+            if st.windows_on(id, ctx.monitor).len() > 1 {
+                v.push(i(g::CLOSE, tr("Close window"), Act::CloseWindow(*window)));
             }
             v
         }
@@ -341,7 +368,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
-            let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];
+            let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::HIDE, tr("Hide this icon"), super::quick::toggle_hidden(key.clone()))];
             if let Some(pid) = pid {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }
@@ -502,14 +529,18 @@ mod tests {
                 let page = island::rows(&st, island);
                 let mut menu: Vec<Item> = items(&st, HERE, &Menu::Island(island)).into_iter().flatten().collect();
                 assert!(menu.iter().any(|i| matches!(i.act, Act::Open(What::Settings(p)) if p == Page::of(island))), "{island:?}");
-                let slides = |v: &[Item]| v.iter().filter(|i| i.slide.is_some() && matches!(i.act, Act::Slide(_))).count();
-                assert_eq!(slides(&menu), page.iter().filter(|r| matches!(r, Row::Slide { .. })).count());
-                let parts: Vec<Menu> = menu.iter().filter_map(|i| if let Act::Open(What::Menu(m @ Menu::Part(..))) = &i.act { Some(m.clone()) } else { None }).collect();
-                for m in parts {
-                    let v: Vec<Item> = items(&st, HERE, &m).into_iter().flatten().collect();
-                    assert!(!v.is_empty(), "{m:?}");
-                    menu.extend(v);
+                // Those that open lead on to others.
+                let mut at = 0;
+                while at < menu.len() {
+                    if let Act::Open(What::Menu(m @ Menu::Part(..))) = &menu[at].act {
+                        let v: Vec<Item> = items(&st, HERE, m).into_iter().flatten().collect();
+                        assert!(!v.is_empty(), "{m:?}");
+                        menu.extend(v);
+                    }
+                    at += 1;
                 }
+                let slides = menu.iter().filter(|i| i.slide.is_some() && matches!(i.act, Act::Slide(_))).count();
+                assert_eq!(slides, page.iter().filter(|r| matches!(r, Row::Slide { .. })).count());
                 let (page, menu) = (after(&st.cfg, acts(&page).into_iter()), after(&st.cfg, menu.iter().map(|i| &i.act)));
                 assert!(page.len() == menu.len() && page.iter().all(|c| menu.contains(c)), "{island:?}: {} on the page, {} in the menu", page.len(), menu.len());
             }

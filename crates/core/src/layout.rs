@@ -141,6 +141,14 @@ pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
     i
 }
 
+/// `now` is a new order for some of `all`: they share the places they had, and those that are new come last.
+pub fn reorder(all: &[String], now: &[String]) -> Vec<String> {
+    let mut next = now.iter();
+    let mut out: Vec<String> = all.iter().filter_map(|k| if now.contains(k) { next.next() } else { Some(k) }).cloned().collect();
+    out.extend(next.cloned());
+    out
+}
+
 pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
     if from != to && from < v.len() && to < v.len() {
         let x = v.remove(from);
@@ -216,6 +224,13 @@ mod tests {
         assert_eq!(above_keyboard(screen, (0, 1920, 2880, 2700)), 1920);
         assert_eq!(above_keyboard(screen, (2880, 1100, 5760, 1920)), 1920);
         assert_eq!(above_keyboard((-1920, -200, 0, 880), (-1920, 500, 0, 880)), 700);
+    }
+    #[test]
+    fn who_is_away_keeps_the_place() {
+        let s = |v: &str| v.chars().map(String::from).collect::<Vec<_>>();
+        assert_eq!(reorder(&s("axbyc"), &s("cab")), s("cxayb"));
+        assert_eq!(reorder(&s("ax"), &s("nam")), s("nxam"));
+        assert_eq!(reorder(&[], &s("ab")), s("ab"));
     }
     #[test]
     fn the_drawing_window_is_no_larger_than_the_bar_at_rest() {

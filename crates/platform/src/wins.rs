@@ -2,6 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
 use crate::Post;
+use smooth_core::config::Profile;
 use smooth_core::layout::land;
 use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
@@ -147,6 +148,19 @@ fn window_aumid(h: HWND) -> Option<String> {
         let v = s.GetValue(&PKEY_AppUserModel_ID).ok()?;
         let t = v.to_string();
         (!t.is_empty()).then_some(t)
+    }
+}
+/// What a window of the browser `app` says about its profile: it tells the taskbar how to start its like again.
+pub fn profile(h: isize, app: &str) -> Option<Profile> {
+    unsafe {
+        let s: IPropertyStore = SHGetPropertyStoreForWindow(hwnd(h)).ok()?;
+        let get = |k: &PROPERTYKEY| s.GetValue(k).map(|v| v.to_string()).unwrap_or_default();
+        let (name, command) = (get(&PKEY_AppUserModel_RelaunchDisplayNameResource), get(&PKEY_AppUserModel_RelaunchCommand));
+        let icon = get(&PKEY_AppUserModel_RelaunchIconResource);
+        let icon = Some(smooth_core::tasks::icon_file(&icon)).filter(|f| f.ends_with(".ico") && std::path::Path::new(f).is_file());
+        // A name can also be a reference to a text in some file.
+        let whole = !command.is_empty() && !name.is_empty() && !name.starts_with('@');
+        whole.then(|| Profile { app: app.into(), name, icon: icon.unwrap_or_default().into(), command })
     }
 }
 fn process_aumid(pid: u32) -> Option<String> {
@@ -419,7 +433,7 @@ fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
 /// Show one window as it is and the others as glass, without touching any of them. `target`: the
-/// window, and ours that stays above it; `None` ends it. Windows gives this away only by its number.
+/// window, or 0 for the desktop, and ours that stays above it; `None` ends it. Windows gives this away only by its number.
 pub fn peek(target: Option<(isize, isize)>) -> bool {
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     type Preview = unsafe extern "system" fn(BOOL, HWND, HWND, u32, *const RECT) -> HRESULT;
@@ -428,7 +442,7 @@ pub fn peek(target: Option<(isize, isize)>) -> bool {
         // DwmpActivateLivePreview
         let Some(entry) = GetModuleHandleW(w!("dwmapi.dll")).ok().and_then(|m| GetProcAddress(m, PCSTR(113 as _))) else { return false };
         let preview = std::mem::transmute::<unsafe extern "system" fn() -> isize, Preview>(entry);
-        preview(target.is_some().into(), hwnd(window), hwnd(above), 3, std::ptr::null()).is_ok()
+        preview(target.is_some().into(), hwnd(window), hwnd(above), if window == 0 { 1 } else { 3 }, std::ptr::null()).is_ok()
     }
 }
 

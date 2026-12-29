@@ -27,7 +27,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c) = (ui.st, ui.ctx, ui.c);
-    button(ui, i);
+    whole_button(ui, i);
     let sh = ui.p.shared();
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: high(st, i) }, st, ctx, i);
 }
@@ -47,7 +47,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 12.5, 600, c.text);
         }
-        Island::Apps => match st.tasks_on(ctx.monitor).into_iter().find(|t| st.alert(t)) {
+        Island::Apps => match st.apps_on(ctx.monitor).into_iter().find(|t| st.alert(t)) {
             Some(t) => {
                 let id = t.id.clone();
                 f.add(18.0, |ui, r| ui.picture(&IconRef::App(id), r.center(18.0, 18.0)));
@@ -55,7 +55,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.0, c.warn));
             }
             None => {
-                let open = st.tasks_on(ctx.monitor).iter().filter(|t| !t.windows.is_empty()).count();
+                let open = st.apps_on(ctx.monitor).iter().filter(|t| !t.windows.is_empty()).count();
                 glyph(f, g::APPS, c.dim);
                 f.sized(&open.to_string(), "8", 12.0, 600, c.text);
             }

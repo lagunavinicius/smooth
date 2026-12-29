@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
-use smooth_core::tasks::Shortcut;
+use smooth_core::tasks::{Shortcut, EXPLORER};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -193,6 +193,15 @@ pub fn installed() -> Vec<App> {
             _ => Remove::No,
         };
     }
+    with_explorer(v)
+}
+/// Windows can leave Explorer out of its list, and then a pin of it had neither a picture nor anything to start.
+/// A list with nothing in it could not be read, and stays empty, as pins are only held against one that could.
+fn with_explorer(mut v: Vec<App>) -> Vec<App> {
+    if !v.is_empty() && !v.iter().any(|a| a.id.eq_ignore_ascii_case(EXPLORER)) {
+        let target = crate::util::explorer();
+        v.push(App { id: EXPLORER.into(), name: crate::wins::describe(&target), target, ..Default::default() });
+    }
     v
 }
 fn removable(full: String) -> Remove {
@@ -308,7 +317,8 @@ fn item(id: &str) -> Result<IShellItem> {
     unsafe {
         let direct = id.contains(":\\") || id.starts_with("\\\\") || id.starts_with("::");
         let p = if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") };
-        SHCreateItemFromParsingName(&HSTRING::from(p), None)
+        let listed = SHCreateItemFromParsingName(&HSTRING::from(p), None);
+        listed.or_else(|e| if id == EXPLORER { SHCreateItemFromParsingName(&HSTRING::from(crate::util::explorer()), None) } else { Err(e) })
     }
 }
 
@@ -530,12 +540,12 @@ pub fn launch(id: &str, admin: bool) -> bool {
         }
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
-    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
+    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin) || id == EXPLORER && crate::util::run(&crate::util::explorer(), "", admin)
 }
 
 /// Whether files can be handed to it. A game of Steam is a link, and Explorer shows files but opens none itself.
 pub fn opens_files(id: &str) -> bool {
-    !id.starts_with("steam:") && id != smooth_core::tasks::EXPLORER
+    !id.starts_with("steam:") && id != EXPLORER
 }
 /// Open files with an app. `exe` is what its windows belong to, for an app that Windows has no entry for.
 pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
@@ -936,6 +946,14 @@ mod tests {
         assert_eq!(unplated(names[..3].iter().copied(), "Logo", 64, false), None);
         let scaled = ["logo.scale-100_altform-unplated.png", "logo.scale-200_altform-unplated.png", "logo.scale-400_altform-unplated.png"];
         assert_eq!(unplated(scaled.into_iter(), "Logo", 64, false), Some(scaled[1]));
+    }
+    #[test]
+    fn explorer_is_there_also_when_windows_does_not_list_it() {
+        let v = with_explorer(with_explorer(vec![App::default()]));
+        assert!(v.len() == 2 && v[1].id == EXPLORER && Path::new(&v[1].target).is_file());
+        assert!(with_explorer(vec![]).is_empty());
+        let listed = App { id: EXPLORER.to_lowercase(), ..Default::default() };
+        assert_eq!(with_explorer(vec![listed.clone()]), [listed]);
     }
     #[test]
     fn programs_with_and_without_an_icon() {

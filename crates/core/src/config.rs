@@ -26,6 +26,22 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
+    /// An app with several windows: a click goes to the next one, shows all to choose from, or each has its own icon.
+    Several { Next, Show, Apart }
+);
+choice!(
+    /// Which apps show their windows while somebody points at them.
+    Previews { Always, Several, Never }
+);
+choice!(
+    /// What is under the icon of an open app. Without marks there is still one when the app wants attention.
+    Marks { Dots, Lines, None }
+);
+choice!(
+    /// What the wheel does over an app of the bar: nothing, go through its windows, or change how loud it is.
+    Wheel { Nothing, Windows, Volume }
+);
+choice!(
     /// Where on the bar an island is: in the row in the middle of the screen, or in one of those at its ends.
     Zone { Middle, Left, Right }
 );
@@ -452,12 +468,26 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    /// How many times its size an icon has under the pointer.
+    pub growth: f32,
+    /// Icons hop on a click, while an app starts and when it wants attention.
+    pub hop: bool,
+    /// Icons that are full squares, such as those of many games, get round corners.
+    pub round_icons: bool,
     pub middle_click_closes: bool,
+    pub several: Several,
+    pub wheel: Wheel,
+    pub marks: Marks,
+    /// So many apps that were used lately stay at the end.
+    pub recent: u8,
+    /// Their titles next to the icons, when each window has its own.
+    pub titles: bool,
     pub labels: bool,
     /// The menu of an app has what the app offers there: recent folders, things to do.
     pub jumps: bool,
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
+    pub previews: Previews,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub disk: DiskShows,
@@ -469,11 +499,19 @@ pub struct Bar {
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
     pub icons: BTreeMap<String, String>,
+    /// The profiles of browsers among the pins and `hidden_apps`, for when they have no window to ask.
+    pub profiles: BTreeMap<String, Profile>,
     /// Start follows the bar until its first edit.
     pub start_button: StartButton,
     pub start_pins: Option<crate::start::StartPins>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// The others the way somebody has put them. New ones come last.
+    pub tray_order: Vec<String>,
+    /// Those that nobody wants to see.
+    pub tray_hidden: Vec<String>,
+    /// An arrow next to the pinned ones opens the others, instead of the quick settings.
+    pub tray_arrow: bool,
 }
 
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
@@ -613,12 +651,16 @@ impl Bar {
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
-        if !self.tray_pins.is_empty() {
+        if self.has_tray() {
             self.place_tray();
         }
         for s in self.screens.values_mut() {
             s.without.clear();
         }
+    }
+    /// Whether there is something for the island of the tray.
+    pub fn has_tray(&self) -> bool {
+        self.tray_arrow || !self.tray_pins.is_empty()
     }
     /// The island for what is pinned starts next to the clock, wherever that is.
     fn place_tray(&mut self) {
@@ -632,7 +674,28 @@ impl Bar {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
         } else {
-            self.tray_pins.push(key.to_owned());
+            self.drop_tray(key, &TrayDrop::Pin(None));
+        }
+    }
+    pub fn toggle_tray_hidden(&mut self, key: &str) {
+        if self.tray_hidden.iter().any(|k| k == key) {
+            self.tray_hidden.retain(|k| k != key);
+        } else {
+            self.tray_pins.retain(|k| k != key);
+            self.tray_hidden.push(key.to_owned());
+        }
+    }
+    /// What letting go of a dragged tray icon does to the pins. The order in the panels is up to `tray_order`.
+    pub fn drop_tray(&mut self, key: &str, to: &TrayDrop) {
+        match to {
+            TrayDrop::Keep | TrayDrop::Among(_) => return,
+            TrayDrop::Pin(Some(before)) if before == key => return,
+            _ => self.tray_pins.retain(|k| k != key),
+        }
+        if let TrayDrop::Pin(before) = to {
+            let at = before.as_ref().and_then(|b| self.tray_pins.iter().position(|k| k == b)).unwrap_or(self.tray_pins.len());
+            self.tray_pins.insert(at, key.to_owned());
+            self.tray_hidden.retain(|k| k != key);
             self.place_tray();
         }
     }
@@ -755,8 +818,46 @@ impl Bar {
             s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
+        let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
+        self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
+        self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { Bar::GROWTH };
+        self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+    }
+}
+
+/// Where a tray icon on the pointer would go.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum TrayDrop {
+    /// Letting go changes nothing.
+    #[default]
+    Keep,
+    /// Onto the bar, before that pin or last.
+    Pin(Option<String>),
+    /// Off the bar.
+    Out,
+    /// In a panel, to the place of that one.
+    Among(String),
+}
+
+/// A browser as one of its profiles, in the words of the windows of that profile.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    /// The browser.
+    pub app: String,
+    pub name: String,
+    /// The file of its icon, if it has one.
+    pub icon: String,
+    /// The command line that opens a window of this profile.
+    pub command: String,
+}
+
+impl Profile {
+    /// The program that opens it, and what to tell it.
+    pub fn start(&self) -> (String, String) {
+        crate::removal::split(&self.command, |p| Path::new(p).is_file())
     }
 }
 
@@ -764,6 +865,16 @@ impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const GROWTH_MIN: f32 = 1.1;
+    /// Quiet at first: it only says which one is meant.
+    const GROWTH: f32 = 1.12;
+    pub const GROWTH_MAX: f32 = 1.8;
+    pub const RECENT_MAX: u8 = 5;
+
+    /// How far an icon really grows: big ones have less room before they lie on their neighbours.
+    pub fn grows(&self) -> f32 {
+        self.growth.min(47.0 / self.icon_size)
+    }
 }
 
 /// What the island with the clock shows.
@@ -1055,10 +1166,19 @@ impl Default for Bar {
             backing: Backing::Off,
             icon_size: 26.0,
             magnify: true,
+            growth: Bar::GROWTH,
+            hop: true,
+            round_icons: false,
             middle_click_closes: false,
+            several: Several::Next,
+            wheel: Wheel::Nothing,
+            marks: Marks::Dots,
+            recent: 0,
+            titles: false,
             labels: true,
             jumps: true,
             badges: true,
+            previews: Previews::Always,
             peek: false,
             disk: DiskShows::Free,
             desktops: Desks::Dots,
@@ -1068,8 +1188,12 @@ impl Default for Bar {
             always_show: vec![],
             icons: BTreeMap::new(),
             start_button: StartButton::Smooth,
+            profiles: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            tray_order: vec![],
+            tray_hidden: vec![],
+            tray_arrow: false,
         }
     }
 }
@@ -1442,12 +1566,15 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         c.bar.always_show.push("chat".into());
+        c.bar.profiles.insert("a".into(), Profile { name: "Work".into(), command: "\"C:\\b.exe\" --profile=2".into(), ..Default::default() });
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.show(Island::ShowDesktop, true);
         c.bar.put(Island::Cpu, Some(Zone::Left));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.pins = Some(vec![]);
+        assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.profiles.is_empty(), "nobody needs it any more");
     }
 
     #[test]
@@ -1564,7 +1691,34 @@ mod tests {
         (c.pill.at_rest, c.pill.words) = (AtRest::Words, "Back at two".into());
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
-
+    #[test]
+    fn tray_icons_stay_where_they_are_dropped() {
+        let mut b = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]").bar;
+        let before = |k: &str| TrayDrop::Pin(Some(k.into()));
+        b.drop_tray("a", &TrayDrop::Pin(None));
+        assert!(b.tray_pins == ["a"] && b.zone(Island::Tray).is_some());
+        b.drop_tray("b", &before("a"));
+        b.drop_tray("c", &before("a"));
+        b.drop_tray("a", &before("b"));
+        assert_eq!(b.tray_pins, ["a", "b", "c"], "a pin moves");
+        for nothing in [TrayDrop::Keep, before("c"), TrayDrop::Among("a".into())] {
+            b.drop_tray("c", &nothing);
+        }
+        b.drop_tray("x", &TrayDrop::Out);
+        assert_eq!(b.tray_pins, ["a", "b", "c"]);
+        b.drop_tray("a", &TrayDrop::Out);
+        assert_eq!(b.tray_pins, ["b", "c"]);
+    }
+    #[test]
+    fn a_tray_icon_is_pinned_or_hidden() {
+        let mut b = Config::default().bar;
+        b.toggle_tray_pin("a");
+        b.toggle_tray_pin("b");
+        b.toggle_tray_hidden("a");
+        assert!(b.tray_pins == ["b"] && b.tray_hidden == ["a"]);
+        b.toggle_tray_pin("a");
+        assert!(b.tray_pins == ["b", "a"] && b.tray_hidden.is_empty(), "whoever pins it wants to see it");
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
