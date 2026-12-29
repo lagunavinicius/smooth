@@ -104,6 +104,11 @@ impl Lyrics {
     pub fn asked(&mut self, id: Id) {
         self.put(id, Entry::Asked);
     }
+    /// Words that are there without anybody having been asked, for pictures and tests.
+    pub fn made_up(&mut self, id: Id, lines: Vec<Line>) {
+        let song = Song { duration: id.duration, lines, plain: vec![], instrumental: false };
+        self.put(id, Entry::Known(Some(Rc::new(song))));
+    }
     /// Keep the answer for the song it was about, which need not be the one that is playing by now. One nobody waits for
     /// any more, because the switch is off since, is thrown away. Returns whether it was kept.
     pub fn answered(&mut self, id: Id, answer: Result<Option<Song>, ()>, now: Instant) -> bool {
@@ -124,10 +129,10 @@ pub fn beside(was: bool, words: &Words) -> bool {
         Words::None => false,
     }
 }
-/// How long until another word or line begins. What comes after the `end` of the song is never reached: the clock of the
+/// How long until another line begins, or with `word` another word of it. What comes after the `end` of the song is never reached: the clock of the
 /// player stops there.
-pub fn next_in(lines: &[Line], t: f64, end: f64) -> Option<Duration> {
-    let next = match lyrics::sung_at(lines, t) {
+pub fn next_in(lines: &[Line], t: f64, end: f64, word: bool) -> Option<Duration> {
+    let next = match lyrics::sung_at(lines, t).filter(|_| word) {
         Some(s) => s.next_at,
         None => lyrics::next_at(lines, t),
     }?;
@@ -227,12 +232,14 @@ mod tests {
     #[test]
     fn wakes_for_the_next_word() {
         let mut lines = lyrics::parse("[00:10.00]one two\n[00:20.00]three");
-        let ms = |l: &[Line], t| next_in(l, t, 200.0).map(|d| d.as_millis());
+        let ms = |l: &[Line], t| next_in(l, t, 200.0, true).map(|d| d.as_millis());
         // Before the first line, in the middle of one, at the very moment, and after the last.
         assert_eq!([0.0, 12.5, 20.0, 50.0].map(|t| ms(&lines, t)), [Some(10_005), Some(7_505), None, None]);
         lines[0].words = [(10.0, 0..4), (13.0, 4..7)].map(|(at, text)| lyrics::Word { at, until: None, text }).to_vec();
         assert_eq!([9.0, 10.0, 13.0].map(|t| ms(&lines, t)), [Some(1_005), Some(3_005), Some(7_005)]);
         // Words of a recording that goes on a little longer.
-        assert_eq!((next_in(&lines, 19.0, 19.0), next_in(&lines, 19.0, 20.0)), (None, None));
+        assert_eq!((next_in(&lines, 19.0, 19.0, true), next_in(&lines, 19.0, 20.0, true)), (None, None));
+        // Where only lines are shown, the words in them wake nobody.
+        assert_eq!(next_in(&lines, 10.0, 200.0, false).map(|d| d.as_millis()), Some(10_005));
     }
 }

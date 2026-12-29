@@ -1,7 +1,7 @@
 //! Fetching documents, and new versions of the program.
 use std::ffi::c_void;
 use windows::core::*;
-use windows::Win32::Foundation::{E_BOUNDS, E_INVALIDARG};
+use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, E_INVALIDARG};
 use windows::Win32::Networking::WinHttp::*;
 
 struct Handle(*mut c_void);
@@ -25,7 +25,11 @@ impl Drop for Handle {
 const LIMIT: usize = 8 << 20;
 
 pub fn get(url: &str) -> Result<String> {
-    fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+    get_up_to(url, LIMIT)
+}
+/// The same for what may be longer.
+pub fn get_up_to(url: &str, limit: usize) -> Result<String> {
+    fetch(url, limit, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
@@ -35,25 +39,15 @@ fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
-/// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+/// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     let t = Talk::open("GET", &Address::read(url)?)?;
     t.send(&[], &[])?;
     let code = t.code()?;
     if code != 200 {
         return Err(Error::new(status(code), format!("HTTP {code}")));
     }
-    let mut out = vec![];
-    let mut b = [0u8; 16384];
-    loop {
-        let n = t.read(&mut b)?;
-        if n == 0 || out.len() > limit {
-            break;
-        }
-        out.extend_from_slice(&b[..n]);
-        so_far(out.len());
-    }
-    Ok(out)
+    t.body(limit, so_far)
 }
 
 /// A request to a service that wants to know who asks. It may carry what nobody else should see, so it has no `Debug`.
@@ -85,17 +79,7 @@ fn ask_at(to: &Address, r: &Request, limit: usize) -> Result<Answer> {
     t.set(WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_COOKIES)?;
     let headers: String = r.headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
     t.send(&headers.encode_utf16().collect::<Vec<_>>(), r.body.as_bytes())?;
-    let mut body = vec![];
-    let mut b = [0u8; 16384];
-    loop {
-        match t.read(&mut b)? {
-            0 => break,
-            n => body.extend_from_slice(&b[..n]),
-        }
-        if body.len() > limit {
-            return Err(E_BOUNDS.into());
-        }
-    }
+    let body = t.body(limit, |_| ())?;
     Ok(Answer { code: t.code()?, wait: t.wait(), body: String::from_utf8_lossy(&body).into_owned() })
 }
 
@@ -172,6 +156,22 @@ impl Talk {
         let mut n = 0;
         unsafe { WinHttpReadData(self.request.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)? };
         Ok(n as usize)
+    }
+    /// All of it.
+    fn body(&self, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+        let mut out = vec![];
+        let mut b = [0u8; 16384];
+        loop {
+            let n = self.read(&mut b)?;
+            if n == 0 {
+                return Ok(out);
+            }
+            if out.len() + n > limit {
+                return Err(ERROR_FILE_TOO_LARGE.into());
+            }
+            out.extend_from_slice(&b[..n]);
+            so_far(out.len());
+        }
     }
 }
 

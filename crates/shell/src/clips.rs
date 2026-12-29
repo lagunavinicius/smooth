@@ -16,10 +16,11 @@ use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::rect;
-use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
+use smooth_core::secrets::looks_secret;
+use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
 use smooth_platform::convert::{Failed, Why};
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, wins};
+use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -101,7 +102,31 @@ fn outcome(files: &[String], failed: &[Failed]) -> Option<(String, String)> {
     Some((tr("That did not work").into(), left.unwrap_or_default()))
 }
 
+/// What would stay forever: pictures whose list was lost, and files that were only half written.
+pub fn sweep(stash: &Stash) {
+    // Nothing at all on the list can also mean that it could not be read this time.
+    let names = (!stash.items.is_empty()).then(|| smooth_core::stash::names(&stash.items));
+    util::thread("sweep", move || {
+        smooth_core::store::tidy(&util::data_dir());
+        let Some(names) = names else { return };
+        for p in smooth_core::stash::strays(&file("stash"), &names, &file("stash.bad"), std::time::SystemTime::now()) {
+            for f in std::fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()) {
+                if f.extension().is_some_and(|e| e == "png" || e == "tmp") {
+                    let _ = std::fs::remove_file(f);
+                }
+            }
+            // A folder with anything else in it stays.
+            let _ = if p.is_dir() { std::fs::remove_dir(&p) } else { std::fs::remove_file(&p) };
+        }
+    });
+}
+
 impl App {
+    /// Is this text to be on the list?
+    fn remembers(&self, t: &str) -> bool {
+        let f = &self.st.cfg.feeds;
+        f.clipboard && !(f.skip_secrets && looks_secret(t))
+    }
     /// Something was copied somewhere.
     pub fn copied(&mut self, c: Copied) {
         // A code that was just offered is already there.
@@ -110,7 +135,7 @@ impl App {
                 return;
             }
         }
-        if !self.st.cfg.feeds.clipboard {
+        if !self.remembers(if let StashKind::Text(t) = &c.kind { t } else { "" }) {
             return;
         }
         let shot = c.picture.is_some_and(|p| p.shot);
@@ -129,6 +154,32 @@ impl App {
             self.sketch = Some(id);
         } else if let Some(p) = c.small.filter(|_| shot) {
             self.offer(id, p);
+        }
+    }
+    /// Pictures were dropped on the bar. If none of them could be read, the text that came along is better than nothing.
+    pub fn brought(&mut self, all: Vec<Copied>, text: Option<String>) {
+        if all.is_empty() {
+            if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
+                self.keep(StashKind::Text(t));
+            }
+        }
+        for c in all {
+            self.keep_as(c.kind, c.picture);
+        }
+    }
+    /// A download is complete: offer it, to be opened or dragged away.
+    pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
+        if !self.st.cfg.alerts.downloads || self.quiet() || !self.st.cfg.alerts.in_pill {
+            return;
+        }
+        // Only what is in the list can be dragged out of it.
+        if self.st.cfg.feeds.clipboard {
+            self.keep(StashKind::Files(vec![d.path.clone()]));
+        }
+        let name = std::path::Path::new(&d.path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.say(&name, &format!("{} · {}", tr("Downloaded"), crate::ui::bytes(d.bytes)));
+        if let Some(t) = &mut self.st.toast {
+            t.to = To::File(d.path);
         }
     }
     pub fn keep(&mut self, k: StashKind) {
@@ -163,6 +214,13 @@ impl App {
         self.unsaved.stash = true;
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
+    }
+    /// Let go of what is more or older than the settings allow. Not at once when the setting changes:
+    /// whoever slips on the way to another choice has a moment to put it right.
+    pub fn expire_clips(&mut self) {
+        if let Some(gone) = self.st.stash.tidy(util::now(), self.st.cfg.feeds.forget_days) {
+            self.forget_pictures(gone);
+        }
     }
     /// Large pictures come in one by one while somebody goes through the list.
     pub fn thin_out(&mut self) {
@@ -227,8 +285,15 @@ impl App {
         self.st.sort = s;
         self.first_clip();
     }
+    pub fn peek(&mut self) {
+        self.st.peek = !self.st.peek && !self.st.clips.is_empty();
+        // The list comes back where it was left.
+        self.reveal = true;
+        self.dirty |= topic::VIEW;
+    }
     /// Another list: begin at its top.
     pub fn first_clip(&mut self) {
+        self.st.peek = false;
         self.st.clips.clear();
         self.list_clips();
         self.st.selected = self.st.newest();
@@ -280,11 +345,14 @@ impl App {
                     VK_RETURN if ctrl => Act::StashCopy(id),
                     VK_RETURN => Act::Paste(id),
                     VK_P if ctrl => Act::StashPin(id),
+                    VK_SPACE if !ctrl && self.st.draft(Field::Clips).is_empty() => Act::Peek,
                     // These belong to the text of the search as long as they can do something there.
                     VK_C if ctrl && text.is_none_or(|t| t.selected().is_empty()) => Act::StashCopy(id),
                     VK_DELETE if text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => Act::StashDelete(id),
                     _ => return false,
                 };
+                // Not also a character for the search.
+                self.key_used = k == VK_SPACE;
                 self.act(act, self.keyboard());
                 return true;
             }
@@ -304,9 +372,12 @@ impl App {
             return true;
         }
         let clip = match k {
-            StashKind::Text(t) | StashKind::Code { code: t, .. } => Some(clipboard::Clip::Text(t.clone())),
-            StashKind::Files(f) => Some(f.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files),
-            StashKind::Image(p) => std::fs::read(p).ok().map(clipboard::Clip::Png),
+            StashKind::Code { code, .. } => return clipboard::write_secret(self.link_host(), code),
+            StashKind::Text(t) => Some(clipboard::Clip::Text(t.clone())),
+            StashKind::Files(f) => {
+                Some(f.iter().inspect(|f| vault::lend(f)).filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files)
+            }
+            StashKind::Image(p) => vault::read(p).ok().map(clipboard::Clip::Png),
         };
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),
@@ -322,6 +393,21 @@ impl App {
             self.keep(k);
             self.close(true);
             self.say(tr("Copied"), "");
+        }
+    }
+    /// Text was read from a picture.
+    pub fn words(&mut self, found: Result<String, String>) {
+        match found {
+            Ok(t) if t.is_empty() => self.say(tr("No text in this picture"), ""),
+            Ok(t) => {
+                if self.copy(&t) {
+                    self.say(tr("Text copied"), &t.split_whitespace().take(30).collect::<Vec<_>>().join(" "));
+                    if self.remembers(&t) {
+                        self.keep(StashKind::Text(t));
+                    }
+                }
+            }
+            Err(e) => self.say(tr("Windows could not read this picture"), &e),
         }
     }
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
@@ -452,6 +538,7 @@ impl App {
         self.close(false);
         self.drop_shot();
         util::thread("edit", move || {
+            vault::lend(&path);
             apps::draw_on(&path);
         });
     }
@@ -486,7 +573,7 @@ impl App {
                 None => {
                     let mut ui = Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w, h });
                     let c = ui.c;
-                    ui.p.fill(a, 13.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
+                    ui.plate(a, 13.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
                     let mut r = a.inset(7.0, 7.0);
                     clips::tile(&ui, &item, r.cut_left(30.0), 9.0);
                     r.cut_left(9.0);
@@ -592,5 +679,69 @@ mod tests {
         assert_eq!(outcome(&made("c.png"), &[f("a.png", Why::Stopped)]), s("c.png", "Ready in the stash"));
         // The thread did not even start.
         assert_eq!(outcome(&[], &[]), s("That did not work", ""));
+    }
+    #[test]
+    fn a_list_from_before_it_was_sealed_is_taken_over() {
+        // As the version before wrote it.
+        const OLD: &str = r#"{
+  "items": [
+    {
+      "id": 3,
+      "at": 1790000200,
+      "pinned": false,
+      "kind": {
+        "Image": "C:\\Users\\me\\AppData\\Local\\Smooth\\stash\\0123456789abcdef\\Screenshot 2026-10-01.png"
+      },
+      "picture": {
+        "w": 800,
+        "h": 600,
+        "bytes": 12345,
+        "shot": true
+      }
+    },
+    {
+      "id": 2,
+      "at": 1790000100,
+      "pinned": false,
+      "kind": {
+        "Files": [
+          "C:\\Trip\\Beach.jpg",
+          "C:\\Trip\\plan.pdf"
+        ]
+      }
+    },
+    {
+      "id": 1,
+      "at": 1790000000,
+      "pinned": true,
+      "kind": {
+        "Text": "Olá, “mundo”\nzwei"
+      }
+    }
+  ],
+  "next": 3
+}"#;
+        let file = std::env::temp_dir().join(format!("smooth-list-{}.json", std::process::id()));
+        std::fs::write(&file, OLD).unwrap();
+        let old: Stash = smooth_core::store::load_with(&file, vault::unseal);
+        let kinds: Vec<_> = old.items.iter().map(|i| (i.id, i.at, i.pinned, i.kind.clone(), i.picture)).collect();
+        let picture = r"C:\Users\me\AppData\Local\Smooth\stash\0123456789abcdef\Screenshot 2026-10-01.png";
+        assert_eq!(
+            kinds,
+            [
+                (3, 1_790_000_200, false, StashKind::Image(picture.into()), Some(Picture { w: 800, h: 600, bytes: 12_345, shot: true })),
+                (2, 1_790_000_100, false, StashKind::Files([r"C:\Trip\Beach.jpg", r"C:\Trip\plan.pdf"].map(String::from).into()), None),
+                (1, 1_790_000_000, true, StashKind::Text("Olá, “mundo”\nzwei".into()), None),
+            ]
+        );
+        // From the first time it is saved on it is sealed, and nothing is missing.
+        std::fs::write(&file, vault::seal(serde_json::to_vec(&old).unwrap())).unwrap();
+        assert!(!std::fs::read(&file).unwrap().windows(5).any(|w| w == b"mundo"));
+        let mut again: Stash = smooth_core::store::load_with(&file, vault::unseal);
+        assert_eq!(again.items, old.items);
+        again.push(StashKind::Text("next".into()), 1_790_000_300, None);
+        assert_eq!(again.items.iter().map(|i| i.id).max(), Some(4), "the numbers go on");
+        assert!(!file.with_extension("bad").exists());
+        let _ = std::fs::remove_file(file);
     }
 }

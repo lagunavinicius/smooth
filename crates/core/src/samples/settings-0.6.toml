@@ -1,0 +1,121 @@
+[general]
+language = "pt"
+name = "Ana"
+size = "small"
+replace_taskbar = false
+win_key = false
+alt_tab = false
+media_keys = false
+clips_key = false
+clock = "h24"
+week_starts_monday = false
+welcomed = true
+updates = false
+
+[look]
+theme = "light"
+glass = "wallpaper"
+tint = 0.5
+accent = "#3366cc"
+font = "Segoe UI"
+style = "calm"
+speed = "relaxed"
+marquee = false
+album_colour = false
+
+[bar]
+edge = "top"
+order = [
+    "memory",
+    "cpu",
+    "tray",
+    "status",
+    "pill",
+    "apps",
+    "disk",
+    "ai",
+    "github",
+    "screen-time",
+    "wallpaper",
+    "network",
+    "show-desktop",
+]
+all_screens = false
+apps_on = "own"
+floating_panels = true
+hide = "covered"
+reserve_space = false
+icon_size = 30.0
+magnify = false
+middle_click_closes = true
+labels = false
+disk = "activity"
+pins = [
+    "app:one",
+    "app:two",
+]
+hidden_apps = ["app:three"]
+start_pins = ["app:four"]
+tray_pins = [
+    "app:chat:1",
+    "app:cloud:2",
+]
+
+[bar.icons]
+"app:one" = "C:/Icons/one.png"
+
+[home]
+media = false
+timer = false
+stash = false
+todo = false
+notifications = false
+calendar = false
+focus_minutes = 40
+
+[weather]
+units = "fahrenheit"
+
+[weather.town]
+name = "Lisboa"
+region = "Portugal"
+lat = 38.7
+lon = -9.1
+
+[search]
+engine = "brave"
+files = false
+recent = false
+all_apps = false
+
+[alerts]
+do_not_disturb = true
+in_pill = false
+codes = false
+seconds = 9
+agents = "all"
+shots = false
+muted = ["Chat"]
+
+[games]
+step_aside = false
+exes = ["game.exe"]
+
+[feeds]
+github = "example"
+calendars = ["https://example.com/a.ics"]
+clipboard = false
+
+[ai]
+t3 = false
+claude = false
+codex = false
+sources = ["https://example.com/usage.json"]
+number = "week"
+count = "used"
+detail = "names"
+warn = false
+
+[ai.accounts]
+"claude:a" = "panel"
+"codex:b" = "hidden"

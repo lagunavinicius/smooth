@@ -113,6 +113,10 @@ impl Animated {
     pub fn set(&mut self, value: f32) {
         *self = Self { target: value, from: value, velocity: 0.0, instant: true, ..*self };
     }
+    /// Be there now, on the way at that speed.
+    pub fn catch(&mut self, now: Instant, value: f32, velocity: f32) {
+        *self = Self { from: value, velocity, target: value, start: now, instant: false, ..*self };
+    }
     /// Head for `target`, keeping position and velocity. Returns the starting velocity.
     pub fn go(&mut self, now: Instant, target: f32, spring: Option<Spring>) -> f32 {
         let Some(spring) = spring else {
@@ -199,7 +203,7 @@ pub enum Speed {
 pub struct Motion {
     pub style: Style,
     pub speed: Speed,
-    /// Windows' "Animation effects" is off: everything arrives at once.
+    /// No animations are wanted: everything arrives at once.
     pub reduced: bool,
 }
 
@@ -237,6 +241,10 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// One line of a song giving way to the next: slow enough to be seen, done long before the one after it.
+    pub fn verse(&self) -> (Option<Spring>, Duration) {
+        (self.spring(11.0, 0.85), self.time(240.0))
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }
@@ -257,7 +265,17 @@ impl Motion {
     }
     /// Going back over it.
     pub fn sink(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
+        self.spring(18.0, 1.0)
+    }
+    /// The run-up before that: how fast it sets out the other way, as a part of the whole way each second. With the spring it
+    /// gets faster, so it goes equally far back at any speed. What is close to the pointer goes further, and nothing where
+    /// it is to be calm.
+    pub fn run_up(&self, near: f32) -> Option<f32> {
+        self.sink().filter(|_| self.style != Style::Calm).map(|s| s.omega * (0.36 + 0.22 * near))
+    }
+    /// How long that can be seen.
+    pub fn sinking(&self) -> Duration {
+        self.time(260.0)
     }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
@@ -304,6 +322,21 @@ mod tests {
     const T: Duration = Duration::from_millis(80);
     fn after(t: Instant, ms: u64) -> Instant {
         t + Duration::from_millis(ms)
+    }
+    #[test]
+    fn what_is_caught_goes_on_like_the_one_it_was_taken_from() {
+        let (t, s) = (Instant::now(), Some(Spring::new(19.0, 1.0)));
+        let mut a = Animated::new(0.0);
+        a.go(t, 100.0, s);
+        a.go(after(t, 60), 10.0, s);
+        // Half as large and somewhere else, taken over on the way.
+        let (x, v) = a.at(after(t, 90));
+        let mut b = Animated::new(-3.0);
+        b.catch(after(t, 90), x / 2.0 + 7.0, v / 2.0);
+        b.go(after(t, 90), 12.0, s);
+        for ms in [90, 120, 200, 400, 2000] {
+            assert!((a.value(after(t, ms)) / 2.0 + 7.0 - b.value(after(t, ms))).abs() < 0.1, "{ms}");
+        }
     }
     #[test]
     fn two_shapes_are_never_both_whole_and_never_both_gone() {
@@ -369,6 +402,30 @@ mod tests {
         assert!((s.sample(0.0, 0.0, 1.0, 3.0).0 - 1.0).abs() < 1e-4);
     }
 
+    #[test]
+    fn leaving_can_be_seen() {
+        for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
+            let m = Motion { speed, ..Default::default() };
+            let gone = |part: f32| m.sink().unwrap().sample(0.0, 0.0, 1.0, m.sinking().as_secs_f32() * part).0;
+            assert!(gone(0.2) < 0.4 && gone(1.0) > 0.9, "{speed:?}: {} {}", gone(0.2), gone(1.0));
+        }
+    }
+
+    #[test]
+    fn the_bar_lifts_a_little_and_leaves_as_soon_as_before() {
+        for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
+            let m = Motion { speed, ..Default::default() };
+            for (near, height) in [(0.0, 2.0..4.0), (1.0, 5.0..8.0)] {
+                let at = |part| m.sink().unwrap().sample(0.0, -76.0 * m.run_up(near).unwrap(), 76.0, m.sinking().as_secs_f32() * part);
+                assert!(height.contains(&-at(0.08).0), "{:?}", at(0.08));
+                assert!(at(0.25).1 > 0.0, "on its way after a quarter of the time");
+                assert!((0.9..=1.0).contains(&(at(1.0).0 / 76.0)));
+            }
+        }
+        for m in [Motion { reduced: true, ..Default::default() }, Motion { style: Style::Calm, ..Default::default() }] {
+            assert_eq!(m.run_up(1.0), None);
+        }
+    }
     #[test]
     fn it_is_there_when_it_says_so() {
         let t0 = Instant::now();

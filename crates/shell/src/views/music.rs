@@ -85,7 +85,7 @@ pub fn draw(ui: &mut Ui) {
     // The house needs its corner of whatever is on the right.
     player(ui, t, left, if beside.is_some() { 0.0 } else { HOUSE + 8.0 });
     let house = rect(a.w - PAD - HOUSE, 20.0, HOUSE, HOUSE);
-    ui.p.fill(house, HOUSE / 2.0, c.track);
+    ui.plate(house, HOUSE / 2.0, c.track);
     ui.p.icon(g::HOME, house, 13.0, c.text);
     ui.spot(house, tr("Home"), HOUSE / 2.0, Act::Open(What::Home));
 }
@@ -103,7 +103,7 @@ fn player(ui: &mut Ui, t: &Track, r: Rect, corner: f32) {
     }
     top.cut_left(14.0);
     // Below the house. The glyph, not the button around it, ends where the time and the last key do.
-    home::another(ui, t, &mut rect(top.x, top.bottom() - 28.0, top.w + 8.0, 28.0));
+    home::another(ui, t, &mut rect(top.x, top.bottom() - 28.0, top.w + 8.0, 28.0), false);
     home::names(ui, t, rect(top.x, top.cy() - 19.0, top.w - corner, 40.0));
     a.cut_top(14.0);
     if t.duration > 0.0 {
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn words_come_without_moving_the_player() {
         let mut st = playing(true);
-        let look = |st: &State| page(st, &What::Music);
+        let look = |st: &State| page(st, &What::Music, 0);
         let (alone, id) = (look(&st), st.song().unwrap());
         // It opened before the answer was here, so it gets wider: another page, or the player would slide.
         st.lyrics.asked(id.clone());

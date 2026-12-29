@@ -299,7 +299,9 @@ impl Thumbs {
 
 impl Pic {
     fn moved(mut self, at: Rect) -> Pic {
-        self.fills = self.fills.offset(at.x - self.at.x, at.y - self.at.y);
+        let q = at.center(self.fills.w, self.fills.h);
+        // Between two pixels it would be blurred.
+        self.fills = rect(q.x.round(), q.y.round(), q.w, q.h);
         self.at = at;
         self.put();
         self

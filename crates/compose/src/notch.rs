@@ -79,7 +79,9 @@ impl Outline {
             let (w, h) = self.end;
             return !self.shared[side] && d < w && v < h && ((w - d) / w).hypot((h - v.max(0.0)) / h) >= 1.0;
         }
-        let (cx, cy) = ((self.corner.0 + d).max(0.0) / self.corner.0, (v - (r.h - self.corner.1)).max(0.0) / self.corner.1);
+        // Corners can be square.
+        let part = |x: f32, of: f32| if x > 0.0 { x / of } else { 0.0 };
+        let (cx, cy) = (part(self.corner.0 + d, self.corner.0), part(v - (r.h - self.corner.1), self.corner.1));
         self.shared[side] || cx.hypot(cy) <= 1.0
     }
     /// Whether the line along it, so thick, goes there. There is none along the edge of the screen and on a side that is shared.
@@ -123,6 +125,13 @@ mod tests {
         assert!((0..h).all(|y| (0..w - 1).all(|x| a(x, y) == a(w - 2 - x, y))));
         assert_eq!((row(4), a(59, 0), a(59, 3)), (0, true, true));
         assert!((0..h).all(|y| (0..w).all(|x| a(x, y) == low.inside(x as f32 + 0.5, h as f32 - y as f32 - 0.5))));
+    }
+    #[test]
+    fn square_corners_belong_to_it() {
+        for up in [1.0, 0.0, -1.0] {
+            let o = Outline::new(rect(20.0, 20.0, 60.0, 180.0), 0.0, 1.0, up, [false; 2]);
+            assert!([(20.1, 20.1), (79.9, 20.1), (20.1, 199.9), (79.9, 199.9), (50.0, 100.0)].iter().all(|(x, y)| o.inside(*x, *y)), "{up}");
+        }
     }
     #[test]
     fn parts_side_by_side_are_one_outline() {

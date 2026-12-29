@@ -37,7 +37,7 @@ impl Rest {
 }
 /// These are nothing but buttons and icons, so there is nothing to sum up.
 pub fn has_summary(i: Island) -> bool {
-    !matches!(i, Island::Tray | Island::Wallpaper | Island::ShowDesktop)
+    !matches!(i, Island::Tray | Island::Wallpaper | Island::Desktops | Island::ShowDesktop)
 }
 
 /// Reads what is set for each island. A wrong entry, or one for an island this version does not have, loses only itself.
@@ -123,11 +123,11 @@ impl Stand {
 }
 
 /// How much of the edge is kept free of windows, for what is chosen for the islands of the row. `full` is the strip of a
-/// whole bar. A summary has the same room on both sides, and a detail lies on the windows: it is as thin as their frame.
-pub fn strip(row: impl IntoIterator<Item = Option<Rest>>, full: f32) -> f32 {
+/// whole bar and `low` how far summaries are from the edge. Those have the same room on both sides, and a detail lies on the windows: it is as thin as their frame.
+pub fn strip(row: impl IntoIterator<Item = Option<Rest>>, full: f32, low: f32) -> f32 {
     let needs = |r| match r {
         None | Some(Rest::Full) => full,
-        Some(Rest::Summary) => BRIEF + 2.0 * LOW,
+        Some(Rest::Summary) => low + BRIEF + low.max(4.0),
         Some(Rest::Detail) => 0.0,
     };
     row.into_iter().map(needs).fold(0.0, f32::max)
@@ -217,7 +217,7 @@ mod tests {
     fn what_cannot_be_summed_up_is_full() {
         for &i in Island::ALL {
             let of = |r| Rest::of(&BTreeMap::from([(i, r)]), i);
-            let button = [Island::Tray, Island::Wallpaper, Island::ShowDesktop].contains(&i);
+            let button = [Island::Tray, Island::Wallpaper, Island::Desktops, Island::ShowDesktop].contains(&i);
             assert_eq!(of(Rest::Summary), Some(if button { Rest::Full } else { Rest::Summary }), "{i:?}");
             assert_eq!((of(Rest::Full), of(Rest::Detail)), (Some(Rest::Full), Some(Rest::Detail)));
             assert_eq!(Rest::of(&BTreeMap::new(), i), None);
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn the_strip_is_as_high_as_the_row_needs() {
         use Rest::*;
-        let strip = |row: &[Option<Rest>]| strip(row.iter().copied(), 58.0);
+        let strip = |row: &[Option<Rest>]| strip(row.iter().copied(), 58.0, LOW);
         assert_eq!(strip(&[Some(Detail), None, Some(Summary)]), 58.0);
         assert_eq!(strip(&[Some(Summary), Some(Full)]), 58.0);
         assert_eq!(strip(&[Some(Detail), Some(Summary), Some(Detail)]), 36.0);
