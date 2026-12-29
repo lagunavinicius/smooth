@@ -140,10 +140,21 @@ fn main() {
                 }));
                 wait(3000);
                 tray::stop();
-                let last = rx.try_iter().filter_map(|e| if let tray::Event::Icons(v) = e { Some(v) } else { None }).last().unwrap_or_default();
-                for i in last {
+                let (mut icons, mut buttons) = (vec![], thumbs::Rows::new());
+                for e in rx.try_iter() {
+                    match e {
+                        tray::Event::Icons(v) => icons = v,
+                        tray::Event::Buttons(v) => buttons = v,
+                        _ => {}
+                    }
+                }
+                for i in icons {
                     let exe = util::process_path(tray::owner_pid(&i)).unwrap_or_default();
                     println!("{} uid={} hidden={} of windows={} picture={}", exe.rsplit('\\').next().unwrap_or(""), i.uid, i.hidden, i.of_windows(), i.image.is_some());
+                }
+                for (w, row) in buttons {
+                    let exe = util::process_path(tray::window_pid(w)).unwrap_or_default();
+                    println!("{} below its preview: {:?}", exe.rsplit('\\').next().unwrap_or(""), row.shown().map(|b| (&b.tip, b.works(), &b.image)).collect::<Vec<_>>());
                 }
             }
             "wall" => {

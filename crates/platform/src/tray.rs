@@ -74,6 +74,8 @@ pub enum Event {
     Badges(Badges),
     /// How far they are with something, by window.
     Progress(HashMap<isize, Progress>),
+    /// The buttons they put below the preview of a window. All there are, every time.
+    Buttons(thumbs::Rows),
     /// An old-style balloon: icon owner, title, text.
     Balloon {
         hwnd: isize,
@@ -372,6 +374,7 @@ struct Host {
     icons: Vec<Icon>,
     badges: Badges,
     progress: HashMap<isize, Progress>,
+    buttons: thumbs::Rows,
     post: Post<Event>,
     restart: Restart,
     asked: Asked,
@@ -517,9 +520,9 @@ unsafe fn foreign(h: HANDLE) -> Option<HWND> {
 unsafe fn noted(bar: HWND) -> Option<HWND> {
     unsafe { foreign(GetPropW(bar, REAL)) }
 }
+thread_local!(static KNOWN: Cell<isize> = const { Cell::new(0) });
 /// Explorer's own list of tasks. It has a new one whenever it starts again.
 fn real_tasks() -> Option<HWND> {
-    thread_local!(static KNOWN: Cell<isize> = const { Cell::new(0) });
     let known = hwnd(KNOWN.get());
     unsafe {
         if IsWindow(Some(known)).as_bool() {
@@ -559,7 +562,7 @@ pub fn return_tasks() {
     }
 }
 
-/// Stands in for Explorer's list of tasks: looks at the badges and passes everything on, so Explorer has them too.
+/// Stands in for Explorer's list of tasks: looks at the badges and buttons and passes everything on, so Explorer has them too.
 unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m < WM_USER {
         return unsafe { DefWindowProcW(h, m, w, l) };
@@ -578,6 +581,10 @@ unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
         let image = if badges_wanted() { thumbs::picture(l.0) } else { None };
         badges(|all| put_badge(all, w.0 as isize, image));
     }
+    if let thumbs::ADD | thumbs::UPDATE = m {
+        // The same goes for these icons, and for the block they are named in.
+        buttons(|all| thumbs::hear(all, m, w.0 as isize, l.0));
+    }
     real_tasks().map_or(LRESULT(0), |real| pass(real, m, w, l))
 }
 /// Change them, and tell if anything did.
@@ -589,6 +596,25 @@ fn badges(change: impl FnOnce(&mut Badges) -> bool) {
     if let Some((post, all)) = news {
         post(Event::Badges(all));
     }
+}
+fn buttons(change: impl FnOnce(&mut thumbs::Rows) -> bool) {
+    let news = HOST.with_borrow_mut(|host| {
+        let host = host.as_mut()?;
+        change(&mut host.buttons).then(|| (host.post.clone(), host.buttons.clone()))
+    });
+    if let Some((post, all)) = news {
+        post(Event::Buttons(all));
+    }
+}
+/// Nobody says that a window is gone, so what was told about it is looked through now and then.
+fn forget_closed() {
+    badges(|all| {
+        let n = all.len();
+        all.retain(|w, _| crate::wins::exists(*w));
+        n != all.len()
+    });
+    buttons(thumbs::tidy);
+    HOST.with_borrow_mut(|host| host.iter_mut().for_each(|host| host.progress.retain(|w, _| crate::wins::exists(*w))));
 }
 /// "Show badges on taskbar apps" in the settings of Windows.
 pub(crate) fn badges_wanted() -> bool {
@@ -706,12 +732,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let bar = explorer().map_or(0, id);
                 // A new Explorer has a new list.
                 stand_in(LIST.load(Relaxed));
-                badges(|all| {
-                    let n = all.len();
-                    all.retain(|w, _| crate::wins::exists(*w));
-                    n != all.len()
-                });
-                HOST.with_borrow_mut(|host| host.iter_mut().for_each(|host| host.progress.retain(|w, _| crate::wins::exists(*w))));
+                forget_closed();
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
                 let mut first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                 let mut back = false;
@@ -776,7 +797,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), buttons: thumbs::Rows::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -809,7 +830,7 @@ pub fn start(post: Post<Event>) {
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
-        // And for their badges. Some set them again when they hear of a new button, others wait until theirs changes.
+        // And for their badges and buttons. Some set them again when they hear of a new button, others wait until theirs changes.
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarButtonCreated")), WPARAM(0), LPARAM(0));
         SetTimer(Some(h), CALL, CALLS[0] * 1000, None);
         let mut m = MSG::default();
@@ -976,7 +997,8 @@ pub fn double_click_time() -> std::time::Duration {
 mod tests {
     use super::*;
     use crate::shared::tests::{enter, invited, Desktop, Other, WRONG};
-    use crate::thumbs::tests::icon;
+    use crate::thumbs::tests::{block, icon};
+    use std::time::{Duration, Instant};
     fn wire(what: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
         let mut b = vec![0u8; 8 + 956];
         let mut put = |at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
@@ -1211,7 +1233,7 @@ mod tests {
     fn host() -> std::sync::mpsc::Receiver<Event> {
         let (tell, told) = std::sync::mpsc::channel();
         let post: Post<Event> = Arc::new(move |e| drop(tell.send(e)));
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), buttons: thumbs::Rows::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
         told
     }
     #[test]
@@ -1241,6 +1263,57 @@ mod tests {
             DestroyIcon(huge).unwrap();
         };
         std::thread::spawn(test).join().unwrap();
+    }
+    /// The rows in what the shell was told since the last time: how many messages, and of the last one each window with its tips.
+    fn told(rx: &std::sync::mpsc::Receiver<Event>) -> (usize, Vec<(isize, Vec<String>)>) {
+        let all: Vec<_> = rx.try_iter().map(|e| if let Event::Buttons(rows) = e { rows } else { panic!("{e:?}") }).collect();
+        let last = all.last().map(|rows| rows.iter().map(|(w, r)| (*w, r.shown().map(|b| b.tip.clone()).collect())).collect());
+        (all.len(), last.unwrap_or_default())
+    }
+    #[test]
+    fn buttons_are_told_when_they_change_and_always_passed_on() {
+        thread_local!(static PASSED: RefCell<Vec<(u32, usize, isize)>> = const { RefCell::new(vec![]) });
+        unsafe extern "system" fn list(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m < WM_USER {
+                return unsafe { DefWindowProcW(h, m, w, l) };
+            }
+            PASSED.with_borrow_mut(|v| v.push((m, w.0, l.0)));
+            LRESULT(7)
+        }
+        let rx = host();
+        let other = Other::new();
+        unsafe {
+            // Explorer's list, so that nothing goes to the real one, and two windows with buttons.
+            let real = bar(w!("SmoothTestReal"), list, Some(HWND_MESSAGE));
+            KNOWN.set(id(real));
+            let window = || bar(w!("SmoothTestReal"), list, Some(HWND_MESSAGE));
+            let (one, two) = (window(), window());
+            let send = |m, h: HWND, number| {
+                assert_eq!(tasks_proc(real, m, WPARAM(h.0 as usize), LPARAM(number)).0, 7, "the answer is the one of Explorer");
+                assert_eq!(PASSED.take(), [(m, h.0 as usize, number)], "as it came");
+                told(&rx)
+            };
+            let (mute, unmute) = (other.lend(&block(1, "Mute")), other.lend(&block(1, "Unmute")));
+            assert_eq!(send(thumbs::ADD, one, mute.number()), (1, vec![(id(one), vec!["Mute".into()])]));
+            assert_eq!(send(thumbs::ADD, one, mute.number()), (0, vec![]), "the same again");
+            assert_eq!(send(thumbs::UPDATE, one, unmute.number()), (1, vec![(id(one), vec!["Unmute".into()])]));
+            assert_eq!(send(thumbs::ADD, two, mute.number()).1.len(), 2);
+            for n in WRONG {
+                assert_eq!(send(thumbs::ADD, one, n).0, 0, "{n:x}");
+            }
+            assert_eq!(send(thumbs::ADD - 1, one, mute.number()).0, 0);
+            forget_closed();
+            assert_eq!(told(&rx).0, 0, "both are still there");
+            DestroyWindow(one).unwrap();
+            forget_closed();
+            assert_eq!(told(&rx), (1, vec![(id(two), vec!["Mute".into()])]));
+            assert_eq!(send(thumbs::ADD, one, mute.number()).0, 0, "a window that is gone");
+            DestroyWindow(two).unwrap();
+            forget_closed();
+            forget_closed();
+            assert_eq!(told(&rx), (1, vec![]), "once is enough");
+            DestroyWindow(real).unwrap();
+        }
     }
     #[test]
     fn progress_grows_pauses_and_ends() {
@@ -1382,6 +1455,81 @@ mod tests {
                 DispatchMessageW(&m);
             }
             let _ = DestroyWindow(h);
+        }
+    }
+    const WAIT: Duration = Duration::from_secs(10);
+    /// Take messages until there is an answer.
+    unsafe fn until<T>(mut answer: impl FnMut() -> Option<T>) -> T {
+        let start = Instant::now();
+        loop {
+            let mut m = MSG::default();
+            while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&m) };
+            }
+            if let Some(a) = answer() {
+                return a;
+            }
+            assert!(start.elapsed() < WAIT);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    #[test]
+    #[ignore = "makes a desktop that nobody sees, and two more processes on it"]
+    fn buttons_reach_the_shell_and_explorer() {
+        let desktop = Desktop::new();
+        // A thread with a window cannot change its desktop.
+        let play = || unsafe {
+            enter(desktop.handle());
+            let rx = host();
+            let mut explorer = desktop.run("tray::tests::an_explorer_that_hears_of_buttons");
+            KNOWN.set(id(until(|| FindWindowW(EXPLORER, None).ok())));
+            let first = bar(w!("Shell_TrayWnd"), ours, None);
+            let list = bar(w!("SmoothTestTasks"), tasks_proc, Some(HWND_MESSAGE));
+            SetPropW(first, TASKS, Some(HANDLE(list.0))).unwrap();
+            let mut program = desktop.run("thumbs::tests::a_program_with_buttons");
+            let mut tips = vec![];
+            let ended = until(|| {
+                for e in rx.try_iter() {
+                    let Event::Buttons(rows) = e else { panic!("{e:?}") };
+                    let row = rows.values().next().unwrap();
+                    tips.push(row.shown().map(|b| (b.tip.clone(), b.image.as_ref().map(|p| p.w))).collect::<Vec<_>>());
+                    // Its program waits for one click, and ends.
+                    if tips.len() == 2 {
+                        assert!(row.press(40001));
+                    }
+                }
+                program.try_wait().unwrap()
+            });
+            assert_eq!(tips, [[("Mute".into(), Some(16))], [("Unmute".into(), Some(16))]]);
+            assert!(ended.success() && until(|| explorer.try_wait().unwrap()).success());
+            forget_closed();
+            assert_eq!(told(&rx), (1, vec![]));
+            DestroyWindow(list).unwrap();
+            DestroyWindow(first).unwrap();
+        };
+        std::thread::scope(|s| s.spawn(play).join()).unwrap();
+    }
+    #[test]
+    #[ignore = "a process of the test above"]
+    fn an_explorer_that_hears_of_buttons() {
+        let Some(desktop) = invited() else { return };
+        enter(desktop);
+        thread_local!(static ROWS: RefCell<(thumbs::Rows, u32)> = RefCell::default());
+        unsafe extern "system" fn list(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if let thumbs::ADD | thumbs::UPDATE = m {
+                // The block was made for Smooth, and has to be good for whoever gets it next.
+                ROWS.with_borrow_mut(|(all, n)| *n += thumbs::hear(all, m, w.0 as isize, l.0) as u32);
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe {
+            let h = bar(EXPLORER, list, None);
+            until(|| ROWS.with_borrow(|r| r.1 == 2).then_some(()));
+            let all = ROWS.take().0;
+            let row = all.values().next().unwrap();
+            assert_eq!(row.shown().map(|b| (b.tip.as_str(), b.image.as_ref().map(|p| p.w))).collect::<Vec<_>>(), [("Unmute", Some(16))]);
+            DestroyWindow(h).unwrap();
         }
     }
     /// The bar that is ours, by its number.

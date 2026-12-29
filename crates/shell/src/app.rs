@@ -3388,6 +3388,8 @@ impl App {
                 self.st.progress = all;
                 self.dirty |= topic::APPS;
             }
+            // The previews do not show them yet.
+            tray::Event::Buttons(_) => {}
             tray::Event::Balloon { hwnd, title, body, icon } => {
                 // Its icon may be one from before we started, which nobody told us about.
                 let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());
