@@ -32,6 +32,10 @@ choice!(
     Layout { Middle, Windows }
 );
 choice!(
+    /// Whether the bar lies on one strip of glass from side to side: never, while a window fills the screen, or always.
+    Backing { Off, Filled, Always }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -243,6 +247,7 @@ pub struct Bar {
     pub reserve_space: bool,
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
+    pub backing: Backing,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -691,6 +696,7 @@ impl Default for Bar {
             music_color: MusicColor::Black,
             reserve_space: true,
             distance: 8.0,
+            backing: Backing::Off,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,

@@ -114,6 +114,12 @@ pub fn more_apps(st: &State, sh: &Shared, mut ctx: Ctx) -> bool {
     islands(st, sh, &mut ctx, None);
     st.tasks_on(ctx.monitor).len() > ctx.apps
 }
+/// How far the islands move towards the edge to lie in the middle of the strip, when that is one piece of glass. A strip of nothing
+/// but summaries is lower.
+pub fn sink(bar: &Bar) -> f32 {
+    let off = if bar.low() { bar.lower() } else { bar.distance };
+    ((off - if bar.low() { off.max(4.0) } else { 4.0 }) / 2.0).round()
+}
 
 /// Places in units of the interface, on a screen of `w`×`h` such units, from left to right and with every island out. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
@@ -994,6 +1000,9 @@ mod tests {
                 // Summaries go along, all of them on their own nearer to the edge, and a detail stays on it.
                 st.cfg.bar.rest = st.cfg.bar.islands().map(|i| (i, if smooth_core::stand::has_summary(i) { Rest::Summary } else { Rest::Detail })).collect();
                 let low = off(&st, ctx, Island::Pill, Stand::Summary);
+                // On one strip of glass there is as much room on both sides of them, to half a point.
+                let above = st.cfg.bar.strip(strip(&st)) - low - BRIEF;
+                assert!((low - above - 2.0 * sink(&st.cfg.bar)).abs() <= 1.0);
                 assert_eq!(low, (distance * 0.625).round());
                 assert!(st.cfg.bar.strip(strip(&st)) >= low + BRIEF + 4.0 && off(&st, ctx, Island::Pill, Stand::Afloat) == NEAR);
                 st.cfg.bar.rest.clear();

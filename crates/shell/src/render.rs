@@ -8,7 +8,7 @@ use smooth_compose::notch::Outline;
 use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Finish, Island, Layout, MusicColor};
+use smooth_core::config::{Agents, Backing, Config, Edge, Finish, Island, Layout, MusicColor};
 use smooth_core::date::Date;
 use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
@@ -110,6 +110,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-strip" | "bar-windows-strip" | "bar-summaries-strip" | "bar-summary-strip" | "bar-mixed-strip" => {
+            pick(st, name.strip_suffix("-strip")?);
+            st.cfg.bar.backing = Backing::Always;
+            return Some(vec![]);
+        }
         "batteries-bar" => {
             st.cfg.bar.order.insert(0, Island::Batteries);
             return Some(vec![]);
@@ -928,8 +933,20 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
                 let row = layout::standing(st, sh, &mut ctx, None, stands);
                 let there = |r: Rect| if bottom { r.offset(0.0, h - ctx.h) } else { r };
                 let shared = layout::shared(&row.places);
+                let strip = st.cfg.bar.strip(layout::strip(st));
+                let whole = st.cfg.bar.backing == Backing::Always && strip > 0.0;
+                if whole {
+                    let r = rect(-4.0, if bottom { h - strip } else { -4.0 }, w + 8.0, strip + 4.0);
+                    p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+                    p.stroke(r, 0.0, 1.0, st.pal.rim);
+                }
                 for ((i, r), shared) in row.places.into_iter().zip(shared) {
                     let (r, what) = (there(r), stands.what(st, i));
+                    if whole && matches!(what, What::Island(_) | What::Brief(_)) && r.h <= strip {
+                        let sink = layout::sink(&st.cfg.bar);
+                        view(p, st, ctx, &what, r.offset(0.0, if bottom { sink } else { -sink }));
+                        continue;
+                    }
                     let mark = row.marks.iter().find(|m| m.0 == i).map(|m| there(m.1));
                     island(p, (pw, ph), st, r, views::radius(&what, r.h), layout::joint(st, i), bottom, shared, mark, scale);
                     view(p, st, ctx, &what, r);

@@ -85,7 +85,7 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
-    /// All of them, for those who have no pointer to find them with.
+    /// All of them, for those who have no pointer to find them with, and between them on a bar in one piece.
     Islands,
     /// What a right-click on an island offers.
     Island(Island),

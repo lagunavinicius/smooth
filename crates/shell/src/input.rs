@@ -234,7 +234,7 @@ impl App {
         let glass = |s: &crate::overlay::Overlay| {
             let (x, y) = s.point(x - s.m.x, y - s.m.y);
             // The island of the music lies where a window is let go to be maximised.
-            s.hit(&self.st, x, y).is_some_and(|h| h.0 != Slot::Bar(Island::Music))
+            s.hit(&self.st, x, y).is_some_and(|h| h.0 != Slot::Bar(Island::Music)) || s.on_band(&self.st, x, y)
         };
         let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
         c.to = if back { None } else { wins::landing(c.win, x, y) };
@@ -518,7 +518,17 @@ impl App {
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
         }
-        let Some((slot, place)) = hit else { return };
+        let Some((slot, place)) = hit else {
+            // Between the islands of a bar in one piece. Next to a panel this is outside, as anywhere else.
+            if self.screens[n].on_band(&self.st, x, y) {
+                if button == Button::Right {
+                    self.open_menu(What::Menu(Menu::Islands), self.screens[n].m.id, x, y);
+                } else if !self.panel().is_some_and(in_the_middle) {
+                    self.close(true);
+                }
+            }
+            return;
+        };
         let early = button == Button::Left && meant_for_island(slot, self.soft.then(|| self.softly.elapsed()));
         if let Some(d) = self.screens[n].edge(slot, x, y).filter(|_| button == Button::Left && !early) {
             win::capture(Some(h));

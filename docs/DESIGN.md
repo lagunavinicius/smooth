@@ -234,6 +234,13 @@ The bar reserves its strip as an ordinary app bar, so maximised windows end abov
 edge, which one can choose; the windows hear of a new one only when the slider is at rest. A bar that hides by itself reserves nothing.
 Explorer does not always say so when it drops the strip, so the look every two seconds (see *Hiding*) compares the work area too, and asks for
 a new strip. It does so once Explorer has answered, and up to five times until a strip has held for a minute, because each time moves maximised windows.
+
+A bar can lie on one strip of glass from side to side, always or while a window fills the screen. The strip is exactly as high as what is
+reserved, so no line of the desktop shows between it and a maximised window. The islands on it give up glass, shadow and rim of their own
+(`Glass::bare`) and move to the middle of the strip; a panel that grows out of one has them back while it is open. Next to something full screen
+there is no strip, and without the setting it is not even built. It is as high as the row needs (`Bar::strip`), so with nothing but summaries it is
+lower, and with nothing but details there is none. What does not fit into it, and a detail, which is a part of the edge, keep their own look (`Overlay::lies_in`).
+It takes the clicks between the islands; the right one opens the list of all of them.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
