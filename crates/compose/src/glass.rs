@@ -137,10 +137,44 @@ struct Mark {
     glass: Box<Glass>,
     /// 1 while there is only the glass, 0 while there is only the mark.
     fade: Fade,
+    /// Where it hangs, seen from the glass.
+    hangs: Cell<Hangs>,
+}
+/// What of a mark is different from the glass it stands for, which may lie a little off the edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Hangs {
+    /// The edge of the screen, and which one that is, as for `join`.
+    edge: f32,
+    up: f32,
+    /// How far its middle is from that of the glass, and how much wider it is, once both have come to rest.
+    aside: f32,
+    wider: f32,
+    /// How high it is then, and how much higher both are when they are as wide as each other.
+    high: f32,
+    over: f32,
+}
+impl Hangs {
+    fn new(glass: Rect, mark: Rect, up: f32, k: f32) -> Hangs {
+        let edge = if up > 0.0 { mark.y } else { mark.bottom() };
+        Hangs { edge, up, aside: mark.cx() - glass.cx(), wider: mark.w - glass.w, high: mark.h, over: FLAT * k }
+    }
+    /// The numbers of a mark that reaches from the edge to the other side of the glass: place, size and radius. Each is a sum of
+    /// those of the glass, so on the same spring the two stay together, wherever they are and however fast they move.
+    /// `speed`: that is how fast they change, not what they are.
+    fn of(self, [px, py, w, h, r]: [f32; 5], (ax, ay): (f32, f32), speed: bool) -> [f32; 5] {
+        let (edge, one, high) = if speed { (0.0, 0.0, 0.0) } else { (self.edge, 1.0, self.high) };
+        // Higher up than that it is too wide, but there nobody sees it.
+        let part = one - (h - high) / self.over;
+        let x = px + w * (0.5 - ax) + self.aside * part;
+        let far = if self.up > 0.0 { py + h * (1.0 - ay) } else { py - h * ay };
+        [x, edge, w + self.wider * part, (far - edge) * self.up, r]
+    }
 }
 
-/// How close to its mark glass has to be before that takes its place, in units of the interface.
-const CLOSE: f32 = 4.0;
+/// How close glass has to be to the edge before its mark takes its place, and how close to the height of that, in units of the
+/// interface. Any later, and it would be a line of its own beside the edge.
+const NEAR: f32 = 5.0;
+const FLAT: f32 = 12.0;
 /// How much a side is shared, in formulas.
 const LEFT: &str = "Clamp(j.sl, 0, 1)";
 const RIGHT: &str = "Clamp(j.sr, 0, 1)";
@@ -421,7 +455,7 @@ impl Glass {
         there.StartAnimation(h!("Opacity"), &seam.expr(self, &format!("Min((1 - j.whole) * {FULL}, 1)"))?)?;
         self.whole.StartAnimation(h!("Opacity"), &seam.expr(self, &format!("Min(j.whole * {FULL}, 1)"))?)?;
         self.seam.replace(Some(seam));
-        self.mark.replace(Some(Mark { glass: Box::new(mark), fade: Fade::new(true) }));
+        self.mark.replace(Some(Mark { glass: Box::new(mark), fade: Fade::new(true), hangs: Cell::default() }));
         self.style(s, p)
     }
     fn measure(&self, k: f32) -> Result<()> {
@@ -442,15 +476,44 @@ impl Glass {
         let (Some(m), Some(seam)) = (&mut *mark, &*self.seam.borrow()) else { return Ok(()) };
         let now = Instant::now();
         if let Some(at) = at {
-            // Nobody sees it come from where it was last.
-            let spring = spring.filter(|_| m.fade.value(now) < 1.0);
+            m.hangs.set(Hangs::new(self.target().rect, at.rect, m.glass.up(), self.unit.get()));
+            if spring.is_some() && m.fade.value(now) >= 1.0 {
+                // Nobody sees it yet, so it can set out from where the glass is, and as fast.
+                self.lend(m, now)?;
+                m.glass.sides([false; 2], None)?;
+            }
             m.glass.move_to(at, spring)?;
+            m.glass.sides(shared, spring)?;
+        } else if spring.is_some() && !m.fade.target() {
+            // It grows with the glass as long as there is something of it.
+            m.glass.go_to(m.hangs.get().of(self.values.borrow().map(|v| v.target()), self.anchor.get(), false), spring)?;
             m.glass.sides(shared, spring)?;
         }
         if m.fade.target() == at.is_none() {
             return Ok(());
         }
-        seam.follow(m.fade.go(now, at.is_none(), self.within(now, CLOSE * self.unit.get()), if spring.is_some() { time } else { Duration::ZERO }))
+        let (wait, time) = if spring.is_some() { (self.lands(now, m.hangs.get()), time) } else { (Duration::ZERO, Duration::ZERO) };
+        seam.follow(m.fade.go(now, at.is_none(), wait, time))
+    }
+    /// Let the mark be where the glass is now, but hang on the edge.
+    fn lend(&self, m: &Mark, now: Instant) -> Result<()> {
+        let (hangs, anchor, mine) = (m.hangs.get(), self.anchor.get(), self.values.borrow());
+        let (at, speed) = (hangs.of(mine.map(|v| v.at(now).0), anchor, false), hangs.of(mine.map(|v| v.at(now).1), anchor, true));
+        for (i, a) in m.glass.values.borrow_mut().iter_mut().enumerate() {
+            drive(&self.gfx.compositor, &m.glass.props, NAMES[i], a, at[i], None, now)?;
+            a.catch(now, at[i], speed[i]);
+        }
+        Ok(())
+    }
+    /// How long until the glass is so low and so close to the edge that nobody sees its mark take over.
+    fn lands(&self, now: Instant, hangs: Hangs) -> Duration {
+        let v = self.values.borrow();
+        let k = self.unit.get();
+        // The side towards the edge moves with both.
+        let ay = self.anchor.get().1;
+        let part = if hangs.up > 0.0 { ay } else { 1.0 - ay };
+        let near = v[1].left(now, NEAR * k).max(if part > 0.0 { v[3].left(now, NEAR * k / part) } else { Duration::ZERO });
+        near.max(v[3].left(now, FLAT * k))
     }
     /// What is solid has no shine, no shadow and nothing behind it.
     fn harden(&self, seam: &Seam, (fill, low, high): (Color, Color, Color)) -> Result<()> {
@@ -525,8 +588,10 @@ impl Glass {
 
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+        self.go_to(self.numbers(s), spring)
+    }
+    fn go_to(&self, target: [f32; 5], spring: Option<Spring>) -> Result<()> {
         let now = Instant::now();
-        let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
         for (i, a) in vals.iter_mut().enumerate() {
             if a.target() == target[i] && (spring.is_some() || a.settled(now)) {
@@ -802,4 +867,45 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The numbers glass of that shape has, as `Glass::numbers` gives them.
+    fn numbers(r: Rect, radius: f32, (ax, ay): (f32, f32)) -> [f32; 5] {
+        [r.x + r.w * ax, r.y + r.h * ay, r.w, r.h, radius]
+    }
+    #[test]
+    fn a_mark_hangs_on_the_edge_all_the_way_and_ends_in_its_place() {
+        // The upper edge, the lower one, and one that lies between others on the same mark.
+        let down = (rect(100.0, 0.0, 74.0, 4.0), rect(109.0, 0.0, 57.0, 4.0), 1.0, 0.0);
+        let up = (rect(100.0, 696.0, 74.0, 4.0), rect(109.0, 696.0, 57.0, 4.0), -1.0, 700.0);
+        let shared = (rect(100.0, 696.0, 25.0, 4.0), rect(109.0, 696.0, 19.0, 4.0), -1.0, 700.0);
+        for (glass, mark, side, edge) in [down, up, shared] {
+            let anchor = (0.5, if side > 0.0 { 0.0 } else { 1.0 });
+            let h = Hangs::new(glass, mark, side, 1.0);
+            let [x, y, w, high, _] = h.of(numbers(glass, 2.0, anchor), anchor, false);
+            assert_eq!((x, y, w, high), (mark.cx(), edge, mark.w, mark.h), "at rest it is the mark");
+            // As far off the edge as an island is, and as large.
+            let island = rect(60.0, if side > 0.0 { 11.0 } else { 649.0 }, 160.0, 40.0);
+            let [_, y, _, high, radius] = h.of(numbers(island, 20.0, anchor), anchor, false);
+            assert_eq!((y, high, radius), (edge, 51.0, 20.0), "from the edge to its other side");
+            // Where it takes over, so much higher than it will be, it is as wide as the glass.
+            let low = rect(80.0, if side > 0.0 { 5.0 } else { 679.0 }, 100.0, mark.h + FLAT);
+            let [x, _, w, _, _] = h.of(numbers(low, 6.0, anchor), anchor, false);
+            assert!((x - low.cx()).abs() < 0.01 && (w - low.w).abs() < 0.01);
+        }
+    }
+    #[test]
+    fn the_speed_of_a_mark_is_that_of_its_numbers() {
+        let h = Hangs::new(rect(100.0, 0.0, 74.0, 4.0), rect(109.0, 0.0, 57.0, 4.0), 1.0, 1.25);
+        let (at, speed, anchor) = ([140.0, 9.0, 120.0, 30.0, 15.0], [-30.0, -90.0, -400.0, -300.0, -120.0], (0.5, 0.0));
+        let later: [f32; 5] = std::array::from_fn(|i| at[i] + speed[i] * 0.01);
+        let (a, b, v) = (h.of(at, anchor, false), h.of(later, anchor, false), h.of(speed, anchor, true));
+        for i in 0..5 {
+            assert!((a[i] + v[i] * 0.01 - b[i]).abs() < 0.001, "{i}");
+        }
+    }
 }

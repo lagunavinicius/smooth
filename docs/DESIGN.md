@@ -90,8 +90,10 @@ otherwise cuts in whole pixels; the cut on a shared side is not, or the two piec
 Two pieces that touch are one: on a side that is *shared* (`Sides`, `layout::shared`) there is no end, no line and no shadow. That moves with the same spring as the glass.
 
 Glass that floats cannot come to hang on the edge, so what can be small (`Glass::shrink`) has its mark beside it, and one takes the place of the other
-(`Glass::mark`). On its way out the glass sets out from the place and the size of the mark, which fades meanwhile. On its way back it first comes
-to 4 units from there; when that will be is known from the springs, so the compositor gets all of the way at once and no timer waits for it. `motion::Fade` has the rules: 80 ms, never both
+(`Glass::mark`). On its way out the glass sets out from the place and the size of the mark, which fades meanwhile. On its way back
+it is the mark that sets out from the place of the glass, with its speed, but reaches down to the edge (`Hangs`). It takes over while the glass is still
+12 units higher and 5 further than it will be, and goes on to its place; later than that, the glass would be a loose line beside the edge first. When
+that will be is known from the springs, so the compositor gets all of the way at once and no timer waits for it. `motion::Fade` has the rules: 80 ms, never both
 whole, never little of both, and turned round at any moment it goes on from where it is. Without animations one simply follows the other.
 
 Windows draws a live backdrop again only where something in front of it changes. After a panel has closed, the islands could stay grey until the

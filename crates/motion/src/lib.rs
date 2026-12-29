@@ -113,6 +113,10 @@ impl Animated {
     pub fn set(&mut self, value: f32) {
         *self = Self { target: value, from: value, velocity: 0.0, instant: true, ..*self };
     }
+    /// Be there now, on the way at that speed.
+    pub fn catch(&mut self, now: Instant, value: f32, velocity: f32) {
+        *self = Self { from: value, velocity, target: value, start: now, instant: false, ..*self };
+    }
     /// Head for `target`, keeping position and velocity. Returns the starting velocity.
     pub fn go(&mut self, now: Instant, target: f32, spring: Option<Spring>) -> f32 {
         let Some(spring) = spring else {
@@ -318,6 +322,21 @@ mod tests {
     const T: Duration = Duration::from_millis(80);
     fn after(t: Instant, ms: u64) -> Instant {
         t + Duration::from_millis(ms)
+    }
+    #[test]
+    fn what_is_caught_goes_on_like_the_one_it_was_taken_from() {
+        let (t, s) = (Instant::now(), Some(Spring::new(19.0, 1.0)));
+        let mut a = Animated::new(0.0);
+        a.go(t, 100.0, s);
+        a.go(after(t, 60), 10.0, s);
+        // Half as large and somewhere else, taken over on the way.
+        let (x, v) = a.at(after(t, 90));
+        let mut b = Animated::new(-3.0);
+        b.catch(after(t, 90), x / 2.0 + 7.0, v / 2.0);
+        b.go(after(t, 90), 12.0, s);
+        for ms in [90, 120, 200, 400, 2000] {
+            assert!((a.value(after(t, ms)) / 2.0 + 7.0 - b.value(after(t, ms))).abs() < 0.1, "{ms}");
+        }
     }
     #[test]
     fn two_shapes_are_never_both_whole_and_never_both_gone() {
