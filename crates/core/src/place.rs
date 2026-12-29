@@ -10,7 +10,7 @@ const REACH: f32 = 12.0;
 /// How far an island is pulled out of the row before it comes loose, and how close it gets to be one of the row again.
 /// Were they the same, it would jump in and out at the limit.
 const LEAVE: f32 = 32.0;
-const DOCK: f32 = 16.0;
+pub const DOCK: f32 = 16.0;
 
 /// A point of the screen, and the same point of an island.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +81,12 @@ impl Place {
             _ => Edge::Bottom,
         }
     }
+    /// The same for something of it that is as deep as that, where an island is only as deep as `line`: it opens away from its side
+    /// and lies over all of the island. Dropped files need that, or Windows says that they have left as soon as it opens.
+    pub fn open(self, (w, h): (f32, f32), line: f32, area: Rect) -> Rect {
+        let r = self.lay((w, line), area);
+        within(rect(r.x, if self.side() == Edge::Bottom { r.bottom() - h } else { r.y }, w, h), area)
+    }
     /// The edge it is at, on every screen and in every size. The same as `edge` says of where it is laid, except where a screen is
     /// so low that it reaches the edge without being meant to.
     pub fn edge(self) -> Option<Edge> {
@@ -111,16 +117,8 @@ pub fn edge(r: Rect, area: Rect) -> Option<Edge> {
     (above.min(below) <= REACH).then_some(if above > below { Edge::Bottom } else { Edge::Top })
 }
 
-/// Where an island goes that opens to that size: to where there is more room, which is also away from its edge. It lies over
-/// all of the island. Dropped files need that, or Windows says that they have left as soon as it opens.
-pub fn panel(from: Rect, size: (f32, f32), area: Rect) -> Rect {
-    let up = from.y - area.y > area.bottom() - from.bottom();
-    let hold = Place::of(from, area).anchor.share().0;
-    within(rect(from.x + (from.w - size.0) * hold, if up { from.bottom() - size.1 } else { from.y }, size.0, size.1), area)
-}
-
 /// Where something goes that belongs to an island but does not cover it, like its name or a menu: with its middle at `x`, above or
-/// below on the side with more room, where the panel would open too. If it is too high for that it goes beside the island, and over
+/// below on the side with more room, where a panel of it would open too. If it is too high for that it goes beside the island, and over
 /// it only if there is no other place at all. Never off the screen.
 pub fn beside(of: Rect, x: f32, size: (f32, f32), area: Rect, gap: f32) -> Rect {
     let (w, h) = size;
@@ -305,7 +303,7 @@ mod tests {
             let panels = [size, (size.0, size.1 + 200.0), (456.0, 700.0), (384.0, 250.0), (1100.0, 280.0), (404.0, 284.0)];
             for to in panels.into_iter().filter(|p| p.0 >= size.0 && p.1 >= size.1) {
                 for from in spots(size, area) {
-                    let r = panel(from, to, area);
+                    let r = Place::of(from, area).open(to, size.1, area);
                     assert_eq!((r.w, r.h), to);
                     assert!(covers(r, from), "{r:?} {from:?} on {area:?}");
                     assert!(to.0 > area.w || r.x >= area.x && r.right() <= area.right() + 0.01, "{r:?} on {area:?}");
@@ -320,7 +318,7 @@ mod tests {
         for anchor in Anchor::ALL {
             for inwards in [0.0, 100.0] {
                 let from = Place { anchor, x: inwards, y: inwards }.lay((230.0, 46.0), area);
-                let r = panel(from, (456.0, 500.0), area);
+                let r = Place::of(from, area).open((456.0, 500.0), 46.0, area);
                 match anchor as usize % 3 {
                     0 => assert_eq!(r.x, from.x),
                     1 => assert_eq!(r.cx(), from.cx()),
@@ -355,7 +353,7 @@ mod tests {
             for r in spots(size, area) {
                 // What is at the edge although its middle is in the second third is so high that both are near.
                 let p = Place::of(r, area);
-                let down = panel(r, (r.w, r.h + 1.0), area).y == r.y;
+                let down = area.bottom() - r.bottom() >= r.y - area.y;
                 assert!((p.side() == Edge::Top) == down || (r.cy() - area.cy()).abs() < 0.01, "{p:?} {r:?} on {area:?}");
                 assert!(p.edge().is_none_or(|e| e == p.side()));
             }
@@ -388,8 +386,9 @@ mod tests {
         // At every anchor it goes to the same side as the panel.
         let area = areas()[0];
         for anchor in Anchor::ALL {
-            let of = Place { anchor, x: 0.0, y: 0.0 }.lay((230.0, 46.0), area);
-            let (small, large) = (beside(of, of.cx(), (90.0, 30.0), area, 10.0), panel(of, (456.0, 500.0), area));
+            let place = Place { anchor, x: 0.0, y: 0.0 };
+            let of = place.lay((230.0, 46.0), area);
+            let (small, large) = (beside(of, of.cx(), (90.0, 30.0), area, 10.0), place.open((456.0, 500.0), 46.0, area));
             assert_eq!(small.y < of.y, large.y < of.y, "{anchor:?}");
         }
     }

@@ -830,6 +830,10 @@ impl Bar {
     pub fn music_apart(&self) -> bool {
         self.music_top && (self.edge != Edge::Top || self.places.contains_key(&Island::Music))
     }
+    /// Does an island stand by itself, wherever that is? The music always does, if it is there.
+    pub fn is_apart(&self, i: Island) -> bool {
+        i == Island::Music || self.places.contains_key(&i)
+    }
     /// Where an island stands by itself, if it does.
     pub fn place_of(&self, i: Island) -> Option<Place> {
         self.places.get(&i).copied().or((i == Island::Music).then_some(Place::TOP))

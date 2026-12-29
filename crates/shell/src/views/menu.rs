@@ -312,7 +312,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Part(island, part) => choices(st, *island, *part),
         Menu::Islands => {
-            let order = st.islands_on(ctx.monitor).chain(st.music_on(ctx.monitor).then_some(Island::Music));
+            let order = st.islands_on(ctx.monitor).chain(st.apart_on(ctx.monitor));
             // What the pill happens to say may be gone by the time it is chosen.
             let open = |island| if island == Island::Pill { Some(Act::Toggle(What::Home)) } else { super::bar::main(st, island, ctx.monitor).map(|m| m.1) };
             order.filter_map(|island| i(NONE, super::settings::island_name(island), open(island)?)).map(Some).collect()

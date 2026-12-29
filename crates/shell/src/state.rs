@@ -1329,10 +1329,15 @@ impl State {
     pub fn music_on(&self, monitor: isize) -> bool {
         self.music_shown() && self.cfg.bar.is_on(Island::Music, self.key(monitor))
     }
-    /// The islands of a screen, from left to right.
+    /// The islands in the rows of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        self.cfg.bar.in_rows().filter(move |i| self.cfg.bar.is_on(*i, key))
+    }
+    /// Those that stand by themselves there. The music is one of them while there is any.
+    pub fn apart_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
+        let key = self.key(monitor);
+        self.cfg.bar.apart().filter(move |i| if *i == Island::Music { self.music_on(monitor) } else { self.cfg.bar.is_on(*i, key) })
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -1564,7 +1569,7 @@ impl State {
         let (what, now) = (self.pill(monitor), Instant::now());
         let news = [self.told_until, self.song_until.filter(|_| what == Pill::Media)].into_iter().flatten().any(|t| t > now);
         let more = what != self.pill_rest() || news || self.keys.is_some_and(|k| k.monitor == monitor);
-        self.cfg.bar.edge.upright() && what != Pill::Idle && more && self.no_place.get() != Some(monitor)
+        self.cfg.bar.edge_of(Island::Pill).upright() && what != Pill::Idle && more && self.no_place.get() != Some(monitor)
     }
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {

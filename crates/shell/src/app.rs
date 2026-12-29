@@ -5,7 +5,7 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::layout;
 use crate::lyrics::{Step, Words};
-use crate::overlay::{belongs_to, floats, in_the_middle, orphaned, stand, Known, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{belongs_to, floats, in_the_middle, loner, orphaned, stand, Known, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -732,7 +732,7 @@ impl App {
 
     /// The pill of an upright bar says in full what has just begun, before it goes on in short.
     fn tell_upright(&mut self) {
-        let news = self.st.cfg.bar.edge.upright().then(|| self.st.pill_news()).flatten();
+        let news = self.st.cfg.bar.edge_of(Island::Pill).upright().then(|| self.st.pill_news()).flatten();
         if news != self.pill_told {
             self.st.told_until = news.is_some().then(|| Instant::now() + TOLD);
             self.pill_told = news;
@@ -1062,7 +1062,7 @@ impl App {
                     // It stays under its menu, which looks here again as it closes.
                     return;
                 }
-                self.called = crate::input::called(over.map(|(id, i)| (id, i, self.rests(id, i).is_some())), self.called);
+                self.called = crate::input::called(over.map(|(id, i)| (id, i, self.rests(id, i).is_some())), self.called, |i| self.st.cfg.bar.is_apart(i));
                 if self.called.is_some_and(|(id, i)| self.screen(id).is_some_and(|s| s.stand(i) != Stand::Out)) {
                     // Whoever has just called it is still looking for something in it.
                     self.later(Tick::Tip, CALLED);
@@ -2128,7 +2128,7 @@ impl App {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m, full == Some(m.id), game)?);
         }
         for s in &self.screens {
-            crate::drop::accept(s.input);
+            crate::drop::accept(s.input, s.input);
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
@@ -2229,7 +2229,7 @@ impl App {
         let s = self.screens.iter().find(|s| s.input == win)?;
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
         let what = self.st.pill(s.m.id);
-        if s.edge.upright() {
+        if self.st.cfg.bar.edge_of(Island::Pill).upright() {
             return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
         (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
@@ -2516,12 +2516,11 @@ impl App {
             if self.st.hide_on(s.m.id) == Hide::Covered && reached(s.area(&self.st)) {
                 self.reached.push(s.m.id);
             }
-            let music = self.st.music_on(s.m.id);
-            if music && self.st.cfg.bar.rest_of(Island::Music).is_none() && reached(s.music_area(&self.st)) {
+            if self.st.music_on(s.m.id) && self.st.cfg.bar.rest_of(Island::Music).is_none() && reached(s.whole_area(&self.st, Island::Music)) {
                 self.beneath.push((s.m.id, Island::Music));
             }
             let under = |i: &Island| s.rest_area(&self.st, *i).is_some_and(reached);
-            self.beneath.extend(self.st.islands_on(s.m.id).chain(music.then_some(Island::Music)).filter(under).map(|i| (s.m.id, i)));
+            self.beneath.extend(self.st.islands_on(s.m.id).chain(self.st.apart_on(s.m.id)).filter(under).map(|i| (s.m.id, i)));
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
             if self.xbox
@@ -2626,12 +2625,16 @@ impl App {
             // As the taskbar of Windows does, until somebody has looked.
             let called = away && !full && self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet();
             let s = &self.screens[n];
-            // What belongs to the music does not need the bar.
-            let of_music = |p: &&Panel| p.what == What::Music || matches!(p.what, What::Menu(_)) && layout::edge_at(&self.st, s.ctx, (p.from.x, p.from.y)) != self.st.cfg.bar.edge;
-            let used = [&self.shown.panel, &self.shown.menu].into_iter().flatten().filter(|p| p.monitor == id).any(|p| of_music(&p));
-            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id && !of_music(p)).map(|p| in_the_middle(&p.what));
+            // What belongs to the music does not need the bar, nor does what belongs to another one that stands by itself, unless it
+            // comes and goes with the bar.
+            let by_itself = |p: &Panel| match loner(&self.st, id, p) {
+                None => (p.what == What::Music).then_some(Island::Music),
+                i => i.filter(|i| *i == Island::Music || self.st.cfg.bar.rest_of(*i).is_some()),
+            };
+            let used: Vec<_> = [&self.shown.panel, &self.shown.menu].into_iter().flatten().filter(|p| p.monitor == id).filter_map(by_itself).collect();
+            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id && by_itself(p).is_none()).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id && !of_music(&p));
+            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id && by_itself(p).is_none());
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -2648,17 +2651,16 @@ impl App {
             let open = self.shown.panel.as_ref().filter(|p| p.monitor == id).and_then(|p| belongs_to(&self.st, &p.what));
             let (mut now, mut rest) = (BTreeMap::new(), BTreeMap::new());
             for i in bar.islands().chain(self.st.music_on(id).then_some(Island::Music)) {
-                let music = i == Island::Music;
                 let covered = self.beneath.contains(&(id, i));
                 let k = Known {
                     covered,
                     // One that is being moved stays whole.
                     pointed: called.is_some_and(|c| s.together(c, i)) || self.shown.held.is_some_and(|h| (h.0, h.1) == (id, i)),
-                    open: if music { used } else { open == Some(i) },
+                    open: used.contains(&i) || open == Some(i) && i != Island::Music,
                     news: self.telling(id, i, full),
                     out: s.stand(i) == Stand::Out,
-                    // The music is at the other edge, and a row of its own.
-                    near: called.is_some_and(|c| (c == Island::Music) == music) && bar.hides(i),
+                    // Who stands by itself is a row of its own.
+                    near: called.is_some_and(|c| c == i || !bar.is_apart(c) && !bar.is_apart(i)) && bar.hides(i),
                     full,
                 };
                 now.insert(i, stand(&bar, i, side, k));
@@ -2721,6 +2723,19 @@ impl App {
         let (x, y) = self.pointer();
         (util::monitor_at(x, y) == s.m.id).then(|| s.off_edge((x, y)))
     }
+    /// The island that a tip or a menu is about which opens there, if that one stands by itself. In what is open of it most is far
+    /// from the edge, and is like any other panel.
+    pub fn owner(&self, monitor: isize, slot: Slot, (x, y): (f32, f32)) -> Option<Island> {
+        let (s, bar) = (self.screen(monitor)?, &self.st.cfg.bar);
+        match slot {
+            Slot::Menu => self.shown.menu.as_ref()?.owner,
+            Slot::Bar(i) if bar.is_apart(i) => {
+                let near = |e: Edge| e.seat((s.ctx.w, s.ctx.h), rect(x, y, 0.0, 0.0)).off < layout::strip(&self.st);
+                (s.surface(slot)?.what.closed() || bar.hangs(i).is_some_and(near)).then_some(i)
+            }
+            _ => None,
+        }
+    }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
@@ -2730,8 +2745,9 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer())
     }
     fn near(&self, s: &Overlay) -> bool {
-        // The pill of an upright bar can be much deeper than the others.
-        let on_it = s.edge.upright() && matches!(self.hover, Some((w, Slot::Bar(_), _)) if w == s.input);
+        // The pill of an upright bar can be much deeper than the others, and who comes and goes with the bar can be anywhere.
+        let on_it =
+            matches!(self.hover, Some((w, Slot::Bar(i), _)) if w == s.input && if self.st.cfg.bar.is_apart(i) { self.st.cfg.bar.rest_of(i).is_none() && i != Island::Music } else { s.edge.upright() });
         on_it || self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.scale)
     }
 
@@ -2813,7 +2829,7 @@ impl App {
         });
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
-        self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)), owner: None });
         self.cover();
         // Before the keyboard: a hidden window cannot have it.
         self.leave_to_game();
@@ -2857,7 +2873,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
-        self.shown.panel = Some(Panel { what, monitor, from });
+        self.shown.panel = Some(Panel { what, monitor, from, owner: None });
         self.shown.tip = None;
         self.soft = true;
         self.softly = Instant::now();
@@ -3048,7 +3064,8 @@ impl App {
             self.hand_back();
         }
     }
-    pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+    /// `owner`: the island that it is about, if that stands by itself.
+    pub fn open_menu(&mut self, what: What, monitor: isize, owner: Option<Island>, x: f32, y: f32) {
         self.clear_tray_menu();
         // What was asked for another menu does not belong into this one.
         jobs::DOCUMENTS.next();
@@ -3072,7 +3089,7 @@ impl App {
             What::Menu(Menu::Part(_, Part::Adapter)) => self.st.adapters = stats::adapters(),
             _ => {}
         }
-        self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0), owner });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {

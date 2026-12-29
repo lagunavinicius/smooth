@@ -204,10 +204,11 @@ pub fn meters(st: &State) -> [(u64, String); 5] {
 /// Those with a curve. It moves on even then.
 pub fn curves(st: &State) -> u64 {
     use super::topic::*;
+    // An upright one has no room for it.
+    let of = |i: Island, t: u64| if st.cfg.bar.edge_of(i).upright() { 0 } else { t };
     match st.cfg.bar.meters {
-        _ if st.cfg.bar.edge.upright() => 0,
-        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
-        Meters::Full => CPU,
+        Meters::Full if gpu(st).1 == GpuShows::Load => of(Island::Cpu, CPU) | of(Island::Gpu, GPU),
+        Meters::Full => of(Island::Cpu, CPU),
         _ => 0,
     }
 }
@@ -546,7 +547,7 @@ pub fn status(st: &State) -> Vec<String> {
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
 fn pinned_tray(st: &State, ctx: Ctx) -> (Vec<usize>, usize) {
-    let (pins, slots) = (st.tray_pins(), ((st.cfg.bar.edge.turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2));
+    let (pins, slots) = (st.tray_pins(), ((st.cfg.bar.edge_of(Island::Tray).turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2));
     let visible = if pins.len() > slots && !st.cfg.bar.tray_arrow { slots - 1 } else { pins.len().min(slots) };
     (pins, visible)
 }
@@ -570,7 +571,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if pins.is_empty() && !others {
         return;
     }
-    let edge = st.cfg.bar.edge;
+    let edge = st.cfg.bar.edge_of(Island::Tray);
     f.gap(5.0);
     if others {
         f.add(28.0, |ui, r| {
@@ -607,7 +608,7 @@ pub fn desk_name(st: &State, n: usize) -> String {
     }
 }
 fn desks(f: &mut Flow, st: &State) {
-    let (c, edge) = (f.c, st.cfg.bar.edge);
+    let (c, edge) = (f.c, st.cfg.bar.edge_of(Island::Desktops));
     f.gap(8.0);
     for (n, d) in st.desks.all.iter().enumerate() {
         let on = n == st.desks.shown;
@@ -1079,7 +1080,7 @@ pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
 /// How wide the title next to an icon is, and all of them together. They share what the icons leave of a good part of the
 /// screen, and go when that is too little to read.
 pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
-    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.cfg.bar.edge.upright() {
+    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.cfg.bar.edge_of(Island::Apps).upright() {
         return (0.0, 0.0);
     }
     let all = st.tasks_on(ctx.monitor);
@@ -1093,7 +1094,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
-    let (c, edge) = (f.c, st.cfg.bar.edge);
+    let (c, edge) = (f.c, st.cfg.bar.edge_of(Island::Apps));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
     f.gap(5.0);

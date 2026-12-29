@@ -22,7 +22,7 @@ pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 /// How many windows of an app stand next to each other: not so many that they cover the icon at an upright bar.
 fn abreast(st: &State, ctx: Ctx) -> usize {
-    if st.cfg.bar.edge.upright() {
+    if st.cfg.bar.edge_of(Island::Apps).upright() {
         (((ctx.w - crate::layout::strip(st) - 36.0) / 236.0) as usize).clamp(1, 4)
     } else {
         4
@@ -905,7 +905,7 @@ mod tests {
                 st.cfg.bar.edge = edge;
                 let s = size(&st, ctx, &what);
                 assert_eq!(s.0, cols as f32 * 236.0 + 20.0, "on {w}");
-                let (icon, r) = (rect(off, 900.0, 38.0, 38.0), crate::layout::above(&st, ctx, rect(off, 900.0, 38.0, 38.0), s, 10.0));
+                let (icon, r) = (rect(off, 900.0, 38.0, 38.0), crate::layout::above(&st, ctx, false, rect(off, 900.0, 38.0, 38.0), s, 10.0));
                 assert!(r.x >= icon.right() || r.right() <= icon.x, "{edge:?} on {w}: {r:?}");
             }
         }

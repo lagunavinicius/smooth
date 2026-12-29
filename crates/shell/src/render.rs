@@ -1275,18 +1275,21 @@ fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32,
 }
 /// The glass of an island, or what is there instead. `mark`: where its mark is, if there is only that.
 #[allow(clippy::too_many_arguments)]
-fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, bottom: bool, shared: Sides, mark: Option<Rect>, scale: f32) {
-    let up = if bottom { -1.0 } else { 1.0 };
+fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, shared: Sides, mark: Option<Rect>, scale: f32) {
+    let up = |e: Edge| if e == Edge::Bottom { -1.0 } else { 1.0 };
     match (joint, mark) {
         (Joint::Plain, _) => glass(p, st, r, radius),
-        (Joint::Black, _) => seam(p, size, st, r, radius, up, shared, scale, Some(Solid::Black)),
-        (Joint::Small, Some(r)) => seam(p, size, st, r, r.h / 2.0, up, shared, scale, Some(Solid::Mark)),
-        (Joint::Small, None) => seam(p, size, st, r, radius, 0.0, shared, scale, None),
+        (Joint::Black(e), _) => seam(p, size, st, r, radius, up(e), shared, scale, Some(Solid::Black)),
+        (Joint::Small(e), Some(r)) => seam(p, size, st, r, r.h / 2.0, up(e), shared, scale, Some(Solid::Mark)),
+        (Joint::Small(_), None) => seam(p, size, st, r, radius, 0.0, shared, scale, None),
     }
 }
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
+    if st.cfg.bar.is_apart(owner) && owner != Island::Apps {
+        return layout::whole(st, sh, ctx, owner);
+    }
     let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
     if owner != Island::Apps {
         return r;
@@ -1301,18 +1304,23 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: 
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let edge = st.cfg.bar.edge;
-    let (mut row, mut beside) = (layout::Row::default(), None);
+    let (mut row, mut beside, mut apart) = (layout::Row::default(), None, Default::default());
+    // An island that stands by itself is drawn as the panel that has grown out of it.
+    let grown = open.and_then(|w| Some((overlay::grows_from(st, w).filter(|i| st.cfg.bar.places.contains_key(i))?, w)));
     let (w, h) = match list.first() {
         None => {
-            let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
+            let panel = open.filter(|_| grown.is_none()).map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w), owner: None });
             row = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None, stands);
             beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p), p.what));
-            let far = row.places.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
+            if !st.cfg.bar.places.is_empty() {
+                apart = layout::all_apart(st, sh, ctx, grown.map(|(i, w)| (i, views::size(st, sh, ctx, w))), stands);
+            }
+            let far = row.places.iter().chain(&apart.0).map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
             edge.turn((edge.turn(screen).0, far + 40.0))
         }
         Some(x) if hangs(x) => {
             let s = views::size(st, sh, ctx, x);
-            (s.0 + 80.0, layout::music(st, ctx, how(st, x), s).bottom() + 40.0)
+            (s.0 + 80.0, layout::apart(st, ctx, Island::Music, how(st, x), s).bottom() + 40.0)
         }
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -1353,8 +1361,14 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: 
                         continue;
                     }
                     let mark = row.marks.iter().find(|m| m.0 == *i).map(|m| there(m.1));
-                    island(p, (pw, ph), st, r, views::radius(st, &what, (r.w, r.h)), layout::joint(st, *i), edge == Edge::Bottom, shared, mark, scale);
+                    island(p, (pw, ph), st, r, views::radius(st, &what, (r.w, r.h)), layout::joint(st, *i), shared, mark, scale);
                     view(p, st, ctx, &what, r, 0.0);
+                }
+                for (i, r) in &apart.0 {
+                    let (r, what) = (there(*r), grown.filter(|g| g.0 == *i).map_or_else(|| stands.what(st, *i), |g| g.1.clone()));
+                    let mark = apart.1.iter().find(|m| m.0 == *i).map(|m| there(m.1));
+                    island(p, (pw, ph), st, r, views::radius(st, &what, (r.w, r.h)), layout::joint(st, *i), [false; 2], mark, scale);
+                    view(p, st, ctx, &what, r, if grown.is_some_and(|g| g.0 == *i) { scroll } else { 0.0 });
                 }
                 if let Some((r, what)) = &beside {
                     let r = there(*r);
@@ -1364,10 +1378,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: 
             }
             Some(x) if hangs(x) => {
                 let s = views::size(st, sh, ctx, x);
-                let (r, mark) = (layout::music(st, ctx, how(st, x), s), layout::music_mark(st, ctx, how(st, x)));
+                let how = how(st, x);
+                let (r, mark) = (layout::apart(st, ctx, Island::Music, how, s), layout::its_mark(st, ctx, Island::Music).filter(|_| how == Stand::Detail));
                 let there = |q: Rect| q.offset(40.0 - r.x, 0.0);
                 let (r, mark) = (there(r), mark.map(there));
-                island(p, (pw, ph), st, r, views::radius(st, x, (r.w, r.h)), layout::joint(st, Island::Music), false, [false; 2], mark, scale);
+                island(p, (pw, ph), st, r, views::radius(st, x, (r.w, r.h)), layout::joint(st, Island::Music), [false; 2], mark, scale);
                 view(p, st, ctx, x, r, scroll);
             }
             Some(x) => {
