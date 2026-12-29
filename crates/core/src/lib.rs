@@ -6,6 +6,7 @@ pub mod calc;
 pub mod codes;
 pub mod config;
 pub mod date;
+pub mod drag;
 pub mod drops;
 pub mod edit;
 pub mod feeds;
