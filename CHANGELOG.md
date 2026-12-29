@@ -54,6 +54,21 @@ Not released yet. This is what is in so far; more is on its way.
   three small rings next to the clock that turn orange and red when a battery runs low.
 - Airplane mode has its own symbol in the bar.
 - The glow at the edge of the screen that shows when you call a hidden bar with the mouse can be switched off.
+- Choose what the pill shows while nothing is going on: a greeting, the date, the weather, words of your own, only a dot, or nothing at all.
+  With nothing it leaves the bar and comes back when there is something to say.
+- The brightness keys of a laptop show in the pill, like the volume, and the Windows bubble stays away.
+- The pill can show Caps Lock, Num Lock and another sound output for a moment (Settings → Islands, off by default).
+- Point at the music in the pill and it offers previous, pause and next (Settings → Islands, off by default).
+- Choose whether the pill shows music at all, and leave out single players, such as the browser. Such a player also makes way for another
+  one that plays.
+- The pill can show how far the song is, with a thin line (Settings → Islands, off by default).
+- The music card in Home has the volume of the player, and a dot for each player, so that you can go straight to the right one.
+- A click on the song in Home brings the browser window forward in which it plays.
+- The words of the song in the pill, line by line, and all of them in Home, where a click jumps to a line. They come from lrclib.net, which
+  gets title and artist, so this is off until you switch it on (Settings → Islands).
+- A click on the music can open just the player, a small panel with its volume, instead of all of Home (Settings → Islands, off by default).
+- A finished download waits in the pill: click to open it, show it in its folder or drag it away. Programs are only shown in their folder
+  (Settings → Notifications, off by default).
 
 ### Better
 
@@ -100,6 +115,8 @@ Not released yet. This is what is in so far; more is on its way.
 - Win+E and the folders in Smooth open with the file manager you use, if it has registered itself for folders.
 - A right click on another app goes straight to its menu, without a click to close the first one.
 - The highlight glides over the gaps between two rows instead of going out and coming back.
+- The pill keeps its width while it shows the volume, so the islands beside it stay where they are.
+- Dragging the brightness of an external monitor is quicker.
 
 ### Fixed
 
@@ -155,6 +172,7 @@ Not released yet. This is what is in so far; more is on its way.
   that of their window.
 - The sound after changing the volume plays at the new volume, and not at all while the sound is off.
 - Events in calendars that write the time with a small "z" are at the right hour.
+- The bars beside the music also dance on headphones and sound cards with many channels.
 
 ## 0.6.0
 

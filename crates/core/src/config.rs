@@ -742,6 +742,19 @@ pub struct PillCfg {
     /// Show the brightness, and not the bubble of Windows. Hiding that takes a window of Explorer in hand, so it is off until
     /// somebody wants it.
     pub brightness: bool,
+    /// Caps Lock, Num Lock and another sound output show for a moment.
+    pub changes: bool,
+    pub music: bool,
+    /// Players whose music it leaves out, by the names Windows has for them.
+    pub quiet: Vec<String>,
+    /// Keys for the music while it is pointed at.
+    pub keys: bool,
+    /// A line that shows how far the song is.
+    pub progress: bool,
+    /// A click on the music opens the player alone, not all of Home.
+    pub player: bool,
+    /// The words of the song, line by line. They come from the internet.
+    pub lyrics: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -817,6 +830,8 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    /// So do files that were downloaded.
+    pub downloads: bool,
     pub muted: Vec<String>,
 }
 
@@ -946,7 +961,9 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: false }
+        // Upstream has the brightness and the keys on. Here both wait to be asked for: the first makes a window of Windows transparent,
+        // the second changes what pointing at the pill does.
+        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: false, changes: false, music: true, quiet: vec![], keys: false, progress: false, player: false, lyrics: false }
     }
 }
 impl Default for Home {
@@ -966,7 +983,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, downloads: false, muted: vec![] }
     }
 }
 impl Default for Games {

@@ -1,5 +1,6 @@
 //! The pill's main panel: music, timer, things kept, the day.
 use super::bar::{greeting, music_color};
+use crate::lyrics::Words;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
@@ -25,8 +26,15 @@ fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
     [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
+fn has_lyrics(st: &State) -> bool {
+    st.reads_along()
+}
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
+    // The words have their button where the song is.
+    if st.tab == Tab::Lyrics && has_lyrics(st) {
+        return Some(Tab::Lyrics);
+    }
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
@@ -103,6 +111,27 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     (W, parts(st, ctx).height(st, weeks(st)).min(ctx.h - 24.0))
 }
 
+pub fn player_size(st: &State) -> (f32, f32) {
+    (W, PAD * 2.0 + 116.0 + if tab(st) == Some(Tab::Lyrics) { 10.0 + LIST } else { 0.0 })
+}
+pub fn draw_player(ui: &mut Ui) {
+    let mut a = ui.p.area().inset(PAD, PAD);
+    media(ui, a.cut_top(116.0));
+    a.cut_top(10.0);
+    if tab(ui.st) == Some(Tab::Lyrics) {
+        match rows(ui.st, Tab::Lyrics) {
+            0 => no_words(ui, a),
+            n => ui.out.body = Some((a, n as f32 * row_height(Tab::Lyrics))),
+        }
+    }
+}
+fn no_words(ui: &mut Ui, list: Rect) {
+    let st = ui.st;
+    // Until there is an answer it only says whose words they are going to be.
+    let title = if matches!(st.words(), Words::Coming) { st.track.as_ref().map_or("", |t| &t.title) } else { tr("No lyrics for this song") };
+    ui.empty(list, g::TEXT, title, tr("They come from lrclib.net"));
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let parts = parts(st, ui.ctx);
@@ -142,6 +171,7 @@ pub fn draw(ui: &mut Ui) {
                         Tab::Stash => (tr("Stash"), 0),
                         Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                         Tab::Notes => (tr("Notifications"), st.unread()),
+                        Tab::Lyrics => (tr("Lyrics"), 0),
                     };
                     (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
                 })
@@ -170,6 +200,7 @@ pub fn draw(ui: &mut Ui) {
                     ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
                 }
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+                Tab::Lyrics => no_words(ui, list),
             }
         } else {
             let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
@@ -194,6 +225,14 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
+/// The name of a program that plays. Some go by a file, others by a number.
+pub fn player_name(st: &State, source: &str) -> String {
+    match player_target(st, source) {
+        Some(Act::App(id) | Act::Launch(id)) => st.app_name(&id),
+        _ => st.app_name(source),
+    }
+}
+
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
@@ -203,18 +242,66 @@ fn media(ui: &mut Ui, r: Rect) {
     cover(ui, t, a.cut_left(92.0), 13.0);
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
-    another(ui, t, &mut top);
+    another(ui, t, &mut top, true);
+    if has_lyrics(st) {
+        let on = tab(st) == Some(Tab::Lyrics);
+        let b = top.cut_right(34.0);
+        let b = rect(b.x, b.y - 3.0, 28.0, 28.0);
+        if on {
+            ui.p.fill(b, 14.0, tint.alpha(0.3));
+        }
+        let back = tabs(st).first().copied().unwrap_or_default();
+        ui.icon_button(b, g::TEXT, tr("Lyrics"), Act::Tab(if on { back } else { Tab::Lyrics })).role = Role::Toggle(on);
+    }
     names(ui, t, top);
     let mut keys = a.cut_bottom(32.0);
     if t.duration > 0.0 {
-        seek(ui, t, rect(a.x, a.y + 3.0, a.w, 14.0));
-        let w = 56.0;
-        ui.text(&countdown(t.now() as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+        let whole = countdown(t.duration as i64);
+        let w = ui.p.measure(&whole, 11.5, 400) + 10.0;
+        let mut row = rect(a.x, a.y + 3.0, a.w, 14.0);
+        ui.text(&countdown(t.now() as i64), row.cut_left(w), 11.5, 400, c.dim);
+        ui.right(&whole, row.cut_right(w), 11.5, 400, c.dim);
+        seek(ui, t, row);
     }
-    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    keys.cut_left(18.0);
+    loudness(ui, keys, &t.app);
 }
 
+/// The volume of the program that plays, not of the computer.
+fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
+    let (st, c) = (ui.st, ui.c);
+    let app = st.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
+    let windows = st.wins.iter().flat_map(|w| [w.aumid.as_str(), st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
+    let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
+    let mixer = &st.sound.sessions;
+    let found = smooth_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs, app.map_or("", |a| a.place.trim_end_matches('\\')));
+    let Some(s) = found.and_then(|exe| mixer.iter().find(|s| s.exe == exe)) else { return };
+    let (name, v) = (player_name(st, source), if s.muted { 0.0 } else { s.volume.clamp(0.0, 1.0) });
+    let icon = ui.icon_button(
+        r.cut_left(28.0).center(28.0, 28.0),
+        if s.muted { g::MUTE } else { super::bar::loud(v) },
+        &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }),
+        Act::MuteApp(s.exe.clone(), !s.muted),
+    );
+    icon.role = Role::Toggle(s.muted);
+    let line = rect(r.x + 4.0, r.y, r.w - 10.0, r.h);
+    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+    ui.p.fill(bar, 2.0, c.track);
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, c.dim);
+    ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, c.text);
+    let spot = ui.spot(line, &format!("{}: {name}", tr("Volume")), 0.0, Act::Slide(Slide::App(s.exe.clone())));
+    (spot.role, spot.glow, spot.value) = (Role::Slider, None, v);
+    spot.tip = Some(format!("{name}, {}", super::bar::percent(v)));
+}
+
+/// Open the program that plays, at the window with the song if it has several.
+fn to_player(st: &State, source: &str) -> Option<Act> {
+    player_target(st, source).map(|act| match act {
+        Act::App(id) => Act::Playing(id),
+        other => other,
+    })
+}
 /// The cover, which opens the player.
 pub(super) fn cover(ui: &mut Ui, t: &Track, r: Rect, round: f32) {
     let (st, c) = (ui.st, ui.c);
@@ -226,16 +313,30 @@ pub(super) fn cover(ui: &mut Ui, t: &Track, r: Rect, round: f32) {
             ui.picture(&IconRef::App(t.app.clone()), r.center(k, k));
         }
     }
-    if let Some(act) = player_target(st, &t.app) {
+    if let Some(act) = to_player(st, &t.app) {
         let s = ui.spot(r, tr("Open"), round, act);
         s.detail = t.title.clone();
     }
 }
-/// The button that goes on to the next player, if there are several, at the right end of `top`.
-pub(super) fn another(ui: &mut Ui, t: &Track, top: &mut Rect) {
+/// The button that goes on to the next player, if there are several, at the right end of `top`, with `dots` one below it for each.
+pub(super) fn another(ui: &mut Ui, t: &Track, top: &mut Rect, dots: bool) {
+    let (st, c) = (ui.st, ui.c);
     if t.sources > 1 {
-        let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(Cmd::Other));
+        // With a dot for each, one goes straight to the right one. A long row of them says nothing.
+        let dots = if dots && t.sources <= 5 { t.sources } else { 0 };
+        let b = top.cut_right((dots as f32 * 13.0).max(30.0));
+        let button = if dots > 0 { rect(b.cx() - 14.0, b.y - 3.0, 28.0, 28.0) } else { rect(b.x, b.y, 28.0, 28.0) };
+        ui.icon_button(button, g::CAST, tr("Another player"), Act::Media(Cmd::Source(t.source.map_or(0, |i| (i + 1) % t.sources))));
+        for i in 0..dots {
+            let r = rect(b.cx() + (i as f32 - dots as f32 / 2.0) * 13.0, b.y + 25.0, 13.0, 15.0);
+            let on = t.source == Some(i);
+            ui.p.circle(r.cx(), r.cy(), if on { 3.0 } else { 2.5 }, if on { c.text } else { c.faint });
+            let who = st.players.get(i).filter(|_| st.players.len() == t.sources).map(|p| player_name(st, &p.app));
+            let s = ui.spot(r, who.as_deref().unwrap_or(tr("Another player")), 6.5, Act::Media(Cmd::Source(i)));
+            s.role = Role::Toggle(on);
+            s.tip = who;
+        }
+        top.cut_right(6.0);
     }
 }
 /// Title and artist, which open the player as well.
@@ -244,7 +345,7 @@ pub(super) fn names(ui: &mut Ui, t: &Track, top: Rect) {
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
-    if let Some(act) = player_target(st, &t.app) {
+    if let Some(act) = to_player(st, &t.app) {
         let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
         let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
         let s = ui.spot(hit, tr("Open"), 8.0, act);
@@ -325,6 +426,7 @@ fn rows(st: &State, t: Tab) -> usize {
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => st.todos.len(),
         Tab::Notes => st.notes.len(),
+        Tab::Lyrics => st.verses().map_or(0, |s| s.lines.len().max(s.plain.len())),
     }
 }
 fn row_height(t: Tab) -> f32 {
@@ -332,6 +434,7 @@ fn row_height(t: Tab) -> f32 {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
+        Tab::Lyrics => 34.0,
     }
 }
 pub fn ago(st: &State, utc: i64) -> String {
@@ -396,6 +499,26 @@ pub fn body(ui: &mut Ui) {
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
+            }
+        }
+        Tab::Lyrics => {
+            let now = st.line();
+            let seek = st.track.as_ref().is_some_and(|t| t.can_seek);
+            let Some(song) = st.verses() else { return };
+            // Without times they are only there to be read.
+            let timed = !song.lines.is_empty();
+            let lines: Vec<(&str, Option<f64>)> = if timed { song.lines.iter().map(|l| (l.text.as_str(), Some(l.at))).collect() } else { song.plain.iter().map(|l| (l.as_str(), None)).collect() };
+            for (i, (text, at)) in lines.into_iter().enumerate() {
+                let r = a.cut_top(h);
+                let words = if text.is_empty() && timed { "♪" } else { text };
+                if timed && i == now.unwrap_or(0) {
+                    ui.out.centre = Some(r);
+                }
+                if let Some(at) = at.filter(|_| seek) {
+                    ui.spot(r.inset(0.0, 1.0), words, 10.0, Act::Media(Cmd::Seek(at)));
+                }
+                let (size, weight, color) = if now == Some(i) { (14.5, 600, c.text) } else { (13.5, 400, c.dim) };
+                ui.text(words, r.inset(12.0, 0.0), size, weight, color);
             }
         }
         Tab::Notes => {

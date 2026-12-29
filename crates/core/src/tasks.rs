@@ -65,6 +65,13 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// The window of a player to bring forward: the one that names the song, as a browser does for the page in front, or else any.
+pub fn playing(song: &str, windows: &[(isize, &str)], active: isize) -> Option<isize> {
+    let song = song.trim().to_lowercase();
+    let all = |named: bool| windows.iter().filter(|w| !named || !song.is_empty() && w.1.to_lowercase().contains(&song)).map(|w| w.0).collect::<Vec<_>>();
+    to_show(&all(true), active).or_else(|| to_show(&all(false), active))
+}
+
 /// A click outside a menu only closes it, unless it asks for a different app's menu.
 pub fn switch_menu(open: Option<&str>, requested: Option<&str>) -> bool {
     matches!((open, requested), (Some(a), Some(b)) if a != b)
@@ -255,6 +262,22 @@ pub fn media_app(source: &str, apps: &[(&str, &str)]) -> Option<usize> {
     let of_source = |a: &(&str, &str)| a.1.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(source));
     let first = apps.iter().position(of_source)?;
     apps.iter().filter(|a| of_source(a)).all(|a| a.1.eq_ignore_ascii_case(apps[first].1)).then_some(first)
+}
+
+/// Which program in the mixer is the one that plays? `apps` are (id, program), `place` the folder of its package. When more
+/// than one could be meant it is none, rather than turning down the wrong one.
+pub fn media_audio<'a>(source: &str, mixer: impl Iterator<Item = &'a str>, apps: impl Iterator<Item = (&'a str, &'a str)> + Clone, place: &str) -> Option<&'a str> {
+    if source.is_empty() {
+        return None;
+    }
+    let same = |s: &str| source.eq_ignore_ascii_case(s);
+    let file = source.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
+    let inside = |exe: &str| !place.is_empty() && exe.split_at_checked(place.len()).is_some_and(|(dir, rest)| dir.eq_ignore_ascii_case(place) && rest.starts_with('\\'));
+    let mut all = mixer
+        .filter(|exe| !exe.is_empty())
+        .filter(|exe| same(exe) || file && exe.rsplit('\\').next().is_some_and(same) || apps.clone().any(|(id, program)| same(id) && exe.eq_ignore_ascii_case(program)) || inside(exe));
+    let first = all.next()?;
+    all.next().is_none().then_some(first)
 }
 
 /// Something pinned to the Windows taskbar.
@@ -575,7 +598,24 @@ mod tests {
         assert_eq!(media_app("Spotify.exe", &[spotify, ("Shortcut", spotify.1)]), Some(0));
         assert_eq!(media_app("Spotify.exe", &[spotify, ("Copy", r"D:\Old\Spotify.exe")]), None);
     }
-
+    #[test]
+    fn only_the_volume_of_the_player_itself() {
+        let (player, other) = (r"C:\Apps\Player.exe", r"D:\Tools\Player.exe");
+        let mixer = ["", player, other, r"C:\Apps2\Game.exe"];
+        let apps = [("Music.App", player), ("Browser", other)];
+        let find = |source, place| media_audio(source, mixer.into_iter(), apps.into_iter(), place);
+        assert_eq!((find("music.app", ""), find(other, "")), (Some(player), Some(other)));
+        assert_eq!(find("Store!Music", r"C:\Apps"), Some(player));
+        assert_eq!((find("player.exe", ""), find("", ""), find("Unknown", "")), (None, None, None));
+        assert_eq!(media_audio("PLAYER.EXE", ["", player].into_iter(), apps.into_iter(), ""), Some(player));
+    }
+    #[test]
+    fn the_window_with_the_song_in_its_title() {
+        let all = [(1, "Mail - Browser"), (2, "Northern Lights - Videos - Browser"), (3, "NORTHERN LIGHTS live - Browser")];
+        assert_eq!([1, 2, 3].map(|active| playing("Northern Lights", &all, active)), [Some(2), Some(2), Some(3)]);
+        assert_eq!([1, 3].map(|active| playing("In another tab", &all, active)), [Some(1), Some(3)]);
+        assert_eq!((playing(" ", &all, 9), playing("Northern Lights", &[], 1)), (Some(1), None));
+    }
     #[test]
     fn whose_window() {
         let apps = [

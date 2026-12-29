@@ -38,6 +38,8 @@ pub enum Key {
     Mute,
     /// Keys that may have changed the language of the keyboard, or how its input method writes.
     Language,
+    /// Caps Lock, or Num Lock with `true`, was pressed and is on from now, or off.
+    Lock(bool, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -53,6 +55,8 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static ISLANDS: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
+/// Whether anybody wants to know of `Key::Lock`.
+pub static LOCKS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -458,6 +462,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let v = VIRTUAL_KEY(vk);
                 if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                     SNIP.store(GetTickCount64(), Relaxed);
+                }
+                if matches!(v, VK_CAPITAL | VK_NUMLOCK) && LOCKS.load(Relaxed) {
+                    // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
+                    let was = GetKeyState(v.0 as i32) & 1 != 0;
+                    if down && !held(v) {
+                        // The key has not done its work yet.
+                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(v == VK_NUMLOCK, !was))));
+                    }
                 }
                 let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
                 let language = LANGUAGE.load(Relaxed);

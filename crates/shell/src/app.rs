@@ -7,6 +7,7 @@ use crate::lyrics::{Step, Words};
 use crate::overlay::{belongs_to, in_the_middle, orphaned, stand, Known, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
+use crate::ui::g;
 use crate::update::Answer;
 use crate::views::{self, topic};
 use crate::win::{self, Call, Ev};
@@ -75,6 +76,8 @@ pub enum Tick {
     /// The pointer has rested on the preview of a window.
     Peek,
     Tip,
+    /// The pointer has rested on the music in the pill.
+    Keys,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -304,6 +307,8 @@ pub struct App {
     looks: u32,
     /// The player whose sound moves the bars.
     listening: Option<String>,
+    /// Whether the volume of single programs can be seen.
+    mixing: bool,
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
@@ -327,6 +332,8 @@ pub struct App {
     pub theirs: crate::start::Theirs,
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
+    /// Where the sound went when it was last heard of.
+    output: String,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
@@ -397,6 +404,7 @@ impl App {
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         st.installed = crate::install::installed();
+        media::quiet(&st.cfg.pill.quiet);
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -471,6 +479,7 @@ impl App {
             visible: true,
             looks: 0,
             listening: None,
+            mixing: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
@@ -485,6 +494,7 @@ impl App {
             shots: Default::default(),
             theirs: Default::default(),
             bubble: Default::default(),
+            output: String::new(),
             sketch: None,
             taking: None,
             reveal: false,
@@ -512,6 +522,9 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         wins::watch_xbox(a.link.post(Msg::Xbox));
         os::privacy::watch(a.link.post(Msg::InUse));
+        if a.st.cfg.alerts.downloads {
+            os::downloads::watch(a.link.post(Msg::Downloaded));
+        }
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         os::files::watch(&util::data_dir(), a.link.post(|()| Msg::DataChanged));
         a.refresh_apps();
@@ -706,6 +719,7 @@ impl App {
     }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
+        self.media_keys();
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -733,21 +747,32 @@ impl App {
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
         }
+        let mixing = match self.panel() {
+            Some(What::Quick(Quick::Sound)) => true,
+            Some(What::Quick(Quick::Main)) => self.st.mixer,
+            Some(What::Home) => self.st.cfg.home.media && self.st.track.is_some(),
+            Some(What::Player) => true,
+            _ => false,
+        };
+        if mixing != std::mem::replace(&mut self.mixing, mixing) {
+            let _ = self.to.audio.send(audio::Cmd::Watch(mixing));
+        }
         // The second hand: a running timer, or a song that is being looked at.
-        let looked_at = matches!(self.panel(), Some(What::Home | What::Music));
+        let card = self.music_card();
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if looked_at && self.st.song_runs() {
+        } else if (card || self.progress()) && self.st.song_runs() {
             self.after(Tick::Second, 1000);
         }
         // Words that are being sung to, until the next one. A song that has been moved or stopped makes this wrong.
         self.cancel(Tick::Sung);
-        if self.st.song_runs() && self.screens.iter().any(|s| s.sings()) {
+        let word = self.screens.iter().any(|s| s.sings());
+        if self.st.song_runs() && (word || self.sings()) {
             if let (Words::Here(song), Some(t)) = (self.st.words(), &self.st.track) {
-                if let Some(d) = crate::lyrics::next_in(&song.lines, t.now(), t.duration) {
+                if let Some(d) = crate::lyrics::next_in(&song.lines, t.now(), t.duration, word) {
                     self.at(Tick::Sung, Instant::now() + d);
                 }
             }
@@ -762,6 +787,7 @@ impl App {
             self.st.keyboard_until,
             self.st.song_until,
             self.st.light.map(|l| l.1),
+            self.st.hint.as_ref().map(|h| h.until),
             self.st.toast.as_ref().map(|t| t.until),
             self.st.code.as_ref().map(|c| c.until),
             self.st.shot.map(|s| s.until),
@@ -772,8 +798,10 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        // Also during a game: a screen that it covers shows no wave, and the others are still looked at.
-        let dance = self.visible && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        // Also during a game: a screen that it covers shows no wave, and the others are still looked at. While the keys of
+        // the music are there, the wave is only away for a moment.
+        let wave = self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave());
+        let dance = self.visible && playing && !self.motion.reduced && wave;
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
@@ -818,7 +846,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.st.song_runs() && matches!(self.panel(), Some(What::Home | What::Music)) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.st.song_runs() && (self.progress() || self.music_card()) { topic::MEDIA } else { 0 };
             }
             Tick::Lyrics => self.look_for_words(),
             Tick::Sung => self.dirty |= topic::LYRICS,
@@ -908,6 +936,14 @@ impl App {
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
             Tick::Peek => self.peek_now(),
+            // Nothing may change between press and release.
+            Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
+            Tick::Keys => {
+                if let Some((monitor, width)) = self.over_music() {
+                    self.st.keys = Some(Keys { monitor, width, hold: false });
+                    self.dirty |= topic::PILL;
+                }
+            }
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1369,7 +1405,8 @@ impl App {
             }
             None => st.cover = None,
         }
-        if let Some(d) = st.song_news(t.as_ref()) {
+        // Whoever points at the pill sees the song, and it is not to jump under the pointer.
+        if let Some(d) = st.song_news(t.as_ref()).filter(|_| st.keys.is_none()) {
             st.song_until = Some(Instant::now() + d);
             for s in &self.screens {
                 s.land(Island::Pill, self.motion);
@@ -1395,6 +1432,9 @@ impl App {
         if other {
             self.later(Tick::Lyrics, crate::lyrics::SETTLED);
         }
+        if self.st.track.is_none() && self.panel() == Some(&What::Player) {
+            self.close(false);
+        }
     }
 
     pub fn message(&mut self, m: Msg) {
@@ -1406,7 +1446,7 @@ impl App {
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
-                if st.between_songs(t.as_ref(), self.shown.panel.is_some()) {
+                if st.between_songs(t.as_ref(), self.shown.panel.is_some() || st.keys.is_some()) {
                     self.next_track = t;
                     self.after(Tick::Song, 350);
                 } else {
@@ -1439,6 +1479,12 @@ impl App {
                     smooth_platform::indicator::volume_ends(s.volume <= 0.0 || s.volume >= 1.0);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                    // The first news only says how things are.
+                    let there = std::mem::replace(&mut self.output, self.st.sound.device.clone());
+                    if let Some(d) = self.st.sound.devices.iter().find(|d| !there.is_empty() && d.id != there && d.id == self.st.sound.device) {
+                        let (glyph, name) = (if d.headphones { g::HEADPHONES } else { g::SPEAKER }, d.name.clone());
+                        self.hint(glyph, &name, "");
+                    }
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
@@ -1540,6 +1586,7 @@ impl App {
                 };
             }
             Msg::Copied(c) => self.copied(c),
+            Msg::Downloaded(d) => self.downloaded(d),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {
@@ -1850,6 +1897,7 @@ impl App {
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         (self.called, self.shut) = (None, false);
+        self.st.keys = None;
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
@@ -1873,6 +1921,52 @@ impl App {
         self.look_around();
     }
 
+    /// Whether a panel with the music card is open.
+    pub fn music_card(&self) -> bool {
+        matches!(self.panel(), Some(What::Home | What::Player | What::Music))
+    }
+    /// Whether somebody can see in the pill or in Home which line is being sung.
+    fn sings(&self) -> bool {
+        let read = matches!(self.panel(), Some(What::Home | What::Player)) && self.st.tab == Tab::Lyrics;
+        let shown = self.sees_pill() && self.st.pill() == Pill::Media && crate::views::singing(&self.st);
+        (read || shown) && self.st.music().is_some_and(|t| t.playing)
+    }
+    /// Can the pill be seen on some screen? Next to a game it can, on another one.
+    fn sees_pill(&self) -> bool {
+        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill))
+    }
+    /// Whether somebody can see in the pill how far the song is.
+    fn progress(&self) -> bool {
+        self.st.cfg.pill.progress && self.sees_pill() && self.st.pill() == Pill::Media
+    }
+    /// The screen where the pointer is on music in the pill, and how wide that is.
+    fn over_music(&self) -> Option<(isize, f32)> {
+        let (win, slot @ Slot::Bar(Island::Pill), _) = self.hover? else { return None };
+        let s = self.screens.iter().find(|s| s.input == win)?;
+        let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
+        (self.st.cfg.pill.keys && self.st.pill() == Pill::Media).then_some((s.m.id, f.rect.w))
+    }
+    /// Its keys come when the pointer rests there, not when it passes by, and go with it.
+    pub fn media_keys(&mut self) {
+        match (self.over_music(), self.st.keys) {
+            (Some(o), Some(k)) if o.0 == k.monitor => {}
+            (None, None) => self.cancel(Tick::Keys),
+            (_, Some(_)) => {
+                self.st.keys = None;
+                self.dirty |= topic::PILL;
+            }
+            (Some(_), None) if !self.waiting(Tick::Keys) => self.after(Tick::Keys, 140),
+            _ => {}
+        }
+    }
+    /// Show for a moment that something small has changed.
+    pub fn hint(&mut self, glyph: char, what: &str, how: &'static str) {
+        if self.st.cfg.pill.changes {
+            self.st.hush();
+            self.st.hint = Some(Hint { glyph, what: what.into(), how, until: Instant::now() + Duration::from_millis(1800) });
+            self.dirty |= topic::PILL;
+        }
+    }
     /// Whether the pill shows the brightness, and not Windows. That needs a bar that can be seen: on the lock screen there is none.
     fn tells_brightness(&self) -> bool {
         self.st.cfg.pill.brightness && self.st.bright.is_some() && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
@@ -1899,7 +1993,9 @@ impl App {
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         keys::ISLANDS.store(on && self.st.cfg.bar.any_hides(), Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        let locks = self.st.cfg.pill.changes;
+        keys::LOCKS.store(on && locks, Relaxed);
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2256,8 +2352,8 @@ impl App {
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now);
-        let song = st.track.is_some() && st.song_until.is_some_and(|t| t > now);
+        let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
+        let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
         level || !full && (shot || song || typing || st.toast.as_ref().is_some_and(|t| t.until > now) || code || st.prompt.is_some())
@@ -2421,8 +2517,6 @@ impl App {
     fn prepare(&mut self, w: &What) {
         self.watch(Some(w));
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
-        let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
@@ -2436,6 +2530,10 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
+                // Without the music card there would be no button to leave them.
+                if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
+                    self.st.tab = Tab::Stash;
+                }
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
             }
@@ -2506,7 +2604,6 @@ impl App {
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
-        let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.watch(None);
         self.show_focus(None);
         self.soft = false;
@@ -2961,9 +3058,12 @@ impl App {
         if was.bar.any_hides() != now.bar.any_hides() {
             self.take_keys();
         }
-        if was.bar.lyrics_wanted() != now.bar.lyrics_wanted() {
+        let words = |c: &Config| c.bar.lyrics_wanted() || c.pill.lyrics && c.pill.music && !c.bar.music_apart();
+        if words(&was) && !words(&now) {
             // Who switches it off does not want to be remembered either.
             self.st.lyrics = Default::default();
+        }
+        if words(&now) && (was.pill != now.pill || was.bar != now.bar) {
             self.later(Tick::Lyrics, 0);
         }
         let g = |c: &Config| {
@@ -2974,9 +3074,26 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        } else if was.pill.changes != now.pill.changes {
+            self.take_keys();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
+        }
+        if was.pill.quiet != now.pill.quiet {
+            media::quiet(&now.pill.quiet);
+            let _ = self.to.media.send(media::Cmd::Sessions);
+            if self.panel() == Some(&What::Music) && !self.st.music_shown() {
+                self.close(false);
+            }
+            self.follow();
+            self.look_around();
+        }
+        if was.alerts.downloads != now.alerts.downloads {
+            os::downloads::stop();
+            if now.alerts.downloads {
+                os::downloads::watch(self.link.post(Msg::Downloaded));
+            }
         }
         if was.weather.town != now.weather.town {
             self.st.weather = None;

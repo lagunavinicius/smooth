@@ -187,6 +187,19 @@ No message tells other programs of a change. The hook gives a hint after the key
 `HSHELL_LANGUAGE`, and another window in front is a reason too. Each time a thread of its own looks twice, 60 and 240 ms later. How an input
 method writes (あ or A) has to be asked of the other window; that waits 100 ms at most, and only happens for languages that have such a thing.
 
+## Music in the pill
+
+Pointing at the music brings its keys, 140 ms later, so that a pointer passing by changes nothing. The pill keeps the width it had (`state::Keys`)
+until the pointer leaves, also when the next song has another title. Otherwise the keys and the neighbours would run away from the pointer.
+
+The keys come only if somebody has switched them on (`pill.keys`), as they change what pointing at the pill does. A player that is left out
+(`pill.quiet`) is left out of the island of the music as well.
+
+The words of a song can be read in the pill, one line at a time, and in a list in Home (`pill.lyrics`, off from the start). They are the same ones that
+stand beside the player at the top of the screen, looked for in the same place and by the same rules: see *Lyrics* below. The pill and Home only hear of
+the next line, not of single words, and only while they can be seen. All lines share one width in the pill. In Home the list is brought to the line that
+is being sung when that changes (`Out::centre`), so one can scroll it in between; beside the player it follows by itself (`Out::follow`).
+
 ## Handing on the keyboard
 
 Start needs the keyboard, so its window is the one in front when something is launched from it. Windows lets a program we start take over from there,
@@ -215,6 +228,10 @@ copying, and the pill says so.
 A picture counts as a screenshot if it comes from a program that takes them, or right after the keys for one. It then flies from
 the pointer to its place in the pill. While the editor of the Snipping Tool is in front, each stroke copies the picture again;
 only the last version is worth keeping, so it replaces the one before.
+
+A download is complete when a browser gives the file its real name, after one such as `.crdownload` or `.part`. While the switch for it is on, a
+thread sleeps until a name in that folder changes (`platform/downloads.rs`); it never looks by itself. A click opens the file, but one that would
+start something is only shown in its folder.
 
 Windows runs a drag in a loop of its own until the button is let go. That loop has a thread for itself (`shell/take.rs`), which borrows the state of the
 mouse from ours, or the bar would stand still for as long. Only copying is offered, so no program can take the file out of the list.
@@ -359,7 +376,7 @@ It is black (`Bar::music_color`), whatever the bar looks like: up there it is al
 
 ### Lyrics
 
-With `Bar::lyrics`, off from the start, the open player shows the words of the song on its right. `core::lyrics` knows the service and the format,
+Two switches want them, both off from the start: `pill.lyrics` for music in the pill, and `Bar::lyrics`. With that one the open player shows the words of the song on its right. `core::lyrics` knows the service and the format,
 `shell/lyrics.rs` whom to ask and when, `views/music.rs` how it looks.
 
 - lrclib.net is asked once for a song that has been there for 700 ms, whether the player is open or not, so that the panel opens at its size. The last
@@ -548,7 +565,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [top] [detail] [capsule] [music-bar] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `menu-system`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
-  `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `pill-weather`, `bar-quiet`, `menu-idle`, `update`, `updating`,
+  `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `player-lyrics`, `bar-quiet`, `menu-idle`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…
   `-over` is with windows beneath, `-out` with an island called. `detail` lets one island hide, `capsule` and `music-bar` are the choices for a detail and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the

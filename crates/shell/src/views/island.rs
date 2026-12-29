@@ -204,12 +204,40 @@ fn pill(st: &State) -> Vec<Row> {
         AtRest::Weather if st.cfg.weather.town.is_none() => v.push(Row::Lead { page: Page::Feeds, sub: tr("Weather comes from Open-Meteo once you choose one") }),
         _ => {}
     }
+    // On an island of its own the music has its choices there.
+    let mut music = |title: &str, sub, on, f: fn(&mut Config)| v.push(Row::Switch { part: Some(Part::Music), title: title.into(), sub, on, act: set(f) });
+    let here = !st.cfg.bar.music_apart();
+    if here {
+        music(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.music, |c| c.pill.music ^= true);
+    }
+    if here && cfg.music {
+        music(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.keys, |c| c.pill.keys ^= true);
+        music(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.progress, |c| c.pill.progress ^= true);
+        music(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.player, |c| c.pill.player ^= true);
+        music(tr("Lyrics"), tr("Sends title, artist and length of each song to lrclib.net"), cfg.lyrics, |c| c.pill.lyrics ^= true);
+        v.extend(players(st, Part::Music));
+    }
     v.push(switch(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), st.cfg.home.new_songs, |c| c.home.new_songs ^= true));
     if st.bright.is_some() {
         v.push(switch(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.brightness, |c| c.pill.brightness ^= true));
     }
+    v.push(switch(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.changes, |c| c.pill.changes ^= true));
     v.extend([Row::Lead { page: Page::Home, sub: tr("What the pill opens") }, Row::Lead { page: Page::Alerts, sub: tr("Show in the pill") }]);
     v
+}
+
+/// A switch for each program that plays or was left out. It holds wherever the music is shown.
+fn players(st: &State, part: Part) -> Vec<Row> {
+    let quiet = &st.cfg.pill.quiet;
+    let mut all: Vec<&String> = quiet.iter().chain(st.players.iter().map(|p| &p.app)).collect();
+    all.sort();
+    all.dedup();
+    let row = |app: &String| {
+        let (on, app) = (!quiet.contains(app), app.clone());
+        let title = tr("Music from {}").replace("{}", &super::home::player_name(st, &app));
+        Row::Switch { part: Some(part), title, sub: "", on, act: set(move |c| if on { c.pill.quiet.push(app.clone()) } else { c.pill.quiet.retain(|q| *q != app) }) }
+    };
+    all.into_iter().map(row).collect()
 }
 
 /// A way to show the date is called what it looks like today.
@@ -302,6 +330,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
                 let items = items.map(|(label, on)| (label.to_string(), bar.music_color == on, set(move |c| c.bar.music_color = on)));
                 v.push(Row::Pick { part: Part::Colour, sub: String::new(), items: items.into() });
                 v.push(switch(tr("Lyrics beside the player"), tr("Sends title, artist and length of each song to lrclib.net"), bar.lyrics, |c| c.bar.lyrics ^= true));
+                v.extend(players(st, Part::Players));
             }
             v.push(Row::Lead { page: Page::Look, sub: tr("Colour from the album cover") });
         }
@@ -321,6 +350,8 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Date => tr("Date"),
         Part::Keyboard => tr("Keyboard language"),
         Part::AtRest => tr("The pill at rest"),
+        Part::Music => tr("Music"),
+        Part::Players => tr("Music players"),
         Part::Disk => tr("On the disk island"),
         Part::OpenApps => tr("Open apps"),
         Part::Hidden => tr("Hidden from the bar"),
@@ -348,6 +379,7 @@ pub mod tests {
             st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
             st.net.bluetooth = Some(true);
             st.bright = Some(70);
+            st.cfg.pill.quiet = vec!["browser".into()];
             v.push(st);
         }
         v
@@ -415,12 +447,13 @@ pub mod tests {
     /// The page of the bar had all of these before.
     #[test]
     fn no_choice_has_got_lost() {
-        let st = cases().remove(0);
-        let all: Vec<Row> = Island::ALL.iter().flat_map(|i| rows(&st, *i)).collect();
-        let made = after(&st.cfg, acts(&all).into_iter());
-        assert!(made.iter().any(|c| c.home.new_songs != st.cfg.home.new_songs));
+        // The music is on an island of its own in the first, and in the pill in the last.
+        let cases = cases();
+        let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
+        let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 24] = [
+        let old: [(&str, Get); 32] = [
+            ("new songs", |c| format!("{}", c.home.new_songs)),
             ("colour of the music", |c| format!("{:?}", c.bar.music_color)),
             ("music at the top", |c| format!("{}", c.bar.music_top)),
             ("lyrics", |c| format!("{}", c.bar.lyrics)),
@@ -444,11 +477,19 @@ pub mod tests {
             ("keyboard", |c| format!("{:?}", c.status.keyboard)),
             ("the pill at rest", |c| format!("{:?}", c.pill.at_rest)),
             ("brightness", |c| format!("{}", c.pill.brightness)),
+            ("music in the pill", |c| format!("{}", c.pill.music)),
+            ("players left out", |c| format!("{:?}", c.pill.quiet)),
+            ("keys", |c| format!("{}", c.pill.keys)),
+            ("progress", |c| format!("{}", c.pill.progress)),
+            ("the player", |c| format!("{}", c.pill.player)),
+            ("lyrics in the pill", |c| format!("{}", c.pill.lyrics)),
+            ("small changes", |c| format!("{}", c.pill.changes)),
             ("keyboard in the pill", |c| format!("{}", c.status.keyboard_pill)),
         ];
         for (name, get) in old {
-            assert!(made.iter().any(|c| get(c) != get(&st.cfg)), "{name}");
+            assert!(made.iter().any(|(st, c)| get(c) != get(&st.cfg)), "{name}");
         }
+        let all = &all[0].1;
         assert!(all.iter().any(|r| matches!(r, Row::Slide { slide: Slide::IconSize, .. })));
         assert!(all.iter().any(|r| matches!(r, Row::Do { act: Act::Open(What::Quick(Quick::Tray)), .. })));
     }

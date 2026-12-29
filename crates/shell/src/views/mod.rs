@@ -66,6 +66,7 @@ pub fn title(st: &State, w: &What) -> String {
     match w {
         What::Music => tr("Music").into(),
         What::Home => tr("Home").into(),
+        What::Player => tr("Music").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -121,7 +122,8 @@ pub fn topics(w: &What) -> u32 {
         // Nothing of it is painted, so what an island shows does not matter here.
         What::Line(_) => VIEW,
         What::Music => MEDIA | ICONS | APPS | VIEW | LYRICS,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Home => MEDIA | LYRICS | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Player => MEDIA | LYRICS | SOUND | ICONS | VIEW,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -136,7 +138,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS,
     }
 }
 
@@ -152,7 +154,8 @@ pub struct Key {
 pub enum Change {
     /// The same list: paint in place.
     InPlace,
-    /// The same panel, another list in it: the chrome stays, only the list cross-fades.
+    /// The same panel, another list in it: the chrome stays, only the list cross-fades. An island has no list: what is
+    /// different on it cross-fades.
     Content,
     /// Another panel: the whole page cross-fades.
     Page,
@@ -168,7 +171,7 @@ pub fn change(old: &Key, new: &Key) -> Change {
     }
 }
 
-pub fn key(st: &State, w: &What) -> Key {
+pub fn key(st: &State, w: &What, monitor: isize) -> Key {
     use smooth_core::config::Island as I;
     let (shell, content) = match w {
         What::Island(I::Pill) => (
@@ -176,16 +179,28 @@ pub fn key(st: &State, w: &What) -> Key {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
+                Pill::Hint => st.hint.as_ref().map_or(String::new(), |h| format!("h{}{}", h.what, h.how)),
                 Pill::Idle => format!("{:?}", st.cfg.pill.at_rest),
                 p => format!("{p:?}"),
             },
-            String::new(),
+            match st.keys {
+                _ if st.pill() != Pill::Media => String::new(),
+                Some(k) if k.monitor == monitor => "keys".into(),
+                _ => {
+                    if bar::singing(st) {
+                        "words".into()
+                    } else {
+                        String::new()
+                    }
+                }
+            },
         ),
         What::Island(I::Music) => (format!("{w:?}{}", st.track.as_ref().map_or("", |t| t.title.as_str())), String::new()),
-        What::Brief(i) => (format!("brief {}", key(st, &What::Island(*i)).shell), String::new()),
+        What::Brief(i) => (format!("brief {}", key(st, &What::Island(*i), monitor).shell), String::new()),
         What::Music => music::key(st),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
+        What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         What::Widget(I::Wallpaper) => ("wallpaper".into(), format!("{:?}", st.engine.side())),
         // The results are chrome, not a list, and the panel changes size: a page change.
@@ -206,6 +221,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Line(i) => bar::line(st.cfg.bar.black(*i)),
         What::Music => music::size(st, ctx),
         What::Home => home::size(st, ctx),
+        What::Player => home::player_size(st),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -267,6 +283,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Line(i) => bar::button(ui, *i),
         What::Music => music::draw(ui),
         What::Home => home::draw(ui),
+        What::Player => home::draw_player(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -290,12 +307,13 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
+pub use bar::singing;
 pub use home::{crowded_out, day, day_row};
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     ui.c = palette(ui.st, w);
     match w {
-        What::Home => home::body(ui),
+        What::Home | What::Player => home::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
@@ -337,18 +355,33 @@ mod tests {
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
-        let home = key(&st, &What::Home);
+        let home = key(&st, &What::Home, 0);
         st.tab = Tab::Todo;
-        let todo = key(&st, &What::Home);
+        let todo = key(&st, &What::Home, 0);
         assert_eq!(change(&home, &todo), Change::Content);
         st.month = true;
-        assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
-        assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
-        let clips = key(&st, &What::Clips);
+        assert_eq!(change(&todo, &key(&st, &What::Home, 0)), Change::InPlace);
+        assert_eq!(change(&key(&st, &What::Settings(Page::General), 0), &key(&st, &What::Settings(Page::Look), 0)), Change::Content);
+        let clips = key(&st, &What::Clips, 0);
         st.sort = smooth_core::stash::Sort::Pictures;
-        assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);
-        assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
-        assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
-        assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
+        assert_eq!(change(&clips, &key(&st, &What::Clips, 0)), Change::Content);
+        assert_eq!(change(&key(&st, &What::Quick(Quick::Main), 0), &key(&st, &What::Quick(Quick::Wifi), 0)), Change::Page);
+        assert_eq!(change(&key(&st, &What::Welcome(0), 0), &key(&st, &What::Welcome(1), 0)), Change::Page);
+        assert_eq!(change(&home, &key(&st, &What::Settings(Page::General), 0)), Change::Page);
+        let pill = |st: &State, monitor| key(st, &What::Island(smooth_core::config::Island::Pill), monitor);
+        st.cfg.bar.music_top = false;
+        st.track = Some(smooth_platform::media::Track { artist: "Band".into(), duration: 200.0, ..crate::state::tests::track("player", true) });
+        let plain = pill(&st, 1);
+        st.keys = Some(Keys { monitor: 1, width: 200.0, hold: false });
+        assert_eq!((change(&plain, &pill(&st, 1)), change(&plain, &pill(&st, 2))), (Change::Content, Change::InPlace));
+        // The words take the place of the title, and that of the next line is no news.
+        let line = |at| smooth_core::lyrics::Line { at, text: "La".into(), words: vec![] };
+        st.cfg.pill.lyrics = true;
+        let id = st.song().unwrap();
+        st.lyrics.made_up(id, vec![line(0.0), line(1.0)]);
+        let words = pill(&st, 2);
+        assert_eq!((change(&plain, &words), change(&words, &pill(&st, 1))), (Change::Content, Change::Content));
+        st.track.as_mut().unwrap().position = 1.5;
+        assert_eq!(change(&words, &pill(&st, 2)), Change::InPlace);
     }
 }

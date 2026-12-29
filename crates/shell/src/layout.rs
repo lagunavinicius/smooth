@@ -416,6 +416,7 @@ mod tests {
                     repeat: None,
                     can_shuffle: false,
                     can_repeat: false,
+                    source: Some(0),
                     sources: 1,
                 });
                 let note =

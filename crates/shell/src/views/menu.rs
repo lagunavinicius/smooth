@@ -92,6 +92,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
                 let glyph = match p {
                     Part::Always => g::WINDOW,
                     Part::Symbols => g::CLOCK,
+                    Part::Music | Part::Players => g::MUSIC,
                     _ => g::HIDE,
                 };
                 let new = !opened.contains(&p);

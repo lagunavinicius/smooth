@@ -150,6 +150,21 @@ impl App {
             self.offer(id, p);
         }
     }
+    /// A download is complete: offer it, to be opened or dragged away.
+    pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
+        if !self.st.cfg.alerts.downloads || self.quiet() || !self.st.cfg.alerts.in_pill {
+            return;
+        }
+        // Only what is in the list can be dragged out of it.
+        if self.st.cfg.feeds.clipboard {
+            self.keep(StashKind::Files(vec![d.path.clone()]));
+        }
+        let name = std::path::Path::new(&d.path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.say(&name, &format!("{} · {}", tr("Downloaded"), crate::ui::bytes(d.bytes)));
+        if let Some(t) = &mut self.st.toast {
+            t.to = To::File(d.path);
+        }
+    }
     pub fn keep(&mut self, k: StashKind) {
         self.keep_as(k, None);
     }

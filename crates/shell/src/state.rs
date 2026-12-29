@@ -11,6 +11,7 @@ use smooth_core::feeds::{Town, Weather};
 use smooth_core::habits::Habits;
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::lyrics;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -37,6 +38,8 @@ pub enum What {
     /// The island of the music, opened: its player.
     Music,
     Home,
+    /// The music card of Home on its own.
+    Player,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -127,6 +130,10 @@ pub enum Part {
     Keyboard,
     /// What the pill shows while nothing is going on.
     AtRest,
+    /// The music in the pill.
+    Music,
+    /// The programs whose music is shown.
+    Players,
     /// Which open apps the bar of each screen shows.
     OpenApps,
     /// The apps that were hidden from the bar.
@@ -183,6 +190,8 @@ pub enum Tab {
     Stash,
     Todo,
     Notes,
+    /// The words of the song.
+    Lyrics,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -251,6 +260,8 @@ pub enum Act {
     Toggle(What),
     Close,
     App(String),
+    /// The window of that app with the song that plays.
+    Playing(String),
     Windows(String),
     Launch(String),
     Admin(String),
@@ -412,6 +423,8 @@ pub enum To {
     Sender,
     /// A thread of T3 Code.
     Thread(String),
+    /// A file that was downloaded.
+    File(String),
     Update,
     Stash,
 }
@@ -472,6 +485,25 @@ pub struct Making {
     /// Set to call it off.
     pub stop: Arc<AtomicBool>,
 }
+/// The pill of one screen is pointed at while it shows music, and has keys for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keys {
+    pub monitor: isize,
+    /// How wide it was. It stays that way, or the keys would run away from the pointer with the next song.
+    pub width: f32,
+    /// Paused with them: the music stays, whatever else there is to show, so that it can go on.
+    pub hold: bool,
+}
+
+/// Something small that has just changed: a sign, what it is, and how it is now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hint {
+    pub glyph: char,
+    pub what: String,
+    pub how: &'static str,
+    pub until: Instant,
+}
+
 /// How long paused music stays in the pill, where one can go on with it.
 const SILENCE: Duration = Duration::from_secs(300);
 
@@ -484,6 +516,8 @@ pub enum Pill {
     /// The language the keyboard has changed to.
     Keyboard,
     Light,
+    /// Something small that has just changed.
+    Hint,
     Toast,
     /// Windows waits for a yes before something runs as administrator.
     Prompt,
@@ -586,6 +620,8 @@ pub struct State {
     pub light: Option<(f32, Instant)>,
     /// Something from another program is held over the bar.
     pub carrying: bool,
+    pub hint: Option<Hint>,
+    pub keys: Option<Keys>,
     /// How bright the panel is in percent, if Windows tells.
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
@@ -748,6 +784,8 @@ impl State {
             song_until: None,
             light: None,
             carrying: false,
+            hint: None,
+            keys: None,
             bright: None,
             tray: vec![],
             weather: None,
@@ -950,15 +988,26 @@ impl State {
     }
     /// Is there music for its own island? With `Bar::music_apart` the pill leaves it alone.
     pub fn music_shown(&self) -> bool {
-        self.cfg.bar.music_apart() && self.track.is_some()
+        self.cfg.bar.music_apart() && self.track.as_ref().is_some_and(|t| self.wanted_from(t))
     }
     /// What the island of the music says, if it is there. Its width depends on that.
     pub fn music_words(&self) -> Option<(String, String)> {
         self.track.as_ref().filter(|_| self.music_shown()).map(|t| (t.title.clone(), t.artist.clone()))
     }
-    /// The song whose words are of interest, if any are.
+    /// The song whose words are of interest, if any are: beside the player at the top of the screen, or in the pill.
     pub fn song(&self) -> Option<Id> {
-        self.track.as_ref().filter(|_| self.cfg.bar.lyrics_wanted()).and_then(Id::of)
+        self.track.as_ref().filter(|_| self.cfg.bar.lyrics_wanted() && self.music_shown() || self.reads_along()).and_then(Id::of)
+    }
+    /// Is there music in the pill whose words somebody wants to read there and in Home?
+    pub fn reads_along(&self) -> bool {
+        self.cfg.pill.lyrics && self.music().is_some()
+    }
+    /// The words for the pill and for Home, once they are here.
+    pub fn verses(&self) -> Option<Rc<lyrics::Song>> {
+        match self.words() {
+            Words::Here(s) if self.reads_along() => Some(s),
+            _ => None,
+        }
     }
     pub fn words(&self) -> Words {
         self.song().map_or(Words::None, |id| self.lyrics.words(&id))
@@ -969,20 +1018,43 @@ impl State {
     }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
-        (self.volume_until, self.light, self.keyboard_until) = (None, None, None);
+        (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
+    }
+    /// The music, if the pill is to show it.
+    pub fn music(&self) -> Option<&os::media::Track> {
+        self.track.as_ref().filter(|t| self.heard(t))
+    }
+    fn heard(&self, t: &os::media::Track) -> bool {
+        self.cfg.pill.music && !self.cfg.bar.music_apart() && self.wanted_from(t)
+    }
+    /// Has nobody left this player out? That holds for the pill and for the island of the music.
+    fn wanted_from(&self, t: &os::media::Track) -> bool {
+        !self.cfg.pill.quiet.contains(&t.app)
+    }
+    /// The number of the line that is being sung.
+    pub fn line(&self) -> Option<usize> {
+        lyrics::line_at(&self.verses()?.lines, self.music()?.now())
     }
     pub fn pill(&self) -> Pill {
-        let track = self.track.as_ref().filter(|_| !self.cfg.bar.music_apart());
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
-        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if self.light.is_some_and(|l| l.1 > now) {
             Pill::Light
         } else if self.keyboard_until.is_some_and(|t| t > now) && self.keyboard.layout().is_some() {
             Pill::Keyboard
-        } else if shot.is_some() && shot > toast {
+        } else if self.hint.as_ref().is_some_and(|h| h.until > now) {
+            Pill::Hint
+        } else {
+            self.pill_below()
+        }
+    }
+    /// What it shows when that moment is over.
+    pub fn pill_below(&self) -> Pill {
+        let now = Instant::now();
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
+        if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
         } else if toast.is_some() {
@@ -991,19 +1063,19 @@ impl State {
             Pill::Prompt
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.track.is_some() && self.song_until.is_some_and(|t| t > now) {
+        } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
             Pill::Media
         } else if self.at_work().is_some() {
             Pill::Making
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if track.is_some_and(|t| t.playing) {
+        } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if track.is_some() && self.gives_way().is_none_or(|t| t > now) {
+        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > now) {
             Pill::Media
         } else {
             Pill::Idle
@@ -1023,7 +1095,7 @@ impl State {
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
-        let (was, is) = (self.track.as_ref()?, next.filter(|_| self.cfg.home.new_songs)?);
+        let (was, is) = (self.track.as_ref()?, next.filter(|t| self.cfg.home.new_songs && self.heard(t))?);
         if (&was.title, &was.artist, &was.app) != (&is.title, &is.artist, &is.app) {
             is.playing.then_some(Duration::from_millis(2500))
         } else {
@@ -1270,6 +1342,7 @@ pub mod tests {
             repeat: None,
             can_shuffle: false,
             can_repeat: false,
+            source: Some(0),
             sources: 1,
         }
     }
@@ -1292,7 +1365,7 @@ pub mod tests {
         st.notes.clear();
         assert_eq!(st.note(1), None);
     }
-    fn track(app: &str, playing: bool) -> os::media::Track {
+    pub fn track(app: &str, playing: bool) -> os::media::Track {
         os::media::Track { app: app.into(), ..song(playing) }
     }
     #[test]
@@ -1314,6 +1387,7 @@ pub mod tests {
     #[test]
     fn a_new_song_is_shown_for_a_moment_if_that_is_wanted() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.bar.music_top = false;
         let song = |title: &str, playing| os::media::Track { title: title.into(), ..track("a", playing) };
         let (a, b) = (song("One", true), song("Two", true));
         assert!(st.song_news(Some(&a)).is_none(), "it was already playing when Smooth began");
@@ -1322,10 +1396,43 @@ pub mod tests {
         st.cfg.home.new_songs = true;
         assert!(st.song_news(Some(&b)).is_some() && st.song_news(Some(&song("One", false))).is_some());
         assert!(st.song_news(Some(&a)).is_none() && st.song_news(None).is_none());
+        st.cfg.pill.quiet = vec!["a".into()];
+        assert!(st.song_news(Some(&b)).is_none(), "the pill leaves this player out");
+        st.cfg.pill.quiet.clear();
         st.timer = Some(Timer { ends: Instant::now(), total: 60, paused: None, focus: false });
         assert!(st.pill() == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill() == Pill::Media);
+    }
+    #[test]
+    fn music_that_is_left_out_is_not_in_the_pill() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.bar.music_top = false;
+        st.track = Some(track("video", true));
+        assert_eq!(st.pill(), Pill::Media);
+        st.cfg.pill.quiet = vec!["video".into()];
+        assert_eq!(st.pill(), Pill::Idle);
+        st.track = Some(track("songs", false));
+        assert_eq!(st.pill(), Pill::Media);
+        st.cfg.pill.music = false;
+        assert_eq!(st.pill(), Pill::Idle);
+        // The island of the music leaves the same players out.
+        (st.cfg.bar.music_top, st.cfg.pill.music) = (true, true);
+        assert!(st.music_shown() && st.pill() == Pill::Idle);
+        st.cfg.pill.quiet = vec!["songs".into()];
+        assert!(!st.music_shown() && st.pill() == Pill::Idle);
+    }
+    #[test]
+    fn music_paused_in_the_pill_stays_there() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.bar.music_top = false;
+        st.track = Some(track("player", false));
+        st.events = vec![Event { title: "Dentist".into(), place: String::new(), start: st.now + 600, end: st.now + 1200, all_day: false }];
+        assert!(matches!(st.pill(), Pill::Next(..)));
+        st.keys = Some(Keys { monitor: 1, width: 200.0, hold: true });
+        assert_eq!(st.pill(), Pill::Media);
+        st.track = None;
+        assert!(matches!(st.pill(), Pill::Next(..)));
     }
     #[test]
     fn silent_music_gives_way_to_what_was_chosen() {

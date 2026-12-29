@@ -97,6 +97,11 @@ pub fn run(args: &[String]) -> Result<()> {
             std::process::exit(2);
         };
         let screen = val("screen").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1920.0, 1080.0));
+        // The pill is as wide as before somebody pointed at it.
+        if let Some(k) = st.keys.take() {
+            let ctx = Ctx { apps: 0, monitor: k.monitor, w: screen.0, h: screen.1 };
+            st.keys = Some(Keys { width: views::bar::size(&st, &gfx.shared, ctx, Island::Pill).0, ..k });
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -116,6 +121,18 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
+/// Words made up for the picture.
+fn read_along(st: &mut State) {
+    let words = ["Lamps along the harbour", "Swaying in the rain", "", "Somebody is humming", "Waiting for a train", "All the windows glowing", "Someone waves goodbye"];
+    let lines = words.iter().enumerate().map(|(i, w)| Line { at: 70.0 + 6.0 * i as f64, text: w.to_string(), words: vec![] }).collect();
+    (st.cfg.pill.lyrics, st.cfg.bar.music_top) = (true, false);
+    if let Some(id) = st.song() {
+        st.lyrics.made_up(id, lines);
+    }
+    if let Some(t) = &mut st.track {
+        t.position = 89.0;
+    }
+}
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
@@ -188,7 +205,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.pill.at_rest = AtRest::Nothing;
             return Some(vec![]);
         }
-        "home" => What::Home,
+        "home" | "player" => {
+            st.apps.iter_mut().find(|a| a.id == "MSEdge")?.target = r"C:\Apps\msedge.exe".into();
+            st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\msedge.exe".into(), volume: 0.65, muted: false, playing: true });
+            if name == "player" {
+                What::Player
+            } else {
+                What::Home
+            }
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -377,6 +402,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Vpn)
         }
         "sound" => What::Quick(Quick::Sound),
+        "player-lyrics" => {
+            read_along(st);
+            st.tab = Tab::Lyrics;
+            What::Player
+        }
+        "lyrics" => {
+            read_along(st);
+            st.tab = Tab::Lyrics;
+            What::Home
+        }
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
@@ -451,6 +486,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("settings", "pill")) => {
                 (st.cfg.pill.at_rest, st.cfg.pill.words) = (AtRest::Words, "Back at two".into());
                 st.bright = Some(70);
+                let player = |key, app: &str| os::media::Player { key, app: app.into(), playing: true, can_play_pause: true, can_prev: true, can_next: true };
+                st.players = vec![player(1, "MSEdge"), player(2, "Spotify.exe")];
+                st.cfg.pill.quiet = vec!["MSEdge".into()];
                 st.drafts.insert(Field::Words, TextBox::new("Back at two"));
                 What::Settings(Page::of(Island::Pill))
             }
@@ -467,18 +505,39 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("menu", i)) => What::Menu(Menu::Island(island(i.strip_prefix("island-")?)?)),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
-                if mode != "music" {
+                if !mode.starts_with("music") {
                     st.track = None;
                 }
                 st.cfg.bar.music_top = false;
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "download" => {
+                        let note = os::notify::Note { title: "win.ini".into(), body: format!("{} · 2.4 MB", tr("Downloaded")), aumid: String::new(), face: None, source: None, ..st.notes[0].clone() };
+                        st.toast = Some(Toast { note, until: soon, to: To::File(r"C:\Windows\win.ini".into()) })
+                    }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
+                    "music-line" => st.cfg.pill.progress = true,
+                    "music-lyrics" => read_along(st),
+                    "music-keys" => st.keys = Some(Keys { monitor: 1, width: 0.0, hold: false }),
+                    "music-long" => {
+                        st.track.as_mut()?.title = "Northern Lights over the Old Harbour".into();
+                        st.keys = Some(Keys { monitor: 1, width: 0.0, hold: false });
+                    }
+                    "music-short" => {
+                        st.events.clear();
+                        st.own.clear();
+                        st.agents = None;
+                        let t = st.track.as_mut()?;
+                        (t.title, t.artist, t.playing, t.can_prev) = ("Lights".into(), "Quiet".into(), false, false);
+                        st.keys = Some(Keys { monitor: 1, width: 0.0, hold: true });
+                    }
                     "volume" => st.volume_until = Some(soon),
                     "keyboard" => st.keyboard_until = Some(soon),
+                    "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
+                    "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),
                     "light" => st.light = Some((0.7, soon)),
                     "greeting" | "date" | "weather" | "words" | "dot" => {
                         quiet(st);
@@ -851,6 +910,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         if let Some((r, t, s)) = &out.marquee {
             p.text(t, *r, *s);
         }
+        if let Some((r, t, s)) = &out.verse {
+            p.text(t, *r, *s);
+        }
         if let Some(r) = out.caret {
             p.fill(r, 0.8, st.pal.accent);
         }
@@ -1163,7 +1225,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         repeat: Some(os::media::Repeat::Off),
         can_shuffle: true,
         can_repeat: true,
-        sources: 2,
+        source: Some(1),
+        sources: 3,
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };

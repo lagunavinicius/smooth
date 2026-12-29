@@ -200,6 +200,11 @@ fn pill(f: &mut Flow, st: &State) {
             glyph(f, g::KEYBOARD, c.dim);
             words(f, &l.name);
         }
+        Pill::Hint => {
+            let Some(Hint { glyph: sign, what, how, .. }) = &st.hint else { return };
+            glyph(f, *sign, c.dim);
+            words(f, if how.is_empty() { what } else { how });
+        }
         // These come out by themselves. This is only for the moment in which they go back.
         Pill::Toast => f.icon(g::BELL, 14.0, c.text),
         Pill::Prompt => f.icon(g::SHIELD, 14.0, c.warn),
