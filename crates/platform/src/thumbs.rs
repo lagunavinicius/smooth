@@ -59,6 +59,9 @@ pub struct Row {
 pub type Rows = HashMap<isize, Row>;
 
 impl Row {
+    pub fn new(window: isize, pid: u32, buttons: Vec<Button>) -> Self {
+        Row { window, pid, buttons }
+    }
     /// Those that are to be seen, from the left. Programs keep the others for later.
     pub fn shown(&self) -> impl Iterator<Item = &Button> {
         self.buttons.iter().filter(|b| !b.hidden)
@@ -181,7 +184,7 @@ fn apply(all: &mut Rows, m: u32, window: isize, pid: u32, told: &[Told], image: 
     if buttons.is_empty() {
         return all.remove(&window).is_some();
     }
-    let row = Row { window, pid, buttons };
+    let row = Row::new(window, pid, buttons);
     if all.get(&window) == Some(&row) {
         return false;
     }

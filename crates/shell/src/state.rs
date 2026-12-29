@@ -381,6 +381,8 @@ pub enum Act {
     /// Let go of the drive with that number, so that it can be pulled out.
     Eject(u32),
     CloseWindow(isize),
+    /// A button that a program has put below the preview of its window, by its id.
+    Thumb(isize, u32),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -770,6 +772,12 @@ pub struct State {
     pub badges: HashMap<isize, Rc<Bitmap>>,
     /// How far programs are with something, by window.
     pub progress: HashMap<isize, os::tray::Progress>,
+    /// The buttons programs put below the previews of their windows, by window.
+    pub buttons: os::thumbs::Rows,
+    /// Their pictures, made to be seen in the colours of now: by window and button.
+    pub button_pictures: HashMap<(isize, u32), Rc<Bitmap>>,
+    /// Windows that have had buttons while their preview is open. It keeps the room for them, or it would leave the pointer.
+    pub roomy: HashSet<isize>,
     /// The numbers of apps from the Store.
     pub numbers: os::badges::Numbers,
     pub tasks: Vec<Task>,
@@ -1008,6 +1016,9 @@ impl State {
             opened: vec![],
             badges: Default::default(),
             progress: Default::default(),
+            buttons: Default::default(),
+            button_pictures: Default::default(),
+            roomy: Default::default(),
             numbers: Default::default(),
             agents: None,
             tasks: vec![],
@@ -1409,6 +1420,34 @@ impl State {
             Previews::Never => false,
         }
     }
+    /// Whether the preview of a window has room for buttons of its program.
+    pub fn has_buttons(&self, w: isize) -> bool {
+        self.roomy.contains(&w) || self.buttons.get(&w).is_some_and(|r| r.shown().next().is_some())
+    }
+    /// Take over what programs have put there. `open`: somebody is looking at previews.
+    pub fn take_buttons(&mut self, all: os::thumbs::Rows, open: bool) {
+        if open {
+            let had: Vec<_> = self.buttons.keys().copied().filter(|w| self.has_buttons(*w)).collect();
+            self.roomy.extend(had);
+        }
+        self.buttons = all;
+        self.draw_buttons();
+    }
+    pub fn draw_buttons(&mut self) {
+        let all = self.buttons.iter().flat_map(|(w, r)| r.shown().filter_map(|b| Some(((*w, b.id), self.lit(b.image.as_ref()?)))));
+        self.button_pictures = all.collect();
+    }
+    /// Programs draw for the taskbar of Windows, sometimes only in black or only in white.
+    pub fn lit(&self, p: &Pixels) -> Rc<Bitmap> {
+        let lit = if self.pal.dark { os::image::for_dark(p) } else { os::image::for_light(p) };
+        Bitmap::new(p.w, p.h, lit.map_or_else(|| p.bgra.clone(), |l| l.bgra))
+    }
+    /// Click such a button as it is by now. Whether the preview is to close then; `None` if it is gone or takes no clicks.
+    pub fn press_button(&self, w: isize, id: u32) -> Option<bool> {
+        let row = self.buttons.get(&w)?;
+        let b = row.shown().find(|b| b.id == id)?;
+        row.press(id).then_some(b.closes)
+    }
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
         let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && !self.away.contains(&w.hwnd)).collect();
         let own: Vec<_> = all.iter().copied().filter(|w| self.belongs(w, monitor)).collect();
@@ -1683,6 +1722,63 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
         st
+    }
+    fn row(w: isize, pid: u32, ids: &[u32]) -> os::thumbs::Row {
+        os::thumbs::Row::new(w, pid, ids.iter().map(|id| os::thumbs::Button { id: *id, enabled: true, ..Default::default() }).collect())
+    }
+    #[test]
+    fn a_preview_keeps_the_room_for_its_buttons_only_while_it_is_open() {
+        let mut st = with(vec![]);
+        let hidden = os::thumbs::Row::new(3, 1, vec![os::thumbs::Button { id: 1, enabled: true, hidden: true, ..Default::default() }]);
+        st.take_buttons([(2, row(2, 1, &[1])), (3, hidden)].into(), false);
+        assert_eq!([1, 2, 3].map(|w| st.has_buttons(w)), [false, true, false], "what is hidden needs no room");
+        st.take_buttons([(1, row(1, 1, &[1]))].into(), true);
+        assert_eq!([1, 2, 3].map(|w| st.has_buttons(w)), [true, true, false]);
+        st.take_buttons(Default::default(), true);
+        assert_eq!([1, 2, 3].map(|w| st.has_buttons(w)), [true, true, false]);
+        st.roomy.clear();
+        assert!(!st.has_buttons(1) && st.button_pictures.is_empty());
+        st.take_buttons([(1, row(1, 1, &[1]))].into(), false);
+        st.take_buttons(Default::default(), false);
+        assert!(!st.has_buttons(1), "nobody was looking");
+    }
+    #[test]
+    fn pictures_of_buttons_are_seen_in_dark_and_light() {
+        let mut st = with(vec![]);
+        // A square in the middle, in one colour.
+        let square = |v: u8| Some(Arc::new(Pixels { w: 8, h: 8, bgra: (0..64).flat_map(|i| if (2..6).contains(&(i % 8)) && (16..48).contains(&i) { [v, v, v, 255] } else { [0; 4] }).collect() }));
+        let button = |id, image| os::thumbs::Button { id, image, enabled: true, ..Default::default() };
+        st.take_buttons([(1, os::thumbs::Row::new(1, 1, vec![button(1, square(0)), button(2, square(255)), button(3, None)]))].into(), false);
+        for dark in [true, false, true] {
+            st.colour(dark, st.accent);
+            st.draw_buttons();
+            let ink = |id| st.button_pictures.get(&(1, id)).map(|b| b.bgra[(3 * 8 + 3) * 4] > 127);
+            assert_eq!([1, 2, 3].map(ink), [Some(dark), Some(dark), None]);
+        }
+    }
+    #[test]
+    fn a_click_goes_to_the_button_as_it_is_now_or_to_nobody() {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let mut st = with(vec![]);
+        let win = unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.unwrap();
+        let h = win.0 as isize;
+        let heard = || {
+            let mut m = MSG::default();
+            unsafe { PeekMessageW(&mut m, Some(win), WM_COMMAND, WM_COMMAND, PM_REMOVE) }.as_bool().then_some((m.wParam.0 & 0xFFFF) as u32)
+        };
+        let button = |id| os::thumbs::Button { id, enabled: true, ..Default::default() };
+        let all = vec![button(1), os::thumbs::Button { closes: true, ..button(2) }, os::thumbs::Button { enabled: false, ..button(3) }, os::thumbs::Button { hidden: true, ..button(4) }];
+        st.take_buttons([(h, os::thumbs::Row::new(h, std::process::id(), all))].into(), false);
+        assert_eq!((st.press_button(h, 1), heard()), (Some(false), Some(1)));
+        assert_eq!((st.press_button(h, 2), heard()), (Some(true), Some(2)));
+        for (w, id) in [(h, 3), (h, 4), (h, 5), (h + 1, 1)] {
+            assert_eq!((st.press_button(w, id), heard()), (None, None), "{id}");
+        }
+        unsafe { DestroyWindow(win) }.unwrap();
+        assert_eq!(st.press_button(h, 1), None, "the window is gone");
+        st.take_buttons(Default::default(), true);
+        assert_eq!(st.press_button(h, 1), None, "its room is still there, but not the button");
     }
     #[test]
     fn movement_and_saving_follow_windows_unless_told_otherwise() {

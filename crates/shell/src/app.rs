@@ -325,6 +325,7 @@ pub struct App {
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
+    pub focus_act: Act,
     /// The last key pressed what has the focus, so the letter it makes is not for the field.
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
@@ -535,6 +536,7 @@ impl App {
             focus_page: None,
             focus: None,
             focus_name: String::new(),
+            focus_act: Act::None,
             soft: false,
             before: 0,
             passing: None,
@@ -2082,6 +2084,7 @@ impl App {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.tray_pictures();
+        self.st.draw_buttons();
     }
     /// Without transparency in Windows there is nothing to blur, and a contrast theme wants a plain background.
     fn solid(&self) -> bool {
@@ -2315,6 +2318,7 @@ impl App {
             self.st.tray.clear();
             self.st.badges.clear();
             self.st.progress.clear();
+            self.st.take_buttons(Default::default(), false);
         }
         self.reserve();
     }
@@ -2838,6 +2842,7 @@ impl App {
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)), owner: None });
+        self.st.roomy.clear();
         self.cover();
         // Before the keyboard: a hidden window cannot have it.
         self.leave_to_game();
@@ -2882,6 +2887,7 @@ impl App {
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
         self.shown.panel = Some(Panel { what, monitor, from, owner: None });
+        self.st.roomy.clear();
         self.shown.tip = None;
         self.soft = true;
         self.softly = Instant::now();
@@ -2994,6 +3000,7 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        self.st.roomy.clear();
         self.shut = p.what == What::Music && self.on_music().is_some();
         self.cover();
         match p.what {
@@ -3353,16 +3360,11 @@ impl App {
         }
     }
 
-    /// Programs draw them for the taskbar of Windows, sometimes only in black or only in white.
     fn tray_pictures(&self) {
         let mut icons = self.st.icons.borrow_mut();
         icons.retain(|k, _| !k.starts_with("tray:"));
         for (i, t) in self.st.tray.iter().enumerate() {
-            let b = t.image.as_ref().map(|p| {
-                let lit = if self.st.pal.dark { os::image::for_dark(p) } else { os::image::for_light(p) };
-                Bitmap::new(p.w, p.h, lit.map_or_else(|| p.bgra.clone(), |l| l.bgra))
-            });
-            icons.insert(format!("tray:{i}"), b);
+            icons.insert(format!("tray:{i}"), t.image.as_ref().map(|p| self.st.lit(p)));
         }
     }
     fn tray(&mut self, e: tray::Event) {
@@ -3388,8 +3390,14 @@ impl App {
                 self.st.progress = all;
                 self.dirty |= topic::APPS;
             }
-            // The previews do not show them yet.
-            tray::Event::Buttons(_) => {}
+            tray::Event::Buttons(all) => {
+                let open = matches!(self.panel(), Some(What::Windows(_)));
+                self.st.take_buttons(all, open);
+                // Nothing else shows them, and a player may change its own with every song.
+                if open {
+                    self.dirty |= topic::APPS;
+                }
+            }
             tray::Event::Balloon { hwnd, title, body, icon } => {
                 // Its icon may be one from before we started, which nobody told us about.
                 let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());

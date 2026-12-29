@@ -38,6 +38,8 @@ pub enum Grab {
         label: String,
         /// The window it is about. Two can have the same title.
         window: Option<isize>,
+        /// A button of a program goes by its id. What it is called may change while it is held.
+        thumb: Option<u32>,
         button: Button,
         /// Whether Shift was held.
         shift: bool,
@@ -280,7 +282,7 @@ impl App {
                         // An earlier press does not count.
                         util::pressed(VK_ESCAPE);
                         self.grab = Grab::Window;
-                        self.shown.cargo = Some(Cargo { win, at: self.last, grip: (px - r.x, py - r.y), home, to: None });
+                        self.shown.cargo = Some(Cargo { win, at: self.last, grip: (px - r.x, (py - r.y).min(crate::views::widgets::PREVIEW.1)), home, to: None });
                         self.haul();
                     }
                     _ => {}
@@ -509,7 +511,9 @@ impl App {
         let screen = &self.screens[self.index(input)?];
         match (slot, &screen.spot(slot, place)?.0.act) {
             (Slot::Bar(_), Act::ShowDesktop) => Some((0, screen.show)),
-            (Slot::Pop, Act::Window(h) | Act::CloseWindow(h)) if self.peek_panel_hovered() => self.st.wins.iter().any(|w| w.hwnd == *h && !wins::elsewhere(*h)).then_some((*h, screen.show)),
+            (Slot::Pop, Act::Window(h) | Act::CloseWindow(h) | Act::Thumb(h, _)) if self.peek_panel_hovered() => {
+                self.st.wins.iter().any(|w| w.hwnd == *h && !wins::elsewhere(*h)).then_some((*h, screen.show))
+            }
             _ => None,
         }
     }
@@ -821,7 +825,21 @@ impl App {
                     Act::StartTile(tile) => Some(tile.clone()),
                     _ => None,
                 };
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
+                Grab::Press {
+                    win: h,
+                    slot,
+                    place,
+                    label: spot.label.clone(),
+                    window: window_of(&spot.act),
+                    thumb: thumb_of(&spot.act),
+                    button,
+                    shift: win::held(VK_SHIFT),
+                    x,
+                    y,
+                    drag,
+                    pin,
+                    take: spot.take,
+                }
             }
         };
     }
@@ -860,13 +878,12 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, window, button: b, shift, pin, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, window, thumb, button: b, shift, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
-                // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || spot.label != label || window_of(&spot.act) != window {
+                if hit != Some((slot, Some(place))) || !is_still(&spot, &label, window, thumb) {
                     return;
                 }
                 if pin.is_some() && !matches!(&spot.act, Act::StartTile(t) if Some(t) == pin.as_ref()) {
@@ -1780,7 +1797,7 @@ impl App {
         if let Some((w, slot, p)) = f {
             if let Some(n) = self.index(w) {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.focus(cx, &s.what.clone(), Some(p)));
-                self.focus_name = self.screens[n].spot(slot, p).map(|s| s.0.label.clone()).unwrap_or_default();
+                (self.focus_name, self.focus_act) = self.screens[n].spot(slot, p).map_or((String::new(), Act::None), |s| (s.0.label.clone(), s.0.act.clone()));
             }
         }
         crate::uia::focused(self);
@@ -1853,8 +1870,13 @@ impl App {
                 }
             }
         } else if let Some((w, slot, p)) = self.focus {
-            let there = self.index(w).is_some_and(|n| self.screens[n].spot(slot, p).is_some());
-            self.show_focus(there.then_some((w, slot, p)));
+            let s = self.index(w).and_then(|n| self.screens[n].surface(slot));
+            let there = s.and_then(|s| match (&s.what, p) {
+                (What::Windows(_), Place::Chrome(i)) => moved_on(&s.page.out.spots, &self.focus_act, i).map(Place::Chrome),
+                _ => Some(p),
+            });
+            let there = there.filter(|p| s.is_some_and(|s| s.page.spot(*p).is_some()));
+            self.show_focus(there.map(|p| (w, slot, p)));
         }
         if let (Some((w, x, y)), Grab::None) = (self.pointer, &self.grab) {
             if let Some(n) = self.index(w) {
@@ -2527,9 +2549,30 @@ fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
 /// The window a button is about.
 fn window_of(act: &Act) -> Option<isize> {
     match act {
-        Act::Window(h) | Act::CloseWindow(h) => Some(*h),
+        Act::Window(h) | Act::CloseWindow(h) | Act::Thumb(h, _) => Some(*h),
         _ => None,
     }
+}
+fn thumb_of(act: &Act) -> Option<u32> {
+    match act {
+        Act::Thumb(_, id) => Some(*id),
+        _ => None,
+    }
+}
+/// Whether that is what was pressed. The page may have changed in the meantime.
+fn is_still(s: &Spot, label: &str, window: Option<isize>, thumb: Option<u32>) -> bool {
+    (window_of(&s.act), thumb_of(&s.act)) == (window, thumb) && (thumb.is_some() || s.label == label)
+}
+/// Where in the previews the keyboard goes on that was on `was`, at number `at`. Buttons of programs come and go, and whatever is
+/// behind them gets another number. `None` rather than a button nobody has chosen.
+fn moved_on(spots: &[Spot], was: &Act, at: usize) -> Option<usize> {
+    let same = |a: &Act| match (a, was) {
+        (Act::Window(a), Act::Window(b)) | (Act::CloseWindow(a), Act::CloseWindow(b)) => a == b,
+        (Act::Thumb(..), Act::Thumb(..)) => (window_of(a), thumb_of(a)) == (window_of(was), thumb_of(was)),
+        _ => false,
+    };
+    let left = |i: &usize| thumb_of(was).is_none() && spots.get(*i).is_none_or(|s| thumb_of(&s.act).is_none());
+    spots.iter().position(|s| same(&s.act)).or(Some(at).filter(left))
 }
 
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
@@ -2725,6 +2768,7 @@ mod tests {
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Panel(What::Windows("a".into()))));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::Window(2)), Some(Reach::Window(2)));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::CloseWindow(2)), None);
+        assert_eq!(reach(&st, 1, Slot::Pop, &Act::Thumb(2, 1)), None);
         st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Window(1)));
         // Those without room on the bar come out, and the desktop.
@@ -2742,22 +2786,35 @@ mod tests {
         assert_eq!(first_tray(controls.into_iter().chain(icons)), Some(Place::Chrome(1)));
     }
 
+    fn a_spot(act: Act, role: Role) -> Spot {
+        Spot { r: Rect::default(), act, alt: Act::None, label: String::new(), detail: String::new(), role, glow: None, value: 0.0, tip: None, drag: None, take: None, pic: None, idle: false }
+    }
+    #[test]
+    fn a_button_of_a_program_is_the_same_by_its_id_whatever_it_is_called() {
+        let named = |act, name: &str| Spot { label: name.into(), ..a_spot(act, Role::Button) };
+        let still = |now: &Spot, was: &Spot| is_still(now, &was.label, window_of(&was.act), thumb_of(&was.act));
+        let mute = named(Act::Thumb(5, 1), "Mute");
+        assert!(still(&named(Act::Thumb(5, 1), "Unmute"), &mute));
+        assert!(!still(&named(Act::Thumb(5, 2), "Mute"), &mute) && !still(&named(Act::Thumb(6, 1), "Mute"), &mute));
+        assert!(!still(&named(Act::Window(5), "Mute"), &mute) && !still(&mute, &named(Act::Window(5), "Mute")));
+        assert!(!still(&named(Act::Window(5), "b"), &named(Act::Window(5), "a")), "what else there is goes by its name too");
+    }
+    #[test]
+    fn the_keyboard_stays_on_its_button_when_others_come_and_go() {
+        let page = |acts: &[Act]| acts.iter().map(|a| a_spot(a.clone(), Role::Button)).collect::<Vec<_>>();
+        let (one, two, x) = (Act::Window(1), Act::Window(2), Act::CloseWindow(2));
+        let (mute, leave) = (Act::Thumb(1, 7), Act::Thumb(1, 8));
+        let now = page(&[one.clone(), mute.clone(), leave.clone(), two.clone(), x.clone()]);
+        assert_eq!([(&one, 0), (&two, 1), (&x, 2), (&mute, 1), (&leave, 1)].map(|(a, at)| moved_on(&now, a, at)), [Some(0), Some(3), Some(4), Some(1), Some(2)]);
+        let less = page(&[one.clone(), mute, two]);
+        assert_eq!(moved_on(&less, &leave, 2), None, "not on to what is there now");
+        assert_eq!(moved_on(&less, &x, 1), None, "a window that is gone does not lead to a button either");
+        assert_eq!(moved_on(&less, &x, 2), Some(2), "but to the next window, as ever");
+    }
+
     #[test]
     fn the_keyboard_goes_on_where_it_came_from() {
-        let spot = |to, role| Spot {
-            r: Rect::default(),
-            act: Act::Open(What::Settings(to)),
-            alt: Act::None,
-            label: String::new(),
-            detail: String::new(),
-            role,
-            glow: None,
-            value: 0.0,
-            tip: None,
-            drag: None,
-            take: None,
-            pic: None,
-        };
+        let spot = |to, role| a_spot(Act::Open(What::Settings(to)), role);
         let (side, back, cpu) = (spot(Page::Islands, Role::Radio(true)), spot(Page::Islands, Role::Button), spot(Page::Island(Island::Cpu), Role::Button));
         let page = [(Place::Chrome(3), &side), (Place::Chrome(13), &back)];
         assert_eq!(leads_to(page.into_iter(), Page::Islands), Some(Place::Chrome(13)), "not the list at the side");

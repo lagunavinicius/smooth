@@ -16,6 +16,9 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+/// The buttons of a program below the picture of its window, with the room above them.
+const STRIP: f32 = 36.0;
+const THUMB: f32 = 28.0;
 const BATTERY_ROW: f32 = 46.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -33,12 +36,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
-        What::Windows(id) => {
-            let n = st.windows_on(id, ctx.monitor).len().max(1);
-            let most = abreast(st, ctx);
-            let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
-        }
+        What::Windows(id) => Cards::of(st, ctx, id, max).size,
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
@@ -695,9 +693,41 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-/// A preview represents the whole app. Never guess between two sessions or use the current player as a fallback.
+/// The windows of an app next to and below each other. The size of the panel and what is painted in it both come from here.
+struct Cards {
+    /// Where each one is, and how much of that at its lower end is for the buttons of its program.
+    all: Vec<(Rect, f32)>,
+    size: (f32, f32),
+}
+impl Cards {
+    /// `max`: how high all of it can be.
+    fn of(st: &State, ctx: Ctx, id: &str, max: f32) -> Self {
+        let (list, most) = (st.windows_on(id, ctx.monitor), abreast(st, ctx));
+        let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
+        let mut strips: Vec<f32> = list.iter().map(|w| if st.has_buttons(w.hwnd) { STRIP } else { 0.0 }).collect();
+        let row = |strips: &[f32], n: usize| strips.iter().skip(n * most).take(most).copied().fold(0.0, f32::max);
+        let rows = list.len().div_ceil(most).max(1);
+        let sum = |strips: &[f32]| (0..rows).map(|n| row(strips, n)).sum::<f32>();
+        let step = |strips: &[f32]| ((max - 20.0 - keys - sum(strips)) / rows as f32).min(176.0);
+        // Where there are too many windows for the screen, what they look like is worth more.
+        if step(&strips) < 96.0 {
+            strips.fill(0.0);
+        }
+        let (step, mut y) = (step(&strips), 13.0);
+        let mut all = vec![];
+        for n in 0..rows {
+            // The pictures of a row are equally high, whoever has buttons below.
+            all.extend(strips.iter().skip(n * most).take(most).enumerate().map(|(i, s)| (rect(13.0 + i as f32 * 236.0, y, PREVIEW.0, step - 6.0 + s), *s)));
+            y += step + row(&strips, n);
+        }
+        Cards { all, size: (list.len().clamp(1, most) as f32 * 236.0 + 20.0, rows as f32 * step + sum(&strips) + 20.0 + keys) }
+    }
+}
+
+/// A preview represents the whole app. Never guess between two sessions or use the current player as a fallback. Where a program has
+/// buttons of its own there, these are the keys.
 fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
-    if !st.cfg.home.media || st.players.is_empty() {
+    if !st.cfg.home.media || st.players.is_empty() || st.owner.iter().any(|(w, o)| o == id && st.has_buttons(*w)) {
         return None;
     }
     let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
@@ -711,6 +741,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let st = ui.st;
     let list = st.windows_on(id, ui.ctx.monitor);
     let mut area = ui.p.area();
+    let cards = Cards::of(st, ui.ctx, id, area.h).all;
     let player = preview_player(st, id);
     if let Some(p) = player {
         let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
@@ -718,17 +749,47 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let most = abreast(st, ui.ctx);
-    let rows = list.len().div_ceil(most).max(1);
-    let step = ((area.h - 20.0) / rows as f32).min(176.0);
-    for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % most) as f32 * 236.0, 13.0 + (n / most) as f32 * step, PREVIEW.0, step - 6.0);
+    for (w, (mut r, strip)) in list.iter().zip(cards) {
         let on = w.hwnd == st.active;
         if on {
             ui.chosen(r, 15.0, 0.18);
         }
         ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
+        let low = r.cut_bottom(strip);
         preview(ui, w, r, true, player);
+        if strip > 0.0 {
+            // The picture ends 8 above, as far as these are from the edge of the card.
+            thumb_buttons(ui, w, rect(low.x + 8.0, low.y, low.w - 16.0, THUMB));
+        }
+    }
+}
+/// What a program offers for its window, such as to mute a call. There can be seven, and all of them fit.
+fn thumb_buttons(ui: &mut Ui, w: &Win, r: Rect) {
+    const GAP: f32 = 4.0;
+    let (st, c) = (ui.st, ui.c);
+    let Some(row) = st.buttons.get(&w.hwnd) else { return };
+    let n = row.shown().count().max(1) as f32;
+    let wide = ((r.w - (n - 1.0) * GAP) / n).floor().min(36.0);
+    let row_at = r.center(n * wide + (n - 1.0) * GAP, r.h);
+    for (i, b) in row.shown().enumerate() {
+        let r = rect(row_at.x + i as f32 * (wide + GAP), r.y, wide, r.h);
+        let q = (r.h / 2.0).min(14.0);
+        if !b.bare && !b.still {
+            ui.plate(r, q, c.track);
+        }
+        let seen = if b.enabled { 1.0 } else { 0.35 };
+        match st.button_pictures.get(&(w.hwnd, b.id)) {
+            Some(p) => ui.p.image_fit(p, r.center(16.0, 16.0), seen),
+            None => {
+                let sign = b.tip.chars().next().map_or_else(|| (i + 1).to_string(), |c| c.to_uppercase().collect());
+                ui.center(&sign, r, 13.0, 600, c.text.alpha(c.text.a * seen));
+            }
+        }
+        let name = if b.tip.is_empty() { format!("{} {}", st.app_name(st.owner.get(&w.hwnd).map_or("", |o| o)), i + 1) } else { b.tip.clone() };
+        let s = ui.spot(r, &name, q, Act::Thumb(w.hwnd, b.id));
+        s.idle = !b.works();
+        s.tip = Some(b.tip.clone()).filter(|t| !t.is_empty());
+        s.glow = s.glow.filter(|_| b.works() && !b.bare);
     }
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
@@ -994,6 +1055,138 @@ mod tests {
         assert_eq!(asked(&st), [0; 0]);
         st.wins[0].minimized = false;
         assert_eq!(asked(&st), [1]);
+    }
+
+    /// An app with so many windows, those of them with so many buttons.
+    fn with_buttons(windows: isize, buttons: &[(isize, u32)]) -> State {
+        use smooth_platform::thumbs::{Button, Row};
+        let mut st = example();
+        st.players.clear();
+        for hwnd in 2..=windows {
+            st.owner.insert(hwnd, "Player".into());
+            st.wins.push(Win { hwnd, ..st.wins[0].clone() });
+        }
+        let row = |w, n| Row::new(w, 1, (0..n).map(|id| Button { id, tip: format!("Button {id}"), enabled: true, ..Default::default() }).collect());
+        st.take_buttons(buttons.iter().map(|(w, n)| (*w, row(*w, *n))).collect(), false);
+        st
+    }
+    fn windows_drawn(easel: &Easel, st: &State, ctx: Ctx) -> ((f32, f32), Out) {
+        let what = What::Windows("Player".into());
+        let s = size(st, ctx, &what);
+        (s, easel.draw(st, ctx, s, |ui| draw(ui, &what)))
+    }
+    fn windows_ctx(h: f32) -> Ctx {
+        Ctx { w: 1920.0, h, monitor: 1, apps: 1 }
+    }
+    fn card(out: &Out, w: isize) -> Rect {
+        out.spots.iter().find(|s| matches!(s.act, Act::Window(h) if h == w)).unwrap().r
+    }
+    fn thumbs_of(out: &Out, w: isize) -> Vec<&Spot> {
+        out.spots.iter().filter(|s| matches!(s.act, Act::Thumb(h, _) if h == w)).collect()
+    }
+
+    #[test]
+    fn only_a_window_with_buttons_gets_a_higher_preview() {
+        let easel = Easel::new();
+        let (s, out) = windows_drawn(&easel, &with_buttons(6, &[(2, 3), (3, 0)]), windows_ctx(1080.0));
+        assert_eq!([1, 2, 3, 4, 5, 6].map(|w| card(&out, w).h), [170.0, 206.0, 170.0, 170.0, 170.0, 170.0]);
+        assert_eq!([1, 2, 3, 4, 5, 6].map(|w| card(&out, w).y), [13.0, 13.0, 13.0, 13.0, 225.0, 225.0], "those of a row begin at the same height");
+        assert_eq!(s, (4.0 * 236.0 + 20.0, 2.0 * 176.0 + 36.0 + 20.0));
+        let shots: Vec<_> = out.thumbs.iter().map(|t| t.1).collect();
+        assert!(shots[..4].iter().all(|r| (r.y, r.h) == (shots[0].y, shots[0].h)), "and their pictures end at the same one");
+        assert_eq!([1, 2, 3].map(|w| thumbs_of(&out, w).len()), [0, 3, 0]);
+        // They have gone while somebody is looking.
+        let mut st = with_buttons(1, &[(1, 3)]);
+        let (was, _) = windows_drawn(&easel, &st, windows_ctx(1080.0));
+        st.take_buttons(Default::default(), true);
+        let (is, out) = windows_drawn(&easel, &st, windows_ctx(1080.0));
+        assert!(is == was && thumbs_of(&out, 1).is_empty());
+    }
+    #[test]
+    fn previews_with_buttons_fill_their_panel_and_keep_apart() {
+        let easel = Easel::new();
+        for (n, h) in [1, 2, 4, 5, 9, 16, 24].into_iter().flat_map(|n| [540.0, 768.0, 1080.0].map(|h| (n, h))) {
+            let ctx = windows_ctx(h);
+            let st = with_buttons(n, &(1..=n).filter(|w| w % 3 != 2).map(|w| (w, 7)).collect::<Vec<_>>());
+            let (s, out) = windows_drawn(&easel, &st, ctx);
+            let cards: Vec<_> = (1..=n).map(|w| card(&out, w)).collect();
+            assert!(s.1 <= h - 90.0, "{n} on {h}");
+            let low = cards.iter().map(|r| r.bottom()).fold(0.0, f32::max);
+            assert!((low - (s.1 - 13.0)).abs() < 0.1 || n % 4 == 2 && low < s.1, "{n} on {h}: {low} of {}", s.1);
+            let clear = |a: &Rect, b: &Rect| a.right() <= b.x + 0.1 || b.right() <= a.x + 0.1 || a.bottom() <= b.y + 0.1 || b.bottom() <= a.y + 0.1;
+            assert!(cards.iter().enumerate().all(|(i, a)| cards[..i].iter().all(|b| clear(a, b))), "{n} on {h}");
+            for w in 1..=n {
+                for b in thumbs_of(&out, w) {
+                    let c = card(&out, w);
+                    assert!(b.r.x >= c.x + 8.0 && b.r.right() <= c.right() - 8.0 && b.r.bottom() <= c.bottom() - 7.9);
+                    assert!(out.thumbs.iter().all(|t| clear(&t.1, &b.r)), "nothing can be seen on a picture");
+                }
+            }
+            let some = out.spots.iter().any(|s| matches!(s.act, Act::Thumb(..)));
+            assert_eq!(some, ![(16, 540), (24, 540), (24, 768)].contains(&(n, h as i32)), "{n} on {h}");
+        }
+    }
+    #[test]
+    fn up_to_seven_buttons_stand_in_one_row() {
+        let easel = Easel::new();
+        for n in 1..=smooth_platform::thumbs::MOST as u32 {
+            let (_, out) = windows_drawn(&easel, &with_buttons(1, &[(1, n)]), windows_ctx(1080.0));
+            let (all, c) = (thumbs_of(&out, 1), card(&out, 1));
+            assert_eq!(all.len(), n as usize);
+            assert!(all.windows(2).all(|p| p[1].r.x - p[0].r.right() == 4.0 && p[1].r.y == p[0].r.y));
+            assert!(all.iter().all(|b| b.r.w >= 27.0 && b.r.h == 28.0));
+            assert!(((all[0].r.x - c.x) - (c.right() - all[n as usize - 1].r.right())).abs() < 0.1, "in the middle");
+        }
+    }
+    #[test]
+    fn a_button_says_what_it_is_and_whether_it_works() {
+        use smooth_platform::thumbs::{Button, Row};
+        let easel = Easel::new();
+        let mut st = with_buttons(1, &[]);
+        st.names.insert("Player".into(), "Harbour".into());
+        let b = |id, tip: &str| Button { id, tip: tip.into(), enabled: true, ..Default::default() };
+        let all = vec![
+            b(9, "Mute"),
+            Button { enabled: false, ..b(8, "Leave") },
+            Button { hidden: true, ..b(7, "Later") },
+            Button { bare: true, ..b(6, "Bare") },
+            Button { still: true, ..b(5, "Look") },
+            b(4, ""),
+        ];
+        st.take_buttons([(1, Row::new(1, 1, all))].into(), false);
+        let (_, out) = windows_drawn(&easel, &st, windows_ctx(1080.0));
+        let is: Vec<_> = thumbs_of(&out, 1).iter().map(|s| (thumb_id(s), s.label.clone(), s.tip.is_some(), s.idle, s.glow.is_some())).collect();
+        let name = format!("{} 5", st.app_name("Player"));
+        let row = |id, label: &str, tip, idle, glow| (id, label.to_string(), tip, idle, glow);
+        assert_eq!(
+            is,
+            [row(9, "Mute", true, false, true), row(8, "Leave", true, true, false), row(6, "Bare", true, false, false), row(5, "Look", true, true, false), row(4, &name, false, false, true)]
+        );
+        // Whatever does not work still covers the preview, so that a click there does not bring the window forward.
+        let r = thumbs_of(&out, 1)[1].r;
+        assert!(matches!(out.spots.iter().rfind(|s| s.r.contains(r.cx(), r.cy())).unwrap().act, Act::Thumb(1, 8)));
+    }
+    fn thumb_id(s: &Spot) -> u32 {
+        match s.act {
+            Act::Thumb(_, id) => id,
+            _ => panic!("not one of a program"),
+        }
+    }
+    #[test]
+    fn a_program_with_buttons_of_its_own_gets_no_second_row_of_keys() {
+        let mut st = with_buttons(2, &[(2, 1)]);
+        let players = example().players;
+        st.players = players.clone();
+        assert!(preview_player(&st, "Player").is_none(), "whichever of its windows has them");
+        st.take_buttons(Default::default(), true);
+        assert!(preview_player(&st, "Player").is_none(), "not while somebody is looking");
+        st.roomy.clear();
+        assert!(preview_player(&st, "Player").is_some());
+        // Somebody else's do not count, nor does a row in which all are hidden.
+        st = with_buttons(1, &[(7, 3), (1, 0)]);
+        st.players = players;
+        st.owner.insert(7, "Other".into());
+        assert!(preview_player(&st, "Player").is_some());
     }
 
     #[test]
