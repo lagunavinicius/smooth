@@ -10,11 +10,23 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::stand;
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// All that is left of an island at the edge of the screen, without the soft ends, which make it longer by half of each.
+pub const LINE: (f32, f32) = (stand::FLAT + stand::END, stand::HIGH);
+/// How large something is that is only a mark. What is black grows its ends itself; glass is as long as all of the mark that
+/// takes its place.
+pub fn line(black: bool) -> (f32, f32) {
+    if black {
+        LINE
+    } else {
+        (stand::LONG, stand::HIGH)
+    }
+}
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -24,33 +36,33 @@ pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
-struct Flow<'u, 'a, 'p> {
-    ui: Option<&'u mut Ui<'a, 'p>>,
-    sh: &'u Shared,
-    c: Palette,
-    x: f32,
-    h: f32,
+pub(super) struct Flow<'u, 'a, 'p> {
+    pub(super) ui: Option<&'u mut Ui<'a, 'p>>,
+    pub(super) sh: &'u Shared,
+    pub(super) c: Palette,
+    pub(super) x: f32,
+    pub(super) h: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
-    fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
+    pub(super) fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
         let r = rect(self.x, 0.0, w, self.h);
         if let Some(ui) = &mut self.ui {
             f(ui, r);
         }
         self.x += w;
     }
-    fn gap(&mut self, w: f32) {
+    pub(super) fn gap(&mut self, w: f32) {
         self.x += w;
     }
-    fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
+    pub(super) fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
-    fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
+    pub(super) fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
         self.add(w, |ui, r| ui.text(s, r, size, weight, col));
     }
-    fn icon(&mut self, glyph: char, size: f32, col: Color) {
+    pub(super) fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
 }
@@ -73,7 +85,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
-        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.alt = Act::Open(What::Menu(Menu::Island(i)));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
@@ -85,6 +97,28 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+}
+
+/// All of what is left of an island is one button. As a detail the glass is all there is to see: whoever cannot see it
+/// hears what is there, and can press it.
+pub fn button(ui: &mut Ui, i: Island) {
+    if let Some((label, act)) = main(ui.st, i) {
+        let detail = detail(ui.st, i);
+        let s = ui.spot(ui.p.area(), &label, 0.0, act);
+        s.alt = Act::Open(What::Menu(Menu::Island(i)));
+        s.detail = detail;
+        s.glow = None;
+    }
+}
+
+/// What an island is there for: what that is called, and what it opens.
+pub fn main(st: &State, i: Island) -> Option<(String, Act)> {
+    whole(st, i).or_else(|| match i {
+        Island::Status => Some((tr("Quick settings").into(), Act::Toggle(What::Quick(Quick::Main)))),
+        Island::Apps => Some((tr("Start").into(), Act::Toggle(What::Start))),
+        Island::Tray => Some((tr("Tray icons").into(), Act::Open(What::Quick(Quick::Main)))),
+        _ => None,
+    })
 }
 
 /// What an island says, in words.
@@ -162,7 +196,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+pub(super) fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
     st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
 }
@@ -267,7 +301,7 @@ pub(super) fn device_glyph(d: &Peripheral) -> char {
         DeviceKind::Other => battery_level_glyph(d.percent.unwrap_or(0), false),
     }
 }
-fn device_level(d: &Peripheral) -> String {
+pub(super) fn device_level(d: &Peripheral) -> String {
     d.level_label().unwrap_or_else(|| d.detail.clone())
 }
 pub(super) fn battery_state(d: &Peripheral) -> &'static str {
@@ -332,7 +366,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(Menu::Island(i)));
                     s.detail = detail;
                 }
             };
@@ -934,6 +968,18 @@ mod tests {
         assert_eq!(detail(&st, Island::Batteries), "Xbox · Medium, Earbuds · L 40%, R 80%");
     }
 
+    #[test]
+    fn every_island_has_a_name_and_something_to_do_as_a_detail_too() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert!(main(&st, Island::Music).is_none(), "without music there is no island");
+        st.track = Some(crate::state::tests::song(true));
+        for &i in Island::ALL {
+            let (label, act) = main(&st, i).unwrap();
+            assert!(!label.is_empty() && !matches!(act, Act::None), "{i:?}");
+        }
+    }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

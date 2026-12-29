@@ -79,6 +79,14 @@ impl App {
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            Act::Open(What::Settings(to)) => {
+                let left = match self.panel() {
+                    Some(What::Settings(p)) if self.focus.is_some() && (p.up() == Some(to) || to.up() == Some(*p)) => Some(*p),
+                    _ => None,
+                };
+                self.open(What::Settings(to), Some(at.monitor), None);
+                self.focus_page = left;
+            }
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
@@ -87,7 +95,13 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    // Neither a line in a menu nor what is left of an island is where its panel belongs.
+                    let button = match at.slot {
+                        Slot::Menu => false,
+                        Slot::Bar(i) => self.screen(at.monitor).is_none_or(|s| s.stand(i) == smooth_core::stand::Stand::Out),
+                        _ => true,
+                    };
+                    let from = (button && floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }

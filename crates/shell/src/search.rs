@@ -1,6 +1,7 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
+use smooth_core::config::Island;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
@@ -142,6 +143,19 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
+    for p in Page::ALL.into_iter().chain(Island::ALL.iter().map(|i| Page::Island(*i))) {
+        let (glyph, name) = crate::views::settings::page(p);
+        if let Some(s) = search::score(q, name) {
+            v.push(hit(
+                name,
+                &format!("{}, {}", smooth_core::APP, p.up().map_or(tr("Settings"), |up| crate::views::settings::page(up).1)),
+                IconRef::Glyph(glyph),
+                tr("Settings"),
+                Act::Open(What::Settings(p)),
+                s - 50,
+            ));
+        }
+    }
     for (name, url, glyph) in PAGES {
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
             v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
@@ -199,6 +213,16 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn the_pages_of_the_settings_are_found() {
+        let st = state();
+        let leads = |q: &str, to: Page| results(&st, q).iter().any(|h| matches!(h.act, Act::Open(What::Settings(p)) if p == to));
+        assert!(leads("islands", Page::Islands) && leads("shortc", Page::Keys));
+        for &i in Island::ALL {
+            let name = crate::views::settings::island_name(i);
+            assert!(leads(name, Page::Island(i)), "{name}");
+        }
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {

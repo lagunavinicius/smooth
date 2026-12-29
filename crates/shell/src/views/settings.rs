@@ -1,5 +1,6 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
+use super::island::{self, Row};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -17,11 +18,14 @@ const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
-fn page(p: Page) -> (char, &'static str) {
+/// The picture and the name of a page.
+pub fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Islands => (g::TILES, tr("Islands")),
+        Page::Island(i) => (island::glyph(i), island_name(i)),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -43,9 +47,11 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    // On a low screen they move closer together, or the last ones would be out of reach.
+    let row = (nav.h / Page::ALL.len() as f32).min(40.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
-        let on = x == p;
+        let r = nav.cut_top(row).inset(0.0, 1.5);
+        let on = x == p.up().unwrap_or(p);
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -63,6 +69,10 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    if let Some(up) = p.up() {
+        ui.icon_button(head.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Settings(up))).detail = page(up).1.into();
+        head.cut_left(8.0);
+    }
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -139,11 +149,76 @@ impl List<'_, '_, '_> {
     }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
-        let w = (widest + 52.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
+        let w = (widest + 64.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
         self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);
         self.ui.button(r.inset(0.0, 0.0), None, label, Kind::Normal, Act::Open(What::Menu(menu))).detail = title.into();
+    }
+    /// All of the row leads to another page.
+    fn lead(&mut self, glyph: Option<char>, title: &str, sub: &str, act: Act) {
+        let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        self.ui.spot(r, title, ROW_RADIUS, act).detail = sub.into();
+        let mut q = r.inset(ROW_PAD, 0.0);
+        self.ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.dim);
+        if let Some(gl) = glyph {
+            self.ui.p.icon(gl, q.cut_left(18.0), 16.0, c.dim);
+            q.cut_left(13.0);
+        }
+        q.cut_right(12.0);
+        if sub.is_empty() {
+            self.ui.text(title, q, 13.5, 400, c.text);
+        } else {
+            self.ui.text(title, rect(q.x, q.y + 9.0, q.w, 20.0), 13.5, 400, c.text);
+            self.ui.text(sub, rect(q.x, q.y + 29.0, q.w, 18.0), 12.0, 400, c.faint);
+        }
+    }
+    /// One of the list of islands: what it is, how it stands, and the way to its page.
+    fn island(&mut self, i: Island, on: bool, state: &str) {
+        let r = self.a.cut_top(46.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        self.ui.spot(r, island_name(i), ROW_RADIUS, Act::Open(What::Settings(Page::Island(i)))).detail = state.into();
+        let mut q = r.inset(ROW_PAD, 0.0);
+        self.ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.dim);
+        q.cut_right(12.0);
+        self.ui.p.icon(island::glyph(i), q.cut_left(18.0), 16.0, if on { c.accent } else { c.faint });
+        q.cut_left(13.0);
+        self.ui.right(state, q, 12.5, 400, if on { c.dim } else { c.faint });
+        q.cut_right(self.ui.p.measure(state, 12.5, 400) + 14.0);
+        self.ui.text(island_name(i), q, 13.5, 400, if on { c.text } else { c.dim });
+    }
+    /// One of the choices for an island.
+    fn put(&mut self, i: Island, row: Row) {
+        match row {
+            Row::There { title, sub, on, act, .. } | Row::Switch { title, sub, on, act } => self.switch(title, sub, on, act),
+            // Four of them side by side would not fit in every language.
+            Row::Pick { part: Part::Rest, sub, items } => {
+                let label = items.iter().find(|x| x.1).map_or("", |x| x.0);
+                let widest = items.iter().map(|x| self.ui.p.measure(x.0, 13.0, 600)).fold(0.0, f32::max);
+                self.select(island::part_name(Part::Rest), sub, label, widest, Menu::Part(i, Part::Rest));
+            }
+            Row::Pick { part, sub, items } => self.choose(island::part_name(part), sub, &items.into_iter().map(|(l, on, act)| (l.to_string(), on, act)).collect::<Vec<_>>()),
+            Row::Slide { title, value, shown, slide } => {
+                let Some(q) = self.row(title, "", 250.0) else { return };
+                self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), value, None, title, slide);
+                self.ui.right(&shown, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, self.ui.c.text);
+            }
+            Row::Do { title, sub, label, act, .. } => self.button(&title, sub, label, act),
+            Row::Lead { page: to, sub } => {
+                let (glyph, title) = page(to);
+                self.lead(Some(glyph), title, sub, Act::Open(What::Settings(to)));
+            }
+            Row::Note(s) => self.note(s),
+        }
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
@@ -242,20 +317,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-            if cfg.bar.edge == Edge::Bottom {
-                l.toggle(tr("Music at the top of the screen"), tr("On an island of its own instead of in the pill"), cfg.bar.music_top, |c| c.bar.music_top ^= true);
-            }
-            if cfg.bar.music_apart() {
-                l.toggle(tr("Lyrics beside the player"), tr("Sends title, artist and length of each song to lrclib.net"), cfg.bar.lyrics, |c| c.bar.lyrics ^= true);
-            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
-            if cfg.bar.all_screens {
-                l.pick(
-                    tr("Open apps"),
-                    tr("On the bar of each screen"),
-                    picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
-                );
-            }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
             l.pick(
                 tr("Hide by itself"),
@@ -268,30 +330,23 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
+            l.lead(Some(g::TILES), tr("What is on the bar"), tr("Switch islands on or off and choose what each one shows"), Act::Open(What::Settings(Page::Islands)));
+            // Without a detail it would change nothing.
+            if cfg.bar.finish_matters() {
+                let sub = tr("A detail lies on the edge, or floats until a window is there");
+                l.pick(tr("Hidden islands"), sub, picks!(cfg.bar.finish, bar.finish; tr("Curve") => Finish::Curve, tr("Capsule") => Finish::Capsule));
+            }
             l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && !matches!(i, Island::Tray | Island::Music)) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+        }
+        Page::Islands => {
+            l.note(tr("A right-click on an island shows its choices too."));
+            for i in cfg.bar.islands() {
+                l.island(i, cfg.bar.has(i), island::state(&cfg.bar, i));
             }
-            if cfg.bar.order.contains(&Island::Disk) {
-                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
-            }
-            l.section(tr("Apps"));
-            l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
-            if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
-                let size = cfg.bar.icon_size;
-                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
-                let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
-                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
-                let color = l.ui.c.text;
-                l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
-            }
-            l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
-            l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
-            for id in &cfg.bar.hidden_apps {
-                let k = id.clone();
-                l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
+        }
+        Page::Island(i) => {
+            for r in island::rows(st, i) {
+                l.put(i, r);
             }
         }
         Page::Home => {
@@ -362,12 +417,16 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + X", tr("System tools")),
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
+                ("Win + T", tr("The islands of the bar")),
                 ("Win + V", tr("What you copied")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
                 ("Esc", tr("Close")),
             ] {
+                if k == "Win + T" && !cfg.bar.any_hides() {
+                    continue;
+                }
                 if let Some(q) = l.row(t, "", 190.0) {
                     let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
                     let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
@@ -432,8 +491,9 @@ fn rows(l: &mut List, p: Page) {
             );
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-            let on = cfg.bar.order.contains(&Island::Ai);
-            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
+            if let Some(r) = island::there(&cfg.bar, Island::Ai) {
+                l.put(Island::Ai, r);
+            }
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
@@ -542,4 +602,47 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::Out;
+    use crate::views::engine::tests::{painted, painter, state};
+
+    /// Where the places of a page lead, with their names.
+    fn ways(o: &Out) -> Vec<(Page, &str)> {
+        o.spots.iter().filter(|s| s.role == Role::Button).filter_map(|s| if let Act::Open(What::Settings(p)) = s.act { Some((p, s.label.as_str())) } else { None }).collect()
+    }
+
+    #[test]
+    fn every_island_has_a_page_and_a_way_there_and_back() {
+        let (_queue, gfx) = painter();
+        let mut st = state();
+        for (edge, music) in [(Edge::Bottom, true), (Edge::Bottom, false), (Edge::Top, true)] {
+            (st.cfg.bar.edge, st.cfg.bar.music_top) = (edge, music);
+            assert!(ways(&painted(&gfx, &st, &What::Settings(Page::Bar)).1).iter().any(|w| w.0 == Page::Islands));
+            let (_, list) = painted(&gfx, &st, &What::Settings(Page::Islands));
+            assert_eq!(ways(&list), st.cfg.bar.islands().into_iter().map(|i| (Page::Island(i), island_name(i))).collect::<Vec<_>>());
+            for (s, i) in list.spots.iter().zip(st.cfg.bar.islands()) {
+                assert_eq!(s.detail == "Off", !st.cfg.bar.has(i), "{i:?}: {}", s.detail);
+                assert!(!s.detail.is_empty(), "{i:?}");
+            }
+            for &i in Island::ALL {
+                let (chrome, page) = painted(&gfx, &st, &What::Settings(Page::Island(i)));
+                assert_eq!(ways(&chrome), [(Page::Islands, "Back")], "{i:?}");
+                // At the side the page it came from stays marked.
+                assert!(chrome.spots.iter().any(|s| s.role == Role::Radio(true) && s.label == "Islands"), "{i:?}");
+                assert!(!page.spots.is_empty(), "nothing on the page of {i:?}");
+            }
+        }
+    }
+    #[test]
+    fn all_pages_can_be_reached_on_a_low_screen() {
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        for h in [1080.0, 768.0, 617.0, 512.0] {
+            let nav = crate::views::size(&state(), &sh, Ctx { apps: 0, monitor: 0, w: 1366.0, h }, &What::Settings(Page::General)).1 - 28.0 - 52.0;
+            assert!((nav / Page::ALL.len() as f32) > sh.measure("Ag", 13.0, 600, None).1, "{h}");
+        }
+    }
 }

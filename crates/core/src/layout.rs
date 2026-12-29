@@ -53,6 +53,26 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     out
 }
 
+/// Some islands of a row take a different width: `wider` says which and how wide. Each grows to both sides and moves its
+/// neighbours, but the row stays between `left` and `right`.
+pub fn widen<K: Copy>(row: &[Placed<K>], wider: impl Fn(K) -> Option<f32>, left: f32, right: f32) -> Vec<Placed<K>> {
+    let mut out = row.to_vec();
+    let mut any = false;
+    for at in 0..out.len() {
+        let Some(by) = wider(out[at].kind).map(|w| w - out[at].w) else { continue };
+        any = true;
+        let half = (by / 2.0).round();
+        out[at].w += by;
+        out[..=at].iter_mut().for_each(|p| p.x -= half);
+        out[at + 1..].iter_mut().for_each(|p| p.x += by - half);
+    }
+    if let (true, Some(first), Some(last)) = (any, out.first().copied(), out.last().copied()) {
+        let by = (right - last.x - last.w).min(0.0).max(left - first.x);
+        out.iter_mut().for_each(|p| p.x += by);
+    }
+    out
+}
+
 /// How many apps fit. With overflow one slot goes to the "more" button.
 pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     let slots = ((room - pad) / slot).floor().max(1.0) as usize;
@@ -147,6 +167,18 @@ mod tests {
         // The one at the end grows outwards and nobody has to move.
         let p = grow(&r, 's', 300.0, 1.0, 1200.0, 8.0, 8.0);
         assert_eq!((p[0].x + p[0].w, p[1], p[2]), (r[0].x + r[0].w, r[1], r[2]));
+    }
+    #[test]
+    fn a_row_makes_room_for_what_comes_out_of_it() {
+        let row = row(&[Item { kind: 'a', w: 60.0 }, Item { kind: 'b', w: 50.0 }, Item { kind: 'c', w: 60.0 }], 400.0, 8.0);
+        let of = |wider: &str, w: f32, right: f32| widen(&row, |k| wider.contains(k).then_some(w), 8.0, right).iter().map(|p| (p.kind, p.x, p.w)).collect::<Vec<_>>();
+        assert_eq!(of("", 90.0, 392.0), [('a', 107.0, 60.0), ('b', 175.0, 50.0), ('c', 233.0, 60.0)]);
+        assert_eq!(of("b", 90.0, 392.0), [('a', 87.0, 60.0), ('b', 155.0, 90.0), ('c', 253.0, 60.0)]);
+        // Two at once keep their distance and grow around the middle of the row.
+        assert_eq!(of("ac", 90.0, 392.0), [('a', 77.0, 90.0), ('b', 175.0, 50.0), ('c', 233.0, 90.0)]);
+        // At the end of the room the row goes back, and never over its beginning.
+        assert_eq!(of("c", 200.0, 350.0), [('a', 24.0, 60.0), ('b', 92.0, 50.0), ('c', 150.0, 200.0)]);
+        assert_eq!(of("c", 300.0, 392.0)[0].1, 8.0);
     }
     #[test]
     fn what_grows_stays_on_the_screen() {

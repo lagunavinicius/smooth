@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::stand::{Rest, Stand};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,6 +25,15 @@ choice!(
 choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
+);
+choice!(
+    /// The detail of an island that hides: a part of the edge of the screen, or a capsule that floats near it until a window
+    /// lies there.
+    Finish { Curve, Capsule }
+);
+choice!(
+    /// The colour of the island of the music: black like the frame of the screen, or that of the bar.
+    MusicColor { Black, Bar }
 );
 choice!(
     /// Which limit of an account stands for all of them.
@@ -200,6 +210,12 @@ pub struct Bar {
     /// Look for the words of the song on lrclib.net and show them beside the player of that island.
     pub lyrics: bool,
     pub hide: Hide,
+    /// What is seen of an island while nobody needs it. One that is not in here hides with the bar.
+    #[serde(deserialize_with = "crate::stand::each")]
+    pub rest: BTreeMap<Island, Rest>,
+    /// For all that hide.
+    pub finish: Finish,
+    pub music_color: MusicColor,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
@@ -223,11 +239,35 @@ impl Bar {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
-            }
+            self.put(Island::Tray, true);
         }
+    }
+    /// Is this island there? The music hangs by itself and is not in the order.
+    pub fn has(&self, i: Island) -> bool {
+        if i == Island::Music {
+            self.music_apart()
+        } else {
+            self.order.contains(&i)
+        }
+    }
+    /// Put an island on the bar or take it off. Some always stay.
+    pub fn put(&mut self, i: Island, on: bool) {
+        match i {
+            _ if i.fixed() => {}
+            Island::Music => self.music_top = on,
+            _ if !on => self.order.retain(|x| *x != i),
+            _ if self.order.contains(&i) => {}
+            Island::Tray => {
+                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+                self.order.insert(at, i);
+            }
+            _ => self.order.push(i),
+        }
+    }
+    /// All islands for a list: those that are there, in the order of the bar, and then the others.
+    pub fn islands(&self) -> Vec<Island> {
+        let on = self.order.iter().copied().chain(self.music_apart().then_some(Island::Music));
+        on.chain(Island::ALL.iter().copied().filter(|i| !self.has(*i))).collect()
     }
 }
 
@@ -248,6 +288,60 @@ impl Bar {
         } else {
             self.edge
         }
+    }
+    /// What is chosen for an island. `None`: it does as the bar does.
+    pub fn rest_of(&self, i: Island) -> Option<Rest> {
+        Rest::of(&self.rest, i)
+    }
+    /// Does an island shrink to something at the edge of the screen while nobody needs it?
+    pub fn hides(&self, i: Island) -> bool {
+        matches!(self.rest_of(i), Some(Rest::Summary | Rest::Detail))
+    }
+    /// Can it become something small there? The music always can, over a window.
+    pub fn shrinks(&self, i: Island) -> bool {
+        i == Island::Music || self.hides(i)
+    }
+    /// Is it black, whatever the bar looks like?
+    pub fn black(&self, i: Island) -> bool {
+        i == Island::Music && self.music_color == MusicColor::Black
+    }
+    /// Is it a part of the edge of the screen while it stands like that? What is black always is, and of the others only a detail.
+    pub fn joins(&self, i: Island, s: Stand) -> bool {
+        self.black(i) || s == Stand::Detail
+    }
+    /// Does its detail float while there is room?
+    pub fn floats(&self, i: Island) -> bool {
+        self.finish == Finish::Capsule && !self.black(i)
+    }
+    /// Does the finish show anywhere? Only a detail is not the same in both.
+    pub fn finish_matters(&self) -> bool {
+        let detail = |i: Island| self.rest_of(i) == Some(Rest::Detail);
+        self.order.iter().any(|i| detail(*i)) || self.music_apart() && !self.black(Island::Music) && detail(Island::Music)
+    }
+    /// Is nothing of the row as high as a whole island while nobody needs it? The summaries lie closer to the edge then.
+    pub fn low(&self) -> bool {
+        self.order.iter().all(|i| self.hides(*i))
+    }
+    /// Does any island that is there?
+    pub fn any_hides(&self) -> bool {
+        self.order.iter().any(|i| self.hides(*i)) || self.music_apart() && self.hides(Island::Music)
+    }
+    /// Is there anything left in the row that comes and goes with the bar?
+    pub fn leaves(&self) -> bool {
+        self.order.iter().any(|i| self.rest_of(*i).is_none())
+    }
+    /// Does anything get out of the way of a window that comes near? `music`: its island is there.
+    pub fn gives_way(&self, music: bool) -> bool {
+        let moves = |i: Island| match self.rest_of(i) {
+            Some(Rest::Summary) => true,
+            Some(Rest::Detail) => self.floats(i),
+            _ => false,
+        };
+        self.hide == Hide::Covered || self.order.iter().any(|i| moves(*i)) || music && (self.rest_of(Island::Music).is_none() || moves(Island::Music))
+    }
+    /// How much of the edge is kept free of windows, out of the `full` strip of a whole bar.
+    pub fn strip(&self, full: f32) -> f32 {
+        crate::stand::strip(self.order.iter().map(|i| self.rest_of(*i)), full)
     }
 }
 
@@ -376,6 +470,9 @@ impl Default for Bar {
             music_top: true,
             lyrics: false,
             hide: Hide::Never,
+            rest: BTreeMap::new(),
+            finish: Finish::Curve,
+            music_color: MusicColor::Black,
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -553,6 +650,80 @@ mod tests {
     }
 
     #[test]
+    fn each_island_rests_as_it_was_told() {
+        let c = Config::parse("[bar]\nmagnify = false\n");
+        assert!(!c.bar.any_hides() && c.bar.rest.is_empty() && c.bar.leaves() && c.bar.strip(58.0) == 58.0, "a file from before this choice");
+        // One wrong entry costs neither the others nor the rest of the section.
+        let mut c = Config::parse("[bar]\nmagnify = false\n[bar.rest]\npill = \"detail\"\ncpu = \"tiny\"\nmusic = \"full\"\ntray = \"summary\"\n");
+        assert!(!c.bar.magnify);
+        assert_eq!((c.bar.rest_of(Island::Pill), c.bar.rest_of(Island::Music), c.bar.rest_of(Island::Cpu)), (Some(Rest::Detail), Some(Rest::Full), None));
+        assert!(c.bar.hides(Island::Pill) && !c.bar.hides(Island::Music) && !c.bar.hides(Island::Cpu));
+        assert!(!c.bar.hides(Island::Tray), "nothing to sum up, so it stays as it is");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        assert!(c.bar.leaves());
+        for i in c.bar.order.clone() {
+            c.bar.rest.insert(i, Rest::Detail);
+        }
+        assert!(!c.bar.leaves() && c.bar.any_hides() && c.bar.strip(58.0) == 0.0);
+        let only = |i: Island| Bar { rest: BTreeMap::from([(i, Rest::Detail)]), ..Default::default() };
+        assert!(only(Island::Music).any_hides() && !only(Island::Network).any_hides(), "it is not on the bar");
+        assert!(!Bar { edge: Edge::Top, ..only(Island::Music) }.any_hides(), "the pill has the music there");
+        c.bar.rest.insert(Island::Status, Rest::Summary);
+        assert!(c.bar.hides(Island::Status));
+        assert_eq!(c.bar.strip(58.0), 36.0);
+        assert!(c.bar.gives_way(false));
+        c.bar.rest.insert(Island::Status, Rest::Detail);
+        // Nobody has to hear of windows that move while everything stays what it is.
+        for (rest, moves) in [(Some(Rest::Full), false), (Some(Rest::Detail), false), (Some(Rest::Summary), true), (None, true)] {
+            c.bar.rest.remove(&Island::Music);
+            c.bar.rest.extend(rest.map(|r| (Island::Music, r)));
+            assert_eq!((c.bar.gives_way(false), c.bar.gives_way(true)), (false, moves), "{rest:?}");
+        }
+        assert!(Bar { hide: Hide::Covered, ..c.bar.clone() }.gives_way(false), "the bar itself does");
+        c.bar.rest.insert(Island::Status, Rest::Summary);
+        // The music hangs at the other edge.
+        c.bar.rest.remove(&Island::Music);
+        assert!(!c.bar.leaves() && c.bar.strip(58.0) == 36.0);
+    }
+
+    #[test]
+    fn what_hides_is_glass_and_the_music_black() {
+        // A file from before, and one with something nobody knows, which costs nothing else.
+        for old in ["[bar]\nmagnify = false\n", "[bar]\nmagnify = false\nfinish = \"bubble\"\nmusic_color = 3\n"] {
+            let c = Config::parse(old);
+            assert_eq!((c.bar.finish, c.bar.music_color, c.bar.magnify), (Finish::Curve, MusicColor::Black, false));
+        }
+        let mut c = Config::parse("[bar]\nfinish = \"capsule\"\nmusic_color = \"bar\"\n[bar.rest]\ncpu = \"detail\"\n");
+        assert_eq!((c.bar.finish, c.bar.music_color), (Finish::Capsule, MusicColor::Bar));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        for (finish, color) in Finish::ALL.iter().flat_map(|f| MusicColor::ALL.iter().map(move |m| (*f, *m))) {
+            (c.bar.finish, c.bar.music_color) = (finish, color);
+            let (black, capsule) = (color == MusicColor::Black, finish == Finish::Capsule);
+            assert_eq!((c.bar.black(Island::Music), c.bar.black(Island::Cpu)), (black, false));
+            for s in [Stand::Out, Stand::Summary, Stand::Detail, Stand::Afloat, Stand::Away] {
+                // Black is a part of the frame, whatever the others are.
+                assert_eq!((c.bar.joins(Island::Cpu, s), c.bar.joins(Island::Music, s)), (s == Stand::Detail, black || s == Stand::Detail));
+            }
+            assert_eq!((c.bar.floats(Island::Cpu), c.bar.floats(Island::Music)), (capsule, capsule && !black));
+            // It shows with a detail, and with that of the music in the same glass.
+            assert!(c.bar.finish_matters());
+            let none = Bar { rest: BTreeMap::from([(Island::Music, Rest::Detail)]), ..c.bar.clone() };
+            assert_eq!(none.finish_matters(), !black);
+            assert_eq!((none.gives_way(true), none.gives_way(false)), (capsule && !black, false), "it sinks under a window");
+            assert!(!Bar { edge: Edge::Top, ..none }.finish_matters());
+            let mut brief = Bar { rest: c.bar.order.iter().map(|i| (*i, Rest::Summary)).collect(), ..c.bar.clone() };
+            assert!(!brief.finish_matters() && brief.low());
+            assert_eq!(brief.strip(58.0), 36.0);
+            brief.rest.insert(Island::Pill, Rest::Detail);
+            assert!(brief.low() && brief.strip(58.0) == 36.0);
+            for whole in [None, Some(Rest::Full)] {
+                brief.rest.remove(&Island::Pill);
+                brief.rest.extend(whole.map(|r| (Island::Pill, r)));
+                assert!(!brief.low() && brief.strip(58.0) == 58.0, "{whole:?}");
+            }
+        }
+    }
+    #[test]
     fn lyrics_are_only_asked_for_by_those_who_want_them() {
         // Neither a new file nor one from before this switch turns it on.
         for old in ["", "[bar]\nmusic_top = true"] {
@@ -584,6 +755,34 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn islands_come_and_go_and_none_is_ever_missing_in_the_list() {
+        let mut bar = Bar::default();
+        let whole = |b: &Bar| {
+            let v = b.islands();
+            let on = v.iter().take_while(|i| b.has(**i)).count();
+            assert!(v.len() == Island::ALL.len() && Island::ALL.iter().all(|i| v.contains(i)), "{v:?}");
+            assert!(v[on..].iter().all(|i| !b.has(*i)), "{v:?}");
+            assert!(v.starts_with(&b.order));
+        };
+        whole(&bar);
+        for &i in Island::ALL {
+            let before = bar.clone();
+            for on in [false, true, true] {
+                bar.put(i, on);
+                assert_eq!(bar.has(i), on || i.fixed(), "{i:?}");
+                whole(&bar);
+            }
+            assert!(!i.fixed() || bar == before, "{i:?}");
+        }
+        assert!(bar.order.windows(2).any(|p| p == [Island::Tray, Island::Status]));
+        // At the upper edge there is no place for the music, whatever was chosen. The choice is not lost.
+        bar.edge = Edge::Top;
+        assert!(!bar.has(Island::Music));
+        whole(&bar);
+        bar.edge = Edge::Bottom;
+        assert!(bar.has(Island::Music));
     }
     #[test]
     fn languages_round_trip() {

@@ -114,7 +114,7 @@ pub fn body(ui: &mut Ui) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::engine::tests::{one, open};
     use crate::views;
@@ -125,22 +125,22 @@ mod tests {
     const PANEL: What = What::Widget(Island::Wallpaper);
     const CTX: Ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
 
-    fn state() -> State {
+    pub fn state() -> State {
         State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
-    /// The panel and as much of its list as can be seen.
-    fn painted(gfx: &std::rc::Rc<smooth_compose::Gfx>, st: &State) -> (Out, Out) {
-        let (w, h) = views::size(st, &gfx.shared, CTX, &PANEL);
+    /// A panel and as much of its list as can be seen.
+    pub fn painted(gfx: &std::rc::Rc<smooth_compose::Gfx>, st: &State, what: &What) -> (Out, Out) {
+        let (w, h) = views::size(st, &gfx.shared, CTX, what);
         let (mut chrome, mut list) = (Out::default(), Out::default());
         gfx.offscreen(w as u32, h as u32, 1.0, |p| {
             let mut ui = Ui::new(p, st, CTX);
-            views::draw(&mut ui, &PANEL);
+            views::draw(&mut ui, what);
             chrome = ui.out;
             if let Some((r, total)) = chrome.body {
                 p.clip(r);
                 p.inner(rect(r.x, r.y, r.w, total), |p| {
                     let mut ui = Ui::new(p, st, CTX);
-                    views::body(&mut ui, &PANEL);
+                    views::body(&mut ui, what);
                     list = ui.out;
                 });
                 p.unclip();
@@ -149,28 +149,32 @@ mod tests {
         .unwrap();
         (chrome, list)
     }
-    fn names(o: &Out) -> Vec<&str> {
+    /// Something to paint with, and what must live as long.
+    pub fn painter() -> (windows::System::DispatcherQueueController, std::rc::Rc<smooth_compose::Gfx>) {
+        // The compositor wants one on its thread.
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        (queue, smooth_compose::Gfx::new().unwrap())
+    }
+    pub fn names(o: &Out) -> Vec<&str> {
         o.spots.iter().map(|s| s.label.as_str()).collect()
     }
 
     #[test]
     fn the_panel_says_what_is_there() {
-        // The compositor wants one on its thread.
-        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-        let gfx = smooth_compose::Gfx::new().unwrap();
+        let (_queue, gfx) = painter();
         let mut st = state();
         // Without it nothing is different, known or not.
         for s in [None, Some(Is::Missing)] {
             st.engine.state = s;
             assert_eq!(views::size(&st, &gfx.shared, CTX, &PANEL), (440.0, 460.0));
-            assert_eq!(names(&painted(&gfx, &st).0), ["Personalisation"]);
+            assert_eq!(names(&painted(&gfx, &st, &PANEL).0), ["Personalisation"]);
         }
         let mut all: Vec<_> = (0..200).map(|i| one(&format!("Harbour {i}"), i == 1)).collect();
         all[2].title = "Harbour at Dusk with Rain on the Water".into();
         let (e, asked) = open(Is::Running, Some(all));
         st.engine = e;
-        let (chrome, list) = painted(&gfx, &st);
+        let (chrome, list) = painted(&gfx, &st, &PANEL);
         assert_eq!(names(&chrome), ["Windows", "Wallpaper Engine", "Find a wallpaper", "Pause", "Play", "Next in the playlist", "Open Wallpaper Engine"]);
         assert!(chrome.spots[3..6].iter().all(|s| s.role == Role::Button), "nobody knows whether it is paused");
         assert_eq!(list.spots.len(), 200, "all of them can be reached with the keyboard");
@@ -180,17 +184,17 @@ mod tests {
         assert!((6..=12).contains(&n), "only what can be seen is decoded, not {n}");
         // Its search.
         st.drafts.insert(Field::Wallpapers, smooth_core::edit::TextBox::new("dusk"));
-        assert_eq!(names(&painted(&gfx, &st).1), ["Harbour at Dusk with Rain on the Water"]);
+        assert_eq!(names(&painted(&gfx, &st, &PANEL).1), ["Harbour at Dusk with Rain on the Water"]);
         st.drafts.insert(Field::Wallpapers, smooth_core::edit::TextBox::new("nowhere"));
-        assert!(painted(&gfx, &st).0.body.is_none());
+        assert!(painted(&gfx, &st, &PANEL).0.body.is_none());
         // Not running it can be started, and only that.
         st.engine = open(Is::Closed, None).0;
-        assert_eq!(names(&painted(&gfx, &st).0), ["Windows", "Wallpaper Engine", "Personalisation"]);
+        assert_eq!(names(&painted(&gfx, &st, &PANEL).0), ["Windows", "Wallpaper Engine", "Personalisation"]);
         st.engine.choose(true);
-        assert_eq!(names(&painted(&gfx, &st).0), ["Windows", "Wallpaper Engine", "Start Wallpaper Engine"]);
+        assert_eq!(names(&painted(&gfx, &st, &PANEL).0), ["Windows", "Wallpaper Engine", "Start Wallpaper Engine"]);
         st.engine.starting = true;
-        assert_eq!(names(&painted(&gfx, &st).0), ["Windows", "Wallpaper Engine"]);
+        assert_eq!(names(&painted(&gfx, &st, &PANEL).0), ["Windows", "Wallpaper Engine"]);
         st.engine.state = Some(Is::Elevated);
-        assert_eq!(names(&painted(&gfx, &st).0), ["Windows", "Wallpaper Engine"]);
+        assert_eq!(names(&painted(&gfx, &st, &PANEL).0), ["Windows", "Wallpaper Engine"]);
     }
 }

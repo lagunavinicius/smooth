@@ -125,6 +125,60 @@ impl Animated {
     }
 }
 
+/// How much of two things that take each other's place is there: 1 is all of the first, 0 all of the second. Knows where it is at
+/// any moment, so it can be told to turn round halfway.
+#[derive(Clone, Debug)]
+pub struct Fade {
+    start: Instant,
+    /// Seconds from the start, and the value there. In between it is a straight line.
+    path: Vec<(f32, f32)>,
+}
+impl Fade {
+    pub fn new(first: bool) -> Self {
+        Self { start: Instant::now(), path: vec![(0.0, first as u8 as f32)] }
+    }
+    pub fn target(&self) -> bool {
+        self.path[self.path.len() - 1].1 > 0.5
+    }
+    pub fn value(&self, now: Instant) -> f32 {
+        let t = now.saturating_duration_since(self.start).as_secs_f32();
+        match self.path.iter().position(|p| p.0 > t) {
+            Some(0) => self.path[0].1,
+            Some(n) => {
+                let ((a, x), (b, y)) = (self.path[n - 1], self.path[n]);
+                x + (y - x) * (t - a) / (b - a)
+            }
+            None => self.path[self.path.len() - 1].1,
+        }
+    }
+    pub fn settled(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start).as_secs_f32() >= self.path[self.path.len() - 1].0
+    }
+    /// Go to the first or to the second, from where it is. All of the way takes `time`. The second only takes over after `wait`,
+    /// when the first has come to its place. If there is time for that, the first is whole until then; otherwise it turns round
+    /// at once. Returns the way.
+    pub fn go(&mut self, now: Instant, first: bool, wait: Duration, time: Duration) -> &[(f32, f32)] {
+        let (from, wait, time) = (self.value(now), wait.as_secs_f32(), time.as_secs_f32());
+        let whole = (1.0 - from) * time;
+        self.path = vec![(0.0, from)];
+        if first {
+            self.path.push((whole, 1.0));
+        } else if wait > whole {
+            self.path.extend([(whole, 1.0), (wait, 1.0), (wait + time, 0.0)]);
+        } else {
+            self.path.push((from * time, 0.0));
+        }
+        self.start = now;
+        &self.path
+    }
+    /// How much can be seen of the first and of the second. Never all of both, and never little of both.
+    pub fn both(value: f32) -> (f32, f32) {
+        ((value * FULL).min(1.0), ((1.0 - value) * FULL).min(1.0))
+    }
+}
+/// Each is whole before the other has gone.
+pub const FULL: f32 = 1.6;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Style {
     #[default]
@@ -189,6 +243,10 @@ impl Motion {
     pub fn content_out(&self) -> Duration {
         self.time(80.0)
     }
+    /// One shape taking the place of another that looks the same there.
+    pub fn swap(&self) -> Duration {
+        self.time(80.0)
+    }
     pub fn popover(&self) -> Duration {
         self.time(140.0)
     }
@@ -243,6 +301,66 @@ impl Motion {
 mod tests {
     use super::*;
 
+    const T: Duration = Duration::from_millis(80);
+    fn after(t: Instant, ms: u64) -> Instant {
+        t + Duration::from_millis(ms)
+    }
+    #[test]
+    fn two_shapes_are_never_both_whole_and_never_both_gone() {
+        for i in 0..=100 {
+            let (a, b) = Fade::both(i as f32 / 100.0);
+            assert!(a < 1.0 || b < 1.0);
+            assert!(1.0 - (1.0 - a) * (1.0 - b) > 0.95, "{i}: {a} {b}");
+        }
+        assert_eq!((Fade::both(1.0), Fade::both(0.0)), ((1.0, 0.0), (0.0, 1.0)));
+    }
+    #[test]
+    fn the_second_waits_until_the_first_has_arrived() {
+        let t = Instant::now();
+        let mut f = Fade::new(false);
+        f.go(t, true, Duration::ZERO, T);
+        assert!((f.value(after(t, 40)) - 0.5).abs() < 0.01 && f.value(after(t, 80)) == 1.0 && f.settled(after(t, 80)));
+        f.go(after(t, 500), false, Duration::from_millis(200), T);
+        assert!(!f.target());
+        assert_eq!((f.value(after(t, 500)), f.value(after(t, 699)), f.value(after(t, 781))), (1.0, 1.0, 0.0));
+        assert!((f.value(after(t, 740)) - 0.5).abs() < 0.02 && !f.settled(after(t, 740)));
+    }
+    #[test]
+    fn a_swap_turns_round_from_where_it_is() {
+        let t = Instant::now();
+        for (at, wait) in [(0, 0), (20, 0), (20, 10), (40, 30), (40, 150), (79, 0), (79, 200)] {
+            let mut f = Fade::new(false);
+            f.go(t, true, Duration::ZERO, T);
+            let there = f.value(after(t, at));
+            f.go(after(t, at), false, Duration::from_millis(wait), T);
+            assert!((f.value(after(t, at)) - there).abs() < 1e-3, "a jump at {at}");
+            // Without a jump on the way either: no more than the whole way in its time.
+            let v: Vec<_> = (0..400).map(|i| f.value(after(t, at + i))).collect();
+            assert!(v.windows(2).all(|p| (p[0] - p[1]).abs() < 0.02), "{at} {wait}");
+            assert_eq!(v[399], 0.0);
+            // With time enough the first is whole again before it goes.
+            let top = v.iter().copied().fold(0.0, f32::max);
+            assert_eq!(top == 1.0, wait as f32 > (1.0 - there) * 80.0, "{at} {wait} {top}");
+        }
+        // And the other way round.
+        let mut f = Fade::new(true);
+        f.go(t, false, Duration::from_millis(100), T);
+        f.go(after(t, 50), true, Duration::ZERO, T);
+        assert!((0..200).all(|i| f.value(after(t, 50 + i)) == 1.0), "it had not begun");
+        f.go(after(t, 300), false, Duration::ZERO, T);
+        f.go(after(t, 340), true, Duration::ZERO, T);
+        assert!((f.value(after(t, 340)) - 0.5).abs() < 0.01 && f.value(after(t, 381)) == 1.0);
+    }
+    #[test]
+    fn without_animations_one_shape_simply_follows_the_other() {
+        let t = Instant::now();
+        let mut f = Fade::new(false);
+        assert_eq!(Motion { reduced: true, ..Motion::default() }.swap(), Duration::ZERO);
+        f.go(t, true, Duration::ZERO, Duration::ZERO);
+        assert!(f.value(t) == 1.0 && f.settled(t));
+        f.go(t, false, Duration::ZERO, Duration::ZERO);
+        assert!(f.value(t) == 0.0 && f.settled(t));
+    }
     #[test]
     fn arrives_and_overshoots_as_configured() {
         let s = Spring::new(15.0, 0.7);

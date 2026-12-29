@@ -1,9 +1,11 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+pub mod brief;
 pub mod clips;
 pub mod drop;
 pub mod engine;
 pub mod home;
+pub mod island;
 pub mod menu;
 pub mod music;
 pub mod quick;
@@ -56,7 +58,6 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Music => tr("Music").into(),
-        What::Line => settings::island_name(smooth_core::config::Island::Music).into(),
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -68,14 +69,18 @@ pub fn title(st: &State, w: &What) -> String {
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
+        What::Settings(Page::Island(i)) => format!("{}, {}", settings::island_name(*i), tr("Settings")),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::System) => tr("System tools").into(),
+        What::Menu(Menu::Islands) => tr("The islands of the bar").into(),
+        What::Menu(Menu::Island(i)) => format!("{}, {}", settings::island_name(*i), tr("Menu")),
+        What::Menu(Menu::Part(i, p)) => format!("{}, {}", settings::island_name(*i), island::part_name(*p)),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
-        What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
+        What::Island(i) | What::Brief(i) | What::Line(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
 
@@ -97,7 +102,11 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(I::Wallpaper) => WALL | ICONS | EDIT,
         What::Island(I::Batteries) | What::Widget(I::Batteries) => PERIPHERALS,
         What::Widget(_) => VIEW,
-        What::Island(I::Music) | What::Line => MEDIA | ICONS,
+        What::Island(I::Music) | What::Line(I::Music) => MEDIA | ICONS,
+        What::Brief(i) => topics(&What::Island(*i)),
+        What::Line(I::Pill) => PILL | MEDIA | NOTES | LISTS,
+        // Nothing of it is painted, so what an island shows does not matter here.
+        What::Line(_) => VIEW,
         What::Music => MEDIA | ICONS | APPS | VIEW | LYRICS,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
@@ -158,6 +167,7 @@ pub fn key(st: &State, w: &What) -> Key {
             String::new(),
         ),
         What::Island(I::Music) => (format!("{w:?}{}", st.track.as_ref().map_or("", |t| t.title.as_str())), String::new()),
+        What::Brief(i) => (format!("brief {}", key(st, &What::Island(*i)).shell), String::new()),
         What::Music => music::key(st),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
@@ -176,7 +186,8 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
-        What::Line => music::LINE,
+        What::Brief(i) => brief::size(st, sh, ctx, *i),
+        What::Line(i) => bar::line(st.cfg.bar.black(*i)),
         What::Music => music::size(st, ctx),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
@@ -205,19 +216,24 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
-/// The colours a surface is painted in. What grows out of the frame of the screen is black, whatever the theme.
+/// The colours a surface is painted in. The music can be black like the frame of the screen, whatever the theme, and so is
+/// what grows out of it then.
 pub fn palette(st: &State, w: &What) -> Palette {
-    use smooth_core::config::Island as I;
-    match w {
-        What::Island(I::Music) | What::Line | What::Music => st.black,
-        _ => st.pal,
+    let owner = match w {
+        What::Island(i) | What::Brief(i) | What::Line(i) => Some(*i),
+        w => crate::overlay::grows_from(st, w),
+    };
+    if owner.is_some_and(|i| st.cfg.bar.black(i)) {
+        st.black
+    } else {
+        st.pal
     }
 }
 
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) | What::Line => (h / 2.0).min(24.0),
+        What::Island(_) | What::Brief(_) | What::Line(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -231,7 +247,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
     ui.c = palette(ui.st, w);
     match w {
         What::Island(i) => bar::draw(ui, *i),
-        What::Line => music::line(ui),
+        What::Brief(i) => brief::draw(ui, *i),
+        What::Line(i) => bar::button(ui, *i),
         What::Music => music::draw(ui),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
@@ -276,6 +293,29 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_music_is_black_with_all_that_grows_out_of_it() {
+        use smooth_core::config::{Finish, Island as I, MusicColor};
+        use smooth_core::stand::Rest;
+        let look = smooth_platform::util::SystemLook { dark: false, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.pal = smooth_core::color::Palette::new(false, st.accent, st.cfg.look.tint);
+        assert!(!st.pal.dark && st.black.dark);
+        let black = |st: &State, w: What| palette(st, &w).dark;
+        assert!(black(&st, What::Island(I::Music)) && black(&st, What::Line(I::Music)) && black(&st, What::Music));
+        // What hides on the bar looks like the rest of it.
+        for finish in [Finish::Curve, Finish::Capsule] {
+            st.cfg.bar.finish = finish;
+            for rest in [Rest::Detail, Rest::Summary, Rest::Full] {
+                st.cfg.bar.rest.insert(I::Pill, rest);
+                assert!(![What::Line(I::Pill), What::Brief(I::Pill), What::Island(I::Pill), What::Home, What::Start].into_iter().any(|w| black(&st, w)));
+            }
+            st.cfg.bar.music_color = MusicColor::Bar;
+            assert!(![What::Island(I::Music), What::Brief(I::Music), What::Line(I::Music), What::Music].into_iter().any(|w| black(&st, w)));
+            st.cfg.bar.music_color = MusicColor::Black;
+            assert!(black(&st, What::Music));
+        }
+    }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

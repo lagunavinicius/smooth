@@ -203,6 +203,15 @@ impl Palette {
             }
         }
     }
+    /// The filling and the outline of something of this glass that is so small that it would get lost on what is behind it:
+    /// nearly solid, with a line that differs from both.
+    pub fn mark(&self) -> (Color, Color) {
+        if self.dark {
+            (self.tint.0.alpha(0.92), Color::WHITE.alpha(0.48))
+        } else {
+            (self.tint.0.alpha(0.95), Color::BLACK.alpha(0.62))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -232,6 +241,22 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    #[test]
+    fn a_mark_is_seen_on_whatever_is_behind_it() {
+        for dark in [true, false] {
+            let p = Palette::new(dark, vivid(rgb(0x4070d0)), 0.7);
+            let (fill, line) = p.mark();
+            for behind in [0xffffff, 0xf3f3f3, 0x808080, 0x202028, 0x000000].map(rgb) {
+                let over = |top: Color, below: Color| below.mix(top.alpha(1.0), top.a);
+                // Glass alone is not, on its own colour.
+                let fill = over(fill, behind);
+                // The line lies on the filling. One of the two stands out.
+                let line = over(line, fill);
+                assert!(line.contrast(fill) >= 3.0, "{behind:?} {}", line.contrast(fill));
+                assert!(line.contrast(behind).max(fill.contrast(behind)) >= 3.0, "{behind:?}");
+            }
+        }
     }
     #[test]
     fn text_is_readable_on_every_accent() {

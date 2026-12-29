@@ -27,8 +27,10 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
-    /// All that is left of the island of the music over a window that lies under it.
-    Line,
+    /// An island at the edge of the screen, with only the one thing that matters of it.
+    Brief(Island),
+    /// All that is left of an island at the edge of the screen: a mark without words.
+    Line(Island),
     /// The island of the music, opened: its player.
     Music,
     Home,
@@ -59,7 +61,7 @@ pub enum What {
 impl What {
     /// An island as it lies there, with nothing open in it.
     pub fn closed(&self) -> bool {
-        matches!(self, What::Island(_) | What::Line)
+        matches!(self, What::Island(_) | What::Brief(_) | What::Line(_))
     }
 }
 
@@ -80,7 +82,12 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
-    Bar,
+    /// All of them, for those who have no pointer to find them with.
+    Islands,
+    /// What a right-click on an island offers.
+    Island(Island),
+    /// One of the choices for it, by itself.
+    Part(Island, Part),
     /// The tools of Windows, as behind Win+X.
     System,
     Power,
@@ -91,11 +98,29 @@ pub enum Menu {
     Tray(Option<u32>, String),
 }
 
+/// A choice for an island that can be opened by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// What is to be seen of it while nobody needs it.
+    Rest,
+    /// Whether the island of the music is black or like the bar.
+    Colour,
+    /// What the island of the disks tells.
+    Disk,
+    /// Which open apps the bar of each screen shows.
+    OpenApps,
+    /// The apps that were hidden from the bar.
+    Hidden,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
     Look,
     Bar,
+    Islands,
+    /// All about one of them.
+    Island(Island),
     Home,
     Search,
     Alerts,
@@ -106,7 +131,12 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    /// Those that are listed at the side.
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    /// The page this one was opened from, where the way back leads.
+    pub fn up(self) -> Option<Page> {
+        matches!(self, Page::Island(_)).then_some(Page::Islands)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -404,7 +434,7 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
-    /// The same on black, for what grows out of the frame of the screen.
+    /// The same on black, for what looks like a part of the frame of the screen.
     pub black: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
