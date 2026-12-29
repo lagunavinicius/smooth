@@ -56,7 +56,6 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Music => tr("Music").into(),
-        What::Line => settings::island_name(smooth_core::config::Island::Music).into(),
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -75,7 +74,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::System) => tr("System tools").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
-        What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
+        What::Island(i) | What::Line(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
 
@@ -97,7 +96,10 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(I::Wallpaper) => WALL | ICONS | EDIT,
         What::Island(I::Batteries) | What::Widget(I::Batteries) => PERIPHERALS,
         What::Widget(_) => VIEW,
-        What::Island(I::Music) | What::Line => MEDIA | ICONS,
+        What::Island(I::Music) | What::Line(I::Music) => MEDIA | ICONS,
+        What::Line(I::Pill) => PILL | MEDIA | NOTES | LISTS,
+        // Nothing of it is painted, so what an island shows does not matter here.
+        What::Line(_) => VIEW,
         What::Music => MEDIA | ICONS | APPS | VIEW | LYRICS,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
@@ -176,7 +178,7 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
-        What::Line => music::LINE,
+        What::Line(_) => bar::LINE,
         What::Music => music::size(st, ctx),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
@@ -207,17 +209,21 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 
 /// The colours a surface is painted in. What grows out of the frame of the screen is black, whatever the theme.
 pub fn palette(st: &State, w: &What) -> Palette {
-    use smooth_core::config::Island as I;
-    match w {
-        What::Island(I::Music) | What::Line | What::Music => st.black,
-        _ => st.pal,
+    let owner = match w {
+        What::Island(i) | What::Line(i) => Some(*i),
+        w => crate::overlay::grows_from(st, w),
+    };
+    if owner.is_some_and(|i| crate::layout::joined(st, i)) {
+        st.black
+    } else {
+        st.pal
     }
 }
 
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) | What::Line => (h / 2.0).min(24.0),
+        What::Island(_) | What::Line(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -231,7 +237,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     ui.c = palette(ui.st, w);
     match w {
         What::Island(i) => bar::draw(ui, *i),
-        What::Line => music::line(ui),
+        What::Line(i) => bar::line(ui, *i),
         What::Music => music::draw(ui),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
@@ -276,6 +282,27 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_is_joined_to_the_edge_is_black_with_all_that_grows_out_of_it() {
+        use smooth_core::config::Island as I;
+        use smooth_core::stand::Rest;
+        let look = smooth_platform::util::SystemLook { dark: false, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.pal = smooth_core::color::Palette::new(false, st.accent, st.cfg.look.tint);
+        assert!(!st.pal.dark && st.black.dark);
+        let black = |st: &State, w: What| palette(st, &w).dark;
+        assert!(black(&st, What::Island(I::Music)) && black(&st, What::Line(I::Music)) && black(&st, What::Music));
+        assert!(!black(&st, What::Island(I::Pill)) && !black(&st, What::Home));
+        st.cfg.bar.rest.insert(I::Pill, Rest::Detail);
+        assert!([What::Line(I::Pill), What::Island(I::Pill), What::Home, What::Start].into_iter().all(|w| black(&st, w)));
+        assert!(!black(&st, What::Island(I::Status)) && !black(&st, What::Quick(Quick::Main)) && !black(&st, What::Settings(Page::Bar)));
+        // Beside the bar a panel is glass like any other.
+        st.cfg.bar.floating_panels = true;
+        assert!(!black(&st, What::Home));
+        // One that stays as it is does not touch the edge.
+        st.cfg.bar.rest.insert(I::Pill, Rest::Full);
+        assert!(!black(&st, What::Island(I::Pill)));
+    }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

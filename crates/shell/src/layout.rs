@@ -5,17 +5,62 @@ use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::stand::{runs, Run, Stand};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
-/// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
+/// Is an island one with the edge of the screen, and black? The music is, and what shrinks to something there.
+pub fn joined(st: &State, i: Island) -> bool {
+    i == Island::Music || st.cfg.bar.hides(i)
+}
+
+/// How the islands of a screen look: now, and while nobody needs them. One that is not in there is out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stands {
+    pub now: BTreeMap<Island, Stand>,
+    pub rest: BTreeMap<Island, Stand>,
+}
+impl Stands {
+    /// Out of sight an island stays what it was. That it has gone is not for the layout to know.
+    fn of(&self, st: &State, i: Island) -> Stand {
+        let known = self.now.get(&i).or(self.rest.get(&i)).copied().unwrap_or(Stand::Out);
+        match known {
+            Stand::Away => Stand::Out,
+            // What is not joined to the edge has nothing to be small on.
+            _ if !joined(st, i) => Stand::Out,
+            s => s,
+        }
+    }
+    pub fn what(&self, st: &State, i: Island) -> What {
+        match self.of(st, i) {
+            Stand::Detail => What::Line(i),
+            _ => What::Island(i),
+        }
+    }
+}
+
+/// Where everything of the row goes.
+pub struct Row {
+    pub places: Vec<(Island, Rect)>,
+    /// The row while nothing is out or open.
+    pub rest: Vec<Placed<Island>>,
+    /// The curves, each with the islands that share it.
+    pub runs: Vec<Run<Island>>,
+}
+
+/// Places in units of the interface, on a screen of `w`×`h` such units, with every island out. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    standing(st, sh, ctx, grown, &Stands::default()).places
+}
+/// The same, with each island as it stands.
+pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, stands: &Stands) -> Row {
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
@@ -49,6 +94,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         room
     });
+    // An island that is only a curve keeps its place, so nothing moves when it comes out.
+    let rest: Vec<_> = placed.iter().copied().chain(corner).collect();
+    let runs = runs(&rest, GAP, |i| if joined(st, i) { stands.rest.get(&i).copied().unwrap_or(Stand::Out) } else { Stand::Out });
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -63,6 +111,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x)));
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
+    let hang = |i: Island, x: f32, (w, h): (f32, f32)| (i, rect(x, if bottom { ctx.h - h } else { 0.0 }, w, h));
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
@@ -70,10 +119,21 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             _ if p.kind == Island::Pill => bar::pill_height(st),
             _ => bar::H,
         };
+        if joined(st, p.kind) {
+            return hang(p.kind, p.x, (p.w, h));
+        }
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
-    placed.into_iter().map(place).collect()
+    // Those that share a curve all lie on it: black on black is one shape, and they part when they come out.
+    let curve = |p: &Placed<Island>| {
+        let alone = Run { islands: vec![], x: p.x, w: p.w };
+        let x = runs.iter().find(|r| r.islands.contains(&p.kind)).unwrap_or(&alone).curve(ctx.w);
+        hang(p.kind, (x + smooth_core::stand::END / 2.0).round(), bar::LINE)
+    };
+    let small = |i: Island| stands.of(st, i) == Stand::Detail && grown.is_none_or(|g| g.0 != i);
+    let places = rest.iter().filter_map(|p| if small(p.kind) { Some(curve(p)) } else { placed.iter().find(|q| q.kind == p.kind).map(|q| place(*q)) }).collect();
+    Row { places, rest, runs }
 }
 
 /// Where the island of the music hangs, closed or open: in the middle of the upper edge, and part of it.
@@ -99,8 +159,13 @@ pub fn start(st: &State, sh: &Shared, mut ctx: Ctx) -> Option<(f32, f32)> {
 /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
 /// desktop has all of its corner. What opens under dropped files keeps it, or they would leave as it opens.
 pub fn to_the_edge(st: &State, ctx: Ctx, what: &What, r: Rect) -> Option<Rect> {
-    // The island of the music reaches the edge as it is.
-    if !matches!(what, What::Island(_) | What::Drop) || *what == What::Island(Island::Music) {
+    let owner = match what {
+        What::Island(i) => *i,
+        What::Drop => Island::Pill,
+        _ => return None,
+    };
+    // What is joined to the edge reaches it as it is.
+    if joined(st, owner) {
         return None;
     }
     let corner = *what == What::Island(Island::ShowDesktop) && r.right() > ctx.w - MARGIN - 1.0;

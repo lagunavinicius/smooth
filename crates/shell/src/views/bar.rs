@@ -10,11 +10,14 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::stand;
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// All that is left of an island at the edge of the screen, without the soft ends, which make it longer by half of each.
+pub const LINE: (f32, f32) = (stand::FLAT + stand::END, stand::HIGH);
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -85,6 +88,25 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+}
+
+/// The glass is all there is to see. Whoever cannot see it hears what is there, and can press it.
+pub fn line(ui: &mut Ui, i: Island) {
+    if let Some((label, act)) = main(ui.st, i) {
+        let s = ui.spot(ui.p.area(), &label, 0.0, act);
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.glow = None;
+    }
+}
+
+/// What an island is there for: what that is called, and what it opens.
+pub fn main(st: &State, i: Island) -> Option<(String, Act)> {
+    whole(st, i).or_else(|| match i {
+        Island::Status => Some((tr("Quick settings").into(), Act::Toggle(What::Quick(Quick::Main)))),
+        Island::Apps => Some((tr("Start").into(), Act::Toggle(What::Start))),
+        Island::Tray => Some((tr("Tray icons").into(), Act::Open(What::Quick(Quick::Main)))),
+        _ => None,
+    })
 }
 
 /// What an island says, in words.
@@ -934,6 +956,18 @@ mod tests {
         assert_eq!(detail(&st, Island::Batteries), "Xbox · Medium, Earbuds · L 40%, R 80%");
     }
 
+    #[test]
+    fn every_island_has_a_name_and_something_to_do_as_a_curve_too() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert!(main(&st, Island::Music).is_none(), "without music there is no island");
+        st.track = Some(crate::state::tests::song(true));
+        for &i in Island::ALL {
+            let (label, act) = main(&st, i).unwrap();
+            assert!(!label.is_empty() && !matches!(act, Act::None), "{i:?}");
+        }
+    }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

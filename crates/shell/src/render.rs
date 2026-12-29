@@ -295,7 +295,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 match mode {
                     "island" | "rest" | "bare" | "long" | "black" | "white" => What::Island(Island::Music),
-                    "line" => What::Line,
+                    "line" => What::Line(Island::Music),
                     _ => What::Music,
                 }
             }
@@ -697,7 +697,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 }
 /// Whether it is shown on the upper edge of the screen.
 fn hangs(w: &What) -> bool {
-    matches!(w, What::Line | What::Music | What::Island(Island::Music))
+    matches!(w, What::Line(_) | What::Music | What::Island(Island::Music))
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;

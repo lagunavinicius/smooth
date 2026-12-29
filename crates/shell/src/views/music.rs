@@ -1,5 +1,5 @@
-//! The island of the music at the top of the screen: the line that is left of it over a window, and its player, with the
-//! words of the song beside it if somebody has them.
+//! The player of the island of the music at the top of the screen, with the words of the song beside it if somebody has
+//! them.
 use super::bar::music_color;
 use super::home;
 use crate::lyrics::Words;
@@ -13,8 +13,6 @@ use smooth_core::lyrics::{sung_at, Song};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Cmd, Repeat, Track};
 
-/// Without the soft ends, which make it 74 wide.
-pub const LINE: (f32, f32) = (57.0, 4.0);
 pub const ROUND: f32 = 36.0;
 /// The player, as a block of its own.
 const W: f32 = 340.0;
@@ -64,15 +62,6 @@ pub fn key(st: &State) -> (String, String) {
     let beside = st.lyrics.beside;
     let shell = format!("music{beside}{}", st.track.as_ref().map_or("", |t| t.title.as_str()));
     (shell, (beside && matches!(st.words(), Words::Here(_))).to_string())
-}
-
-/// The glass is all there is to see.
-pub fn line(ui: &mut Ui) {
-    if let Some(song) = super::bar::song(ui.st) {
-        let s = ui.spot(ui.p.area(), &song, 0.0, Act::Toggle(What::Music));
-        s.alt = Act::Open(What::Menu(Menu::Bar));
-        s.glow = None;
-    }
 }
 
 pub fn draw(ui: &mut Ui) {

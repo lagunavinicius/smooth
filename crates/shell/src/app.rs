@@ -4,7 +4,7 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::layout;
 use crate::lyrics::{Step, Words};
-use crate::overlay::{in_the_middle, Music, MusicScene, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{belongs_to, in_the_middle, stand, Known, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -17,6 +17,7 @@ use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, 
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
+use smooth_core::stand::Stand;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
@@ -25,7 +26,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -50,8 +51,8 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
-    /// The pointer has rested on the line of the music, or left what it called with that.
-    Music,
+    /// The pointer has rested on what is left of an island, or left what it called with that.
+    Call,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -180,8 +181,9 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
-    /// Whether the batteries of the devices are being watched.
+    /// Whether the batteries of the devices are being watched, and whether the numbers of the computer are.
     batteries: bool,
+    measuring: bool,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -214,10 +216,11 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
-    /// The screens where a window lies under the island of the music, and the one where the pointer called it all the same.
-    beneath: Vec<isize>,
-    pub called: Option<isize>,
-    /// Its player was closed under the pointer, which has to leave before it opens it again by resting there.
+    /// Where a window lies under an island that gives way to it: the screen and the island.
+    beneath: Vec<(isize, Island)>,
+    /// The island the pointer has called out of what was left of it, and on which screen.
+    pub called: Option<(isize, Island)>,
+    /// The player was closed under the pointer, which has to leave before it opens it again by resting there.
     pub shut: bool,
     /// When a panel last opened by pointing.
     pub softly: Instant,
@@ -337,6 +340,7 @@ impl App {
             revealed: None,
             beneath: vec![],
             called: None,
+            measuring: false,
             shut: false,
             softly: Instant::now(),
             game: false,
@@ -525,21 +529,28 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Does an island show anything on some screen? A curve does not.
+    fn seen(&self, i: Island) -> bool {
+        self.visible && !self.game && self.screens.iter().any(|s| matches!(s.stand(i), Stand::Out | Stand::Summary))
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = widget.is_some_and(|i| measured(&i)) || Island::ALL.iter().any(|i| measured(i) && self.seen(*i));
+        // What comes out of a curve is looked at now, and its numbers are from when it was last out.
+        let late = stats && !std::mem::replace(&mut self.measuring, stats) && Island::ALL.iter().any(|i| measured(i) && self.seen(*i) && self.st.cfg.bar.hides(*i));
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
                 Tick::Stats,
                 if self.st.cpu.len() < 2 {
                     250
+                } else if late {
+                    0
                 } else if widget.is_some() {
                     1000
                 } else {
@@ -549,7 +560,7 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
-        let batteries = wants_batteries(bar, &self.st.cfg.bar.order);
+        let batteries = self.seen(Island::Batteries);
         if batteries != self.batteries {
             self.batteries = batteries;
             let _ = self.to.batteries.send(os::peripherals::Cmd::Show(batteries));
@@ -620,8 +631,7 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let disk_bar = self.seen(Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -671,9 +681,15 @@ impl App {
                 }
                 self.after(Tick::Look, 2000);
             }
-            Tick::Music => {
-                self.called = self.on_music().filter(|id| self.called == Some(*id) || self.screen(*id).is_some_and(|s| s.music == Music::Line));
-                if self.called.is_some() {
+            Tick::Call => {
+                let over = self.on_island();
+                let hides = self.called.is_some_and(|c| self.st.cfg.bar.hides(c.1));
+                if over.is_none() && hides && (self.shown.menu.is_some() || self.in_tray_menu()) {
+                    // It stays under its menu, which looks here again as it closes.
+                    return;
+                }
+                self.called = crate::input::called(over.map(|(id, i)| (id, i, self.rests(id, i).is_some())), self.called);
+                if self.called.is_some_and(|(id, i)| self.screen(id).is_some_and(|s| s.stand(i) != Stand::Out)) {
                     // Whoever has just called it is still looking for something in it.
                     self.later(Tick::Tip, CALLED);
                 }
@@ -956,7 +972,7 @@ impl App {
     }
     /// Let the icon of an app feel something, wherever it can be seen.
     pub fn poke(&mut self, id: &str, p: Poke) {
-        for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
+        for s in self.screens.iter_mut().filter(|s| s.stand(Island::Apps) == Stand::Out) {
             let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
         }
     }
@@ -1615,8 +1631,8 @@ impl App {
             if self.st.cfg.bar.hide == Hide::Covered && reached(s.area(&self.st)) {
                 self.reached.push(s.m.id);
             }
-            if self.st.music_shown() && reached(s.music_area(&self.st)) {
-                self.beneath.push(s.m.id);
+            if self.st.music_shown() && self.st.cfg.bar.rest_of(Island::Music).is_none() && reached(s.music_area(&self.st)) {
+                self.beneath.push((s.m.id, Island::Music));
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
@@ -1670,6 +1686,23 @@ impl App {
         let (win, ..) = self.hover.filter(|h| h.1 == Slot::Bar(Island::Music))?;
         self.screens.iter().find(|s| s.input == win).map(|s| s.m.id)
     }
+    /// The screen and the island the pointer is on, whatever that is there. What has opened beside an island by pointing
+    /// at it belongs to it.
+    pub fn on_island(&self) -> Option<(isize, Island)> {
+        let (win, slot, _) = self.hover?;
+        let i = match slot {
+            Slot::Bar(i) => i,
+            Slot::Pop => belongs_to(&self.st, self.panel()?)?,
+            _ => return None,
+        };
+        self.screens.iter().find(|s| s.input == win).map(|s| (s.m.id, i))
+    }
+    /// How long the pointer rests on an island before that calls it, in milliseconds. `None` for one that needs no calling.
+    pub fn rests(&self, id: isize, i: Island) -> Option<u64> {
+        let s = self.screen(id)?;
+        let all: Vec<_> = self.screens.iter().map(|s| rect(s.m.x as f32, s.m.y as f32, s.m.w as f32, s.m.h as f32)).collect();
+        crate::input::rests(s.stand(i), self.st.cfg.bar.hides(i), s.shared(&self.st, i, &all))
+    }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
@@ -1701,11 +1734,29 @@ impl App {
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
-            let music = Music::of(MusicScene { playing: self.st.music_shown(), full, beneath: self.beneath.contains(&id), used: used || self.called == Some(id) });
-            if (s.side, s.music) != (side, music) {
-                let from = self.along(&self.screens[n]);
-                let shrunk = music == Music::Line && s.music != music;
-                self.screens[n].step_aside(&self.st, self.motion, side, music, from);
+            let bar = &self.st.cfg.bar;
+            let called = self.called.filter(|c| c.0 == id).map(|c| c.1);
+            let open = self.shown.panel.as_ref().filter(|p| p.monitor == id).and_then(|p| belongs_to(&self.st, &p.what));
+            let (mut now, mut rest) = (BTreeMap::new(), BTreeMap::new());
+            for i in bar.order.iter().copied().chain(self.st.music_shown().then_some(Island::Music)) {
+                let music = i == Island::Music;
+                let covered = self.beneath.contains(&(id, i));
+                let k = Known {
+                    covered,
+                    pointed: called.is_some_and(|c| s.together(c, i)),
+                    open: if music { used } else { open == Some(i) },
+                    news: i == Island::Pill && self.news(full),
+                    out: s.stand(i) == Stand::Out,
+                    // The music is at the other edge, and a row of its own.
+                    near: called.is_some_and(|c| (c == Island::Music) == music) && bar.hides(i),
+                    full,
+                };
+                now.insert(i, stand(bar, i, side, k));
+                rest.insert(i, stand(bar, i, side, Known { covered, ..Default::default() }));
+            }
+            let from = self.along(s);
+            let shrunk = now.get(&Island::Music) == Some(&Stand::Detail) && s.stand(Island::Music) != Stand::Detail;
+            if self.screens[n].step_aside(&self.st, self.motion, side, (now, rest), from) {
                 if shrunk {
                     self.music_shrunk(n);
                 }
@@ -1806,24 +1857,18 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
-        let island = match &what {
-            What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
-            What::Windows(_) => Island::Apps,
-            What::Music => Island::Music,
-            _ => Island::Pill,
-        };
+        let island = belongs_to(&self.st, &what).unwrap_or(Island::Pill);
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
             if !crate::overlay::floats(&self.st, &what) {
-                return s.island(island).or_else(|| s.island(Island::Pill));
+                return s.place(&self.st, island).or_else(|| s.place(&self.st, Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
             let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
-            Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
+            // While only a curve is left of the island, its buttons are not there.
+            Some(button.filter(|_| matches!(bar.what, What::Island(_))).map_or_else(|| s.place(&self.st, island).unwrap_or(bar.rect), |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         if self.game && matches!(what, What::Start | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
@@ -1980,6 +2025,10 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            if self.called.is_some() {
+                // What it belongs to may go back, if the pointer is not there.
+                self.after(Tick::Call, 400);
+            }
             self.focus = None;
             self.dirty |= topic::VIEW;
         }
@@ -2108,7 +2157,9 @@ impl App {
         self.tray_menu.as_ref().is_some_and(|m| matches!(m.focus, MenuFocus::Waiting) || wins::menu_of(m.pid, |h| self.st.wins.iter().any(|w| w.hwnd == h)))
     }
     fn clear_tray_menu(&mut self) {
-        self.tray_menu = None;
+        if self.tray_menu.take().is_some() && self.called.is_some() {
+            self.after(Tick::Call, 400);
+        }
         self.cancel(Tick::TrayMenu);
     }
 
@@ -2352,6 +2403,11 @@ impl App {
             self.follow();
             self.look_around();
         }
+        if was.bar.rest != now.bar.rest || !now.bar.rest.is_empty() && was.bar.order != now.bar.order {
+            self.called = None;
+            self.reserve();
+            self.look_around();
+        }
         if was.bar.lyrics_wanted() != now.bar.lyrics_wanted() {
             // Who switches it off does not want to be remembered either.
             self.st.lyrics = Default::default();
@@ -2506,21 +2562,9 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
-/// The list opens from the island, so the island alone decides.
-fn wants_batteries(bar: bool, order: &[Island]) -> bool {
-    bar && order.contains(&Island::Batteries)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn nobody_asks_for_batteries_that_nobody_sees() {
-        assert!(wants_batteries(true, &[Island::Pill, Island::Batteries]));
-        assert!(!wants_batteries(false, &[Island::Pill, Island::Batteries]));
-        assert!(!wants_batteries(true, &smooth_core::config::Bar::default().order));
-    }
 
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
