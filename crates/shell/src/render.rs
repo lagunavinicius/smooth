@@ -32,6 +32,8 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
+mod edit;
+
 /// `what out.png [light] [top] [detail] [capsule] [music-bar] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
@@ -77,7 +79,8 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
-        let Some(list) = pick(&mut st, name) else {
+        let whole = name == "edit" || name == "edit-drag";
+        let Some(list) = pick(&mut st, if whole { "bar" } else { name }) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
@@ -86,7 +89,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, &resting(&st, name), screen, scale)?;
+            let (w, h, px) = if whole { edit::paint(&gfx, &mut st, name, val("wall"), screen, scale)? } else { paint(&gfx, &st, &list, &resting(&st, name), screen, scale)? };
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
