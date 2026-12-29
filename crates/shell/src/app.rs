@@ -1536,6 +1536,11 @@ impl App {
             st.prompt = prompt;
             self.dirty |= topic::PILL;
         }
+        if st.switch.iter().any(|h| !owner.contains_key(h)) {
+            st.selected = smooth_core::tasks::still_open(&mut st.switch, st.selected, |h| owner.contains_key(&h));
+            self.switch_all.retain(|h| owner.contains_key(h));
+            self.dirty |= topic::VIEW;
+        }
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.recent.retain(|h| wins::exists(*h));
         self.activated();

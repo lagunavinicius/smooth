@@ -60,6 +60,14 @@ pub fn by_use(windows: &[isize], recent: &[isize]) -> Vec<isize> {
     out
 }
 
+/// Leave out of Alt+Tab what is not open any more. Returns which one is chosen now: the same as before, or the one after it if
+/// that is gone.
+pub fn still_open(list: &mut Vec<isize>, chosen: usize, open: impl Fn(isize) -> bool) -> usize {
+    let before = list.iter().take(chosen).filter(|w| open(**w)).count();
+    list.retain(|w| open(*w));
+    before.min(list.len().saturating_sub(1))
+}
+
 /// What stands for a window in the previews of the bar and in Alt+Tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Likeness {
@@ -279,6 +287,20 @@ mod tests {
             used(&mut recent, h);
         }
         assert_eq!(recent, [1, 2]);
+    }
+    #[test]
+    fn what_closes_during_alt_tab_leaves_no_empty_place() {
+        let after = |chosen, gone: &[isize]| {
+            let mut list = vec![1, 2, 3, 4];
+            let chosen = still_open(&mut list, chosen, |w| !gone.contains(&w));
+            (list.get(chosen).copied(), list.len())
+        };
+        assert_eq!(after(2, &[]), (Some(3), 4));
+        assert_eq!(after(2, &[1]), (Some(3), 3), "still the same one");
+        assert_eq!(after(2, &[4]), (Some(3), 3));
+        assert_eq!(after(2, &[3]), (Some(4), 3), "the next one has moved up");
+        assert_eq!(after(3, &[4]), (Some(3), 3));
+        assert_eq!(after(1, &[1, 2, 3, 4]), (None, 0));
     }
     #[test]
     fn a_window_without_a_picture_has_its_icon() {
