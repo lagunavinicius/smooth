@@ -903,7 +903,8 @@ impl App {
                 }
             }
             Field::Calendar => {
-                if let Some(url) = smooth_core::feeds::calendar(&text) {
+                let from = text.trim().trim_matches('"').to_string();
+                if let Some(url) = smooth_core::feeds::calendar(&from).or_else(|| smooth_core::feeds::calendar_file(&from)) {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
@@ -911,8 +912,9 @@ impl App {
                             c.feeds.calendars.push(url)
                         }
                     });
-                } else if !text.is_empty() {
-                    self.say(tr("Only addresses that start with https:// work"), "");
+                } else if !from.is_empty() {
+                    let path = from.contains('\\') || from.starts_with("file://") || (!from.contains("://") && from.contains('/'));
+                    self.say(tr(if path { "There is no such file" } else { "Only addresses that start with https:// work" }), "");
                 }
             }
             Field::Limits => {

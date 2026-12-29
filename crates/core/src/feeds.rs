@@ -2,6 +2,7 @@
 use crate::date::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Town {
@@ -188,6 +189,18 @@ pub fn calendar(typed: &str) -> Option<String> {
     (secure && !rest.is_empty()).then(|| format!("https://{rest}"))
 }
 
+/// A local calendar file, such as one exported from Outlook or Apple Calendar, as an absolute path.
+/// `file:///…` links and paths in quotes copied from Explorer are accepted too.
+pub fn calendar_file(typed: &str) -> Option<String> {
+    let raw = typed.trim().trim_matches('"');
+    let path = Path::new(raw.strip_prefix("file:///").unwrap_or(raw));
+    let ics = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics"));
+    if !ics || !path.is_file() {
+        return None;
+    }
+    Some(std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned())
+}
+
 /// A username, @mention or pasted GitHub profile address.
 pub fn github_user(text: &str) -> &str {
     let path = text.split_once(['?', '#']).map_or(text, |(path, _)| path);
@@ -259,6 +272,19 @@ mod tests {
         for t in ["", "http://a.example/b.ics", "a.example/b.ics", "https://", "webcal:// ", "ftp://a.example"] {
             assert_eq!(calendar(t), None, "{t}");
         }
+    }
+    #[test]
+    fn reads_local_calendar_files() {
+        let path = std::env::temp_dir().join(format!("smooth-calendar-{}.ics", std::process::id()));
+        std::fs::write(&path, "BEGIN:VCALENDAR\nEND:VCALENDAR\n").unwrap();
+        let text = path.to_str().unwrap();
+        let absolute = std::path::absolute(&path).unwrap();
+        assert_eq!(calendar_file(text).as_deref(), absolute.to_str());
+        assert_eq!(calendar_file(&format!("\"{text}\"")).as_deref(), absolute.to_str());
+        assert_eq!(calendar_file(&format!("file:///{}", text.replace('\\', "/"))).as_deref(), absolute.to_str());
+        assert_eq!(calendar_file("https://a.example/B.ics"), None);
+        assert_eq!(calendar_file("missing.ics"), None);
+        let _ = std::fs::remove_file(path);
     }
     #[test]
     fn picks_a_london() {

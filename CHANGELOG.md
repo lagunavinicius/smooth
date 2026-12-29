@@ -126,6 +126,7 @@ Not released yet. This is what is in so far; more is on its way.
 - Times, sums and dates are written the way your language does it.
 - The town search takes a state or a country after the name.
 - A calendar can be up to 32 MB. One that is larger says so instead of staying empty.
+- A calendar can also be a file on this PC, such as one exported from Outlook.
 - Smooth does less while nothing changes, during a game and while the screen is off.
 - Smooth starts on a fresh Windows, without anything else to install. In the Xbox mode of Windows the bar stays off the screen.
 - The size is a slider now, from 70 to 150 %, instead of four steps.
@@ -196,6 +197,7 @@ Not released yet. This is what is in so far; more is on its way.
 - Events that repeat are on the right days, also around the change to summer or winter time, and a very full calendar no longer makes Smooth
   slow.
 - A timer of ".5h" takes half an hour and not five.
+- "1h 30" and "1:30:00" work as timers too, and a button starts what you typed.
 - Networks whose key has 64 hexadecimal digits can be joined, and a second attempt to join is no longer undone by the first.
 - The memory of programs is counted as in Task Manager, and the network shows no false peak after it was away.
 - AI limits: the limits of Claude are right when the Claude app comes as a package of Windows, the newest reading of Codex counts, and readings
@@ -218,6 +220,8 @@ Not released yet. This is what is in so far; more is on its way.
 - Events in calendars that write the time with a small "z" are at the right hour.
 - The bars beside the music also dance on headphones and sound cards with many channels.
 - A date typed into the search is no longer taken for a sum.
+- Store games in full screen are on the bar, and Alt+Tab gets out of them.
+- File dialogs no longer leave an empty icon on the bar behind.
 
 ## 0.6.0
 

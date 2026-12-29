@@ -854,7 +854,7 @@ fn feeds(l: &mut List) {
             })),
         );
     }
-    l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+    l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://… or C:\\…ics");
     l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
     l.section(tr("Accounts"));
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
@@ -949,9 +949,12 @@ fn accent(l: &mut List) {
     }
 }
 
+/// Where a calendar comes from, without what is secret in its address.
 fn short_url(u: &str) -> String {
-    let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
-    format!("{host}/…")
+    match u.split_once("://") {
+        Some((_, rest)) => format!("{}/…", rest.split('/').next().unwrap_or(rest)),
+        None => u.rsplit('\\').next().unwrap_or(u).into(),
+    }
 }
 
 #[cfg(test)]

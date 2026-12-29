@@ -440,6 +440,11 @@ fn timer(ui: &mut Ui, r: Rect) {
             a.cut_right(6.0);
         }
     }
+    let parsed = smooth_core::quickadd::duration(st.draft(Field::Timer));
+    if let Some(secs) = parsed {
+        ui.icon_button(a.cut_right(30.0), g::PLAY, tr("Set a timer"), Act::Timer(secs));
+        a.cut_right(4.0);
+    }
     ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
     ui.icon_button(a.cut_left(24.0).center(28.0, 28.0), g::TIMER, tr("Stopwatch"), Act::Stopwatch).tip = Some(tr("Stopwatch").into());
     a.cut_left(4.0);
