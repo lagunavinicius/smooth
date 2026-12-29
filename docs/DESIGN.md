@@ -58,21 +58,23 @@ The live backdrop shows what is behind the *window*, never the glass below in th
 blur between backdrop and tint that takes care of those (`Glass::over`). And each live backdrop that opens above the bar or closes again makes all of the
 bar flash, so labels and previews, which come and go with the pointer, have a plain one.
 
-The island of the music is made to look like a part of the frame of the screen (`Glass::join_black`): no glass but solid black, in both themes, without tint, rim or shadow. It widens in a
-soft curve where it meets the edge and is round on the other side. A line, an island and a panel are the same shape in different sizes:
-`compose/notch.rs` works the curves out from the height, once as expressions for the compositor and once in Rust for tests and `--render`. The soft
-ends are small pictures beside the body, held there by expressions of the same property set. What is painted on it uses the dark colours (`views::palette`).
+What hangs on the edge of the screen is no glass (`Glass::join`, `compose/seam.rs`): one colour, a line of one unit along its outline, no tint and no shadow.
+It widens in a soft curve where it meets the edge and is round on the other side. A mark, an island and a panel are the same shape in
+different sizes: `compose/notch.rs` works the curves out from the height, once as expressions for the compositor and once in Rust for tests and
+`--render`. One sheet reaches from the tip of one soft end to that of the other, and four clips, one in the other, cut the corners out of it. They
+are paths of one unit that expressions scale and move. The line follows the shape and is open along the edge of the screen. There are two of these (`Solid`):
 
-Glass can hang on the edge too, in the same shape (`Glass::join`, `compose/seam.rs`). A picture cannot blur what is behind it, so there the ends are no
-pieces of their own: one sheet of the usual material reaches from the tip of one end to that of the other, and four clips, one in the other, cut the corners out
-of it. They are paths of one unit that expressions scale and move. So nothing can show between the body and an end, whatever kind of glass it is. The rim
-follows the shape and is open along the edge of the screen, and the shadow is that of a body which goes on below the edge.
+- *Black* is the island of the music, which is made to look like a part of the frame of the screen, in both themes. Its line is white, 40 % for the mark and
+  22 % for all that is higher, or it would be lost on a dark wallpaper. What is painted on it uses the dark colours (`views::palette`).
+- A *mark* is what is left of an island: a nearly solid fill and a line against it (`Palette::mark`). Plain glass that thin cannot be seen where the
+  theme and the wallpaper look alike. Glass that floats turns into the same below 7 units of height and begins to do so at 18.
 
-- Below 7 units of height it is a *mark* and no longer glass: a nearly solid fill and an outline of one unit against it (`Palette::mark`), without a shadow.
-  Plain glass that thin cannot be seen where the theme and the wallpaper look alike. Up to 18 units one turns into the other. Glass that floats but
-  can be so small gets the same (`Glass::join` with 0).
-- What glass has to know of its neighbours is in `Sides`, worked out by `layout::sides`. On a side that is *shared* there is no end, no rim and no shadow, so
-  two that touch there are one piece. Otherwise it says how much room there is for the end. Both move with the same spring as the glass.
+Two pieces that touch are one: on a side that is *shared* (`Sides`, `layout::shared`) there is no end, no line and no shadow. That moves with the same spring as the glass.
+
+Glass that floats cannot come to hang on the edge, so what can be small (`Glass::shrink`) has its mark beside it, and one takes the place of the other
+(`Glass::mark`). On its way out the glass sets out from the place and the size of the mark, which fades meanwhile. On its way back it first comes
+to 4 units from there; when that will be is known from the springs, so the compositor gets all of the way at once and no timer waits for it. `motion::Fade` has the rules: 80 ms, never both
+whole, never little of both, and turned round at any moment it goes on from where it is. Without animations one simply follows the other.
 
 ## Movement
 
@@ -234,29 +236,30 @@ reaches it), whether the pointer called it back, whether something of it is open
 
 ## Islands that hide
 
-Each island can be told what is to be seen of it while nobody needs it (`Bar::rest`, `core/stand.rs`): all of it, a *summary* of 27 units, or
+Each island can be told what is to be seen of it while nobody needs it (`Bar::rest`, `core/stand.rs`): all of it, a *summary*, or
 a *detail*, which is only a mark at the edge. One for which nothing is chosen comes and goes with the bar and is not touched by any of this.
 
-- A pure function (`Stand::of`) says how an island stands: out, summary, detail or away. `stand` in `shell/overlay.rs` puts together what is
+- A pure function (`Stand::of`) says how an island stands: out, summary, detail, detail afloat or away. `stand` in `shell/overlay.rs` puts together what is
   known about it, for the music too. `What::Line` and `What::Brief` are what it looks like then, on the same glass.
-- What that looks like is one choice for the whole bar (`Bar::finish`), in the glass and the colours of the bar either way. As a *curve* all of it hangs on
-  the edge: a detail of 74×4 units, a summary, the island when it is out and the panel that grows out of it. As a *capsule* a detail is one of
-  56×6 units, 5 away from the edge, a summary is 4 away from it, and what is out is an island like any other, at the same height.
-- `Bar::form` says which of the three hang on the edge. They are three answers and not one, so that a mix is possible; nothing else asks for the finish.
-  `layout::joint` is the glass that is needed for that.
-- Glass that hangs on the edge cannot come off it, so another choice gets the island a new one. It comes over the edge in its place, without
-  setting out from the pointer.
+- A summary is a small pill of the glass of the bar, 26 units high, with its middle on the line of the others. With no island beside it that is whole
+  while nobody needs it (`Bar::low`) there is no such line, and it lies 5 units from the edge. What is out is an island like any other, in the same place, and so is a panel that grows out of it.
+- A detail is a mark of 74×4 units that hangs on the edge. For the whole bar one can choose that it floats 3 units off it instead (`Bar::finish`,
+  *Capsule*). On a window that would look like something of the window, so there it sinks to the edge and is the same as the other one, and rises when
+  the window has gone. Nothing else depends on this choice, so the settings show it only while there is a detail.
+- `Bar::joins` says what hangs on the edge. `layout::joint` is the glass that is needed, for all that an island can become, so it gets another one only
+  when it is told to rest in another way.
 - The row is laid out as if nothing were out. A detail keeps the place of its island, so nothing moves when that comes out; for a
   summary the others make room (`widen`).
 - Neighbouring details share one mark and come out together, since nobody could tell which part of it is whose. Each has a slice of it
   (`stand::slices`), side by side in whole units: glass on glass would show. Each keeps its name for a screen reader too. While they are out, the gaps
   between them and the place of the mark still belong to them, or they would go back under the pointer. With one of them out for news, the others share
   a mark on each side of it.
-- The mark takes the pointer only where it is seen, and down to the edge where it floats. The pointer calls it after 30 ms, or at once where another
+- The mark takes the pointer only where it is seen, and down to the edge where it floats, as all islands do. The pointer calls it after 30 ms, or at once where another
   screen begins behind the edge: it does not stop there. What was called goes back 400 ms after the pointer has left the whole row, never one by one.
-- A summary lies on the tabs of a browser, so it shrinks to a detail while a window reaches it. Only for this, and for the music, are moves of
-  windows listened to (`Bar::gives_way`). Which windows lie under it is asked for the place where it rests, not for where it is now.
-- The strip kept free of windows is as high as the row needs: nothing for details, 27 units for summaries, 35 where they float (`stand::strip`).
+- A summary lies on the tabs of a browser, so it shrinks to a detail while a window reaches it. Only for this, for a detail that floats and for the music are moves of
+  windows listened to (`Bar::gives_way`). Which windows lie under it is asked for the place where it rests (`Overlay::rest_area`), not for where it is now.
+  A shared mark floats only while none of its islands is covered.
+- The strip kept free of windows is as high as the row needs: nothing for details, 36 units for summaries (`stand::strip`).
 - An island comes out by itself only with news: the pill as always, the apps when a window newly asks for attention, the music for
   three seconds with another song. Do not disturb, focus and full screen hold for all of them, and nothing takes the keyboard.
 - What only a detail is left of measures nothing. The numbers are asked for when it comes out.
@@ -284,14 +287,14 @@ leaves it alone (`Bar::music_apart`, `State::pill`). With the bar at the upper e
 `Bar::edge_of` and `layout::music` are the only places that say where it goes.
 
 It is black (`Bar::music_color`), whatever the bar looks like: up there it is alone and looks like a part of the screen. Told to look *as the bar*, it follows
-`Bar::finish` like the islands that hide, with its player.
+`Bar::finish` like the islands that hide, and its player floats. Nobody is beside it, so its summary lies 5 units from the edge.
 
 - It is there as long as a player offers a song, on every screen that has a bar, and does not hide with the bar. In full screen it is gone.
 - Where a window reaches its place, tabs and title buttons are in the way, so it becomes a line, the same as a detail. A pure function decides
   (`Stand::of`, as for the islands that hide). It can be told to rest in another way, like those; *always visible* keeps it whole. The line takes clicks and moves like any island, so touching it is an ordinary mouse message; the island comes
   out after 160 ms and goes back 300 ms after the pointer left.
 - A click opens the player, resting on it does too. Opened by resting, it closes when the pointer leaves.
-- The input region is the body of the shape, and what is between it and the edge where it floats. The soft ends belong to the program below. Files cannot be dropped there.
+- The input region is the body of the shape, and what is between it and the edge where it floats. The soft ends of what is black belong to the program below. Files cannot be dropped there.
 - It comes over the edge without swinging too far, or what lies behind would show between the two.
 - While there is music that gives way, Smooth also hears of moves of the window in front, as with *hide when covered* (`wins::follow_moves`).
 - The line shows no wave, so nothing listens to the sound for it. All other waves share one listener.
@@ -442,12 +445,12 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [top] [capsule] [music-bar] [pl|ru] [scale=1.5] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
+- `smooth --render <view> out.png [light] [top] [detail] [capsule] [music-bar] [pl|ru] [scale=1.5] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `menu-system`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
-  `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-details`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `update`, `updating`,
+  `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…
-  `capsule` and `music-bar` are the choices for what hides and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the
+  `-over` is with windows beneath, `-out` with an island called. `detail` lets one island hide, `capsule` and `music-bar` are the choices for a detail and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the
   compositor and cannot be seen in these pictures.
   `settings-<page>` is any page of the settings, `settings-islands` the list of islands. `settings-island-<name>` and `menu-island-<name>` are the page
   and the menu of one: `cpu`, `apps`, `showdesktop`…
