@@ -52,7 +52,7 @@ A finished download can wait there in the same way, if you switch that on under 
 **Start and search** open with the Windows key: apps, Steam games, programs on your desktop, settings, the tools of Windows such as
 the Device Manager, files, sums, a few words with a meaning of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it. One slip of the fingers does no harm, nor does Russian typed on the English layout or the other way round.
-What you chose for the same letters before comes first.
+What you chose for the same letters before comes first. Pinned apps can be dragged into order, and onto one another to make a folder.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
@@ -93,12 +93,14 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>X</kbd> or right-click Start | the tools of Windows: Terminal, Task Manager, power and more |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
+| <kbd>Win</kbd>+<kbd>X</kbd>, or a right click on Start | the tools of Windows, a terminal, and shutting down |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | volume of each app, and where the sound goes |
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window by default. Turn on *Settings → Apps and windows → Middle-click to close an app* to close all its windows instead |
+| drag a pinned app in Start | put it where you like; dropped on another app it makes a folder. <kbd>Ctrl</kbd> with an arrow does the same without a mouse |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | drag a file onto an app and wait | its window comes forward, or its windows to choose from |
 | right click | menu; on an island, what can be chosen for it; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |

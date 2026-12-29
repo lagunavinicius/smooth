@@ -8,6 +8,7 @@ use smooth_core::config::{Config, Island};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
+use smooth_core::start::Tile;
 use smooth_core::stash::StashKind;
 use smooth_platform::util;
 
@@ -35,8 +36,6 @@ impl Item {
         matches!(self.act, Act::Open(What::Menu(Menu::Power | Menu::Part(..))))
     }
 }
-/// Windows Terminal, where it is installed.
-const TERMINAL: &str = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
@@ -196,12 +195,24 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
+            let start = st.start_pins();
+            if let Some(f) = st.start_folder().filter(|f| f.apps.contains(id)) {
+                v.push(i(g::BACK, tr("Move out of folder"), Act::MoveOut(f.id, id.clone())));
+            } else if let Some(next) = start.neighbour(id) {
+                // What dragging does, for the keyboard.
+                v.extend(start.folders().take(4).map(|f| i(g::FOLDER, &tr("Move to {}").replacen("{}", &f.name, 1), Act::Group(id.clone(), Tile::Folder(f.id)))));
+                v.push(i(g::ADD, &tr("New folder with {}").replacen("{}", &st.app_name(next), 1), Act::Group(id.clone(), Tile::App(next.into()))));
+            }
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
             v
+        }
+        Menu::Letters => vec![],
+        Menu::StartFolder(id) => {
+            vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
@@ -248,30 +259,22 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::System => {
-            // In full, so that nothing of the same name elsewhere is started.
-            let tool = |name| Act::Url(util::system(name));
-            let terminal = if st.app(TERMINAL).is_some() { TERMINAL.into() } else { util::system(r"WindowsPowerShell\v1.0\powershell.exe") };
-            vec![
-                i(g::APPS, tr("Installed apps"), Act::Url("ms-settings:appsfeatures".into())),
-                i(g::BOLT, tr("Power settings"), Act::Url("ms-settings:powersleep".into())),
-                i(g::FILE, tr("Event Viewer"), tool("eventvwr.msc")),
-                i(g::INFO, tr("System"), Act::Url("ms-settings:about".into())),
-                i(g::CPU, tr("Device Manager"), tool("devmgmt.msc")),
-                i(g::NETWORK, tr("Network settings"), Act::Url("ms-settings:network".into())),
-                i(g::DISK, tr("Disk Management"), tool("diskmgmt.msc")),
-                i(g::SCREEN, tr("Computer Management"), tool("compmgmt.msc")),
-                i(g::CODE, tr("Terminal"), Act::Launch(terminal.clone())),
-                i(g::SHIELD, tr("Terminal (Admin)"), Act::Admin(terminal)),
+            let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
+            let mut v: Vec<_> = tools.into_iter().filter_map(search::tool).map(|(glyph, label, act)| i(glyph, label, act)).collect();
+            v.extend([
+                i(g::CODE, tr("Terminal"), Act::Terminal(false)),
+                i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
                 None,
-                i(g::SPEED, tr("Task Manager"), tool("taskmgr.exe")),
+                i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
                 i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-                i(g::FOLDER, tr("File Explorer"), Act::Url(util::explorer())),
+                i(g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
                 i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
                 i(g::WINDOW, tr("Run"), Act::RunDialog),
                 None,
-                i(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
+                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
                 i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
-            ]
+            ]);
+            v
         }
         Menu::Screens => {
             let now = st.only().map(|d| &d.key);
@@ -335,6 +338,23 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
+/// The letters stand in rows, so that they are close to each other.
+const LETTER: f32 = 38.0;
+const LETTERS: usize = 7;
+
+fn letters(ui: &mut Ui) {
+    let mut a = ui.p.area().inset(7.0, 7.0);
+    let all = crate::views::start::letters(ui.st);
+    for row in all.chunks(LETTERS) {
+        let mut line = a.cut_top(LETTER);
+        for (l, _) in row {
+            let (r, l) = (line.cut_left(LETTER), l.to_string());
+            ui.spot(r.inset(1.0, 1.0), &l, 11.0, Act::Letter(l.chars().next().unwrap_or_default()));
+            ui.center(&l, r, 14.0, 600, ui.c.text);
+        }
+    }
+}
+
 /// Long menus get lower rows where the screen is small, down to what can still be read and hit.
 fn row_height(st: &State, ctx: Ctx, items: &[Option<Item>]) -> f32 {
     let count = items.iter().flatten().count().max(1) as f32;
@@ -343,6 +363,10 @@ fn row_height(st: &State, ctx: Ctx, items: &[Option<Item>]) -> f32 {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    if *m == Menu::Letters {
+        let n = crate::views::start::letters(st).len().max(1);
+        return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
+    }
     let v = items(st, ctx.monitor, m);
     let width = |i: &Item| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
@@ -364,6 +388,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
+    if *m == Menu::Letters {
+        return letters(ui);
+    }
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx.monitor, m);
@@ -467,25 +494,19 @@ mod tests {
     #[test]
     fn the_tools_of_windows_start_by_their_full_path() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        let mut st = State::new(Default::default(), look);
-        let full = |p: &str| p.contains(r":\") && std::path::Path::new(p).is_file();
-        for terminal in [false, true] {
-            if terminal {
-                st.apps = vec![smooth_platform::apps::App { id: TERMINAL.into(), ..Default::default() }];
+        let st = State::new(Default::default(), look);
+        let full = |p: &str| p.contains(r":\") && std::path::Path::new(p).exists();
+        let v: Vec<Item> = items(&st, 0, &Menu::System).into_iter().flatten().collect();
+        assert_eq!(v.len(), 17, "none of them has got lost");
+        for i in &v {
+            if let Act::Url(u) = &i.act {
+                assert!(["ms-settings:", "shell:::{"].iter().any(|s| u.starts_with(s)) || full(u), "{u}");
             }
-            let v: Vec<Item> = items(&st, 0, &Menu::System).into_iter().flatten().collect();
-            for i in &v {
-                match &i.act {
-                    Act::Url(u) => assert!(u.starts_with("ms-settings:") || full(u), "{u}"),
-                    Act::Launch(id) | Act::Admin(id) => assert!(if terminal { id == TERMINAL } else { full(id) }, "{id}"),
-                    _ => {}
-                }
-            }
-            // Rights are asked for only where it says so.
-            let admin: Vec<_> = v.iter().filter(|i| matches!(i.act, Act::Admin(_))).map(|i| i.label.as_str()).collect();
-            assert_eq!(admin, [tr("Terminal (Admin)")]);
-            // What a right-click on Start offered before.
-            assert!(v.iter().any(|i| matches!(i.act, Act::Open(What::Menu(Menu::Power)))));
         }
+        // Rights are asked for only where it says so.
+        let admin: Vec<_> = v.iter().filter(|i| matches!(i.act, Act::Admin(_) | Act::Terminal(true))).map(|i| i.label.as_str()).collect();
+        assert_eq!(admin, [tr("Terminal (Admin)")]);
+        // What a right-click on Start offered before.
+        assert!(v.iter().any(|i| matches!(i.act, Act::Open(What::Menu(Menu::Power)))));
     }
 }

@@ -192,6 +192,8 @@ impl PartialEq for Drawn {
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
+    /// Full cells, including the spaces between shortcuts and the end of the last row.
+    pub pin_cells: Vec<Rect>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
     /// The same for the list of the day.
@@ -367,13 +369,19 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.edit(a, f, placeholder, size);
     }
     /// The text of a field, its selection, inline IME composition and caret.
-    pub fn edit(&mut self, a: Rect, f: Field, placeholder: &str, size: f32) {
+    pub fn edit(&mut self, mut a: Rect, f: Field, placeholder: &str, size: f32) {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
         let secret = self.st.masked(f);
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(if on { t.display_text() } else { t.text.clone() });
+        // Keep the folder title centred during edits, including selection and IME text.
+        if f == Field::FolderName {
+            let label = if shown.is_empty() { placeholder } else { &shown };
+            let pad = ((a.w - self.p.measure(label, size, 400)) / 2.0).max(0.0);
+            a.cut_left(pad);
+        }
         if shown.is_empty() {
             self.text(placeholder, a, size, 400, self.c.faint);
         }

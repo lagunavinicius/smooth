@@ -94,6 +94,10 @@ pointer passed over them, so they get a veil too faint to see for a moment (`Gla
 interrupted, the model supplies the position and the velocity at that moment and the next spring starts from there. This avoids asking
 the compositor, whose answer would be a frame old.
 
+A folder in Start has its own sheet. It grows from the icon's position in the scrolled grid with the panel spring and
+returns to it with the retreat spring. The sheet stops taking clicks as soon as it starts to close. Reopening the same
+folder during that movement reuses the sheet and reverses the springs and fades.
+
 Measured, because the documentation says otherwise: what the Windows spring animation calls `Period` is `1/ω`, not the time of one
 oscillation.
 
@@ -564,7 +568,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [top] [detail] [capsule] [music-bar] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `menu-system`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
+  `month`, `notes`, `menu-system`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
   `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `player-lyrics`, `bar-quiet`, `menu-idle`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…

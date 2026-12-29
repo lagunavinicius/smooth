@@ -10,7 +10,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Solid, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Bar, Edge, Island};
+use smooth_core::config::{Backing, Bar, Edge, Island, StartAt};
 use smooth_core::layout::Placed;
 use smooth_core::stand::{self, Follows, Rest, Run, Stand};
 use smooth_core::{rect, Rect};
@@ -61,11 +61,11 @@ pub struct Cargo {
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     // The music moves no island of the bar, so it has no reason to float.
-    panel_owner(w).filter(|i| *i == Island::Music || !st.cfg.bar.floating_panels)
+    panel_owner(w).filter(|_| !floats(st, w))
 }
-/// Does a panel that belongs to an island open beside it instead?
+/// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && grows_from(st, w).is_none()
+    panel_owner(w).is_some_and(|i| i != Island::Music) && (st.cfg.bar.floating_panels || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -83,7 +83,7 @@ pub fn belongs_to(st: &State, w: &What) -> Option<Island> {
         What::Widget(i) => Some(*i),
         What::Weather => Some(Island::Status),
         What::Windows(_) => Some(Island::Apps),
-        What::Start if st.cfg.bar.floating_panels => Some(Island::Apps),
+        What::Start if floats(st, w) => Some(Island::Apps),
         w => panel_owner(w),
     }
 }
@@ -869,11 +869,14 @@ impl Overlay {
         // A panel belongs to its island as it is when it is out, also while less is left of it.
         let out: Vec<_> = places.iter().map(|(i, r)| (*i, self.whole(st, *i, *r))).collect();
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &out), ..p });
+        let is_centred = |w: &What| *w == What::Start && st.cfg.search.start_at == StartAt::Middle;
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Settings(_) => layout::aside(cx.ctx, s, st.settings_at).0,
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
+                w if is_centred(w) => views::start::middle(st, cx.ctx, s),
+                What::StartFolder(_) => p.from.center(s.0, s.1),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, 9.0),
                 w if floats(st, w) => layout::popover(st, cx.ctx, p.from, s),
@@ -882,7 +885,24 @@ impl Overlay {
         };
         let edge = foot(st.cfg.bar.edge);
         let tip_foot = tip.as_ref().map_or(edge, |p| foot(layout::edge_at(st, self.m.id, p.from.y)));
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, tip_foot)];
+        // Start itself stays in the bar or the popover. Its folder gets the sheet above it.
+        let mut sheet = floating(&panel, true);
+        let mut folder_icon = None;
+        if let Some(p) = panel.as_ref().filter(|p| p.what == What::Start) {
+            if let Some(f) = st.start_folder() {
+                let from = grown.and_then(|(i, _)| self.island(i)).unwrap_or_else(|| rect_of(p));
+                sheet = Some(Panel { what: What::StartFolder(f.id), monitor: p.monitor, from });
+            }
+            // On close, the state no longer carries the id but the retiring sheet still does.
+            let change = sheet.as_ref().map(|p| &p.what).xor(self.sheet.as_ref().map(|s| &s.what));
+            if let Some(What::StartFolder(id)) = change {
+                let parent = self.surface(grown.map_or(Slot::Pop, |(i, _)| Slot::Bar(i)));
+                folder_icon = parent.and_then(|s| s.folder_icon(*id, self.scale));
+            }
+        }
+        let popover = floating(&panel, false);
+        let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) { (0.5, 0.5) } else { edge };
+        let slots = [(&mut self.pop, popover, grows), (&mut self.sheet, sheet, (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, tip_foot)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -894,6 +914,27 @@ impl Overlay {
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
+                    if matches!(p.what, What::StartFolder(_)) {
+                        let mut make = || -> Result<Surface> {
+                            let s = match self.leaving.iter().position(|(s, _)| s.what == p.what) {
+                                Some(i) => {
+                                    let mut s = self.leaving.remove(i).0;
+                                    self.panels.Children()?.Remove(&s.glass.root)?;
+                                    s.update(&cx, &p.what, r, views::topic::ALL, motion.panel())?;
+                                    s
+                                }
+                                None => Surface::new(&cx, &self.style, size, &p.what, r, anchor)?,
+                            };
+                            self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                            s.unfold(&cx, folder_icon)?;
+                            Ok(s)
+                        };
+                        match make() {
+                            Ok(s) => *slot = Some(s),
+                            Err(e) => note(Err(e)),
+                        }
+                        continue;
+                    }
                     let make = || -> Result<Surface> {
                         let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                         self.panels.Children()?.InsertAtTop(&s.glass.root)?;
@@ -917,7 +958,10 @@ impl Overlay {
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    note(s.glass.pop_out(motion.popover().mul_f32(0.8)));
+                    note(match s.what {
+                        What::StartFolder(_) => s.fold(motion, folder_icon),
+                        _ => s.glass.pop_out(motion.popover().mul_f32(0.8)),
+                    });
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
@@ -1882,6 +1926,19 @@ mod tests {
             assert_eq!((grows_from(&st, &What::Home), floats(&st, &What::Home)), ((!on).then_some(Island::Pill), on));
         }
         assert!(floats(&st, &What::Widget(Island::Cpu)) && !floats(&st, &What::Widget(Island::Apps)));
+    }
+    #[test]
+    fn start_opens_where_it_is_told_to() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for floating in [false, true] {
+            st.cfg.bar.floating_panels = floating;
+            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button] {
+                st.cfg.search.start_at = at;
+                assert_eq!(floats(&st, &What::Start), floating || at != StartAt::Pill);
+                assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
+            }
+        }
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

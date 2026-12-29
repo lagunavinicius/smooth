@@ -100,6 +100,15 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
+choice!(
+    /// How Start shows all apps: as tiles, or as a list under letters.
+    AppsAs { Grid, List }
+);
+choice!(
+    /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
+    StartAt { Pill, Middle, Button }
+);
+choice!(StartSize { Small, Normal, Large });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Engine {
@@ -399,7 +408,8 @@ pub struct Bar {
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
     pub icons: BTreeMap<String, String>,
-    pub start_pins: Option<Vec<String>>,
+    /// Start follows the bar until its first edit.
+    pub start_pins: Option<crate::start::StartPins>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
 }
@@ -815,9 +825,15 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    pub start_at: StartAt,
+    pub start_size: StartSize,
+    pub pinned: bool,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    pub apps_as: AppsAs,
+    /// The list has the folders of the Start menu of Windows.
+    pub folders: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -978,7 +994,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, start_at: StartAt::Pill, start_size: StartSize::Normal, pinned: true, recent: true, all_apps: true, apps_as: AppsAs::Grid, folders: false }
     }
 }
 impl Default for Alerts {
@@ -1078,6 +1094,9 @@ impl Config {
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
+        if let Some(pins) = &mut self.bar.start_pins {
+            pins.repair();
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();

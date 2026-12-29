@@ -272,13 +272,17 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
 }
 
 static APPS: AtomicU64 = AtomicU64::new(0);
-pub fn apps(link: &Link) {
+/// `folders`: also those of the Start menu.
+pub fn apps(link: &Link, folders: bool) {
     let link = link.clone();
     let turn = APPS.fetch_add(1, SeqCst) + 1;
     thread("apps", move || {
         // Quick to read, so the bar does not wait for the list of apps to have its pins.
         link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
+        if folders {
+            os::apps::sort_into_folders(&mut v);
+        }
         let games = os::apps::steam();
         fn key(a: &os::apps::App) -> (&str, &str) {
             (&a.id, &a.name)

@@ -45,6 +45,7 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Taskbar", "", "ms-settings:taskbar", g::APPS),
     ("About this PC", "computer name, Windows version, system information", "ms-settings:about", g::INFO),
     ("Device Manager", "drivers", "devmgmt.msc", g::CPU),
+    ("Computer Management", "", "compmgmt.msc", g::SCREEN),
     ("Disk Management", "partitions, drive letters", "diskmgmt.msc", g::DISK),
     ("Windows features", "turn Windows features on or off", "OptionalFeatures.exe", g::ADD),
     ("Event Viewer", "", "eventvwr.msc", g::TODO),
@@ -56,6 +57,13 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Power options", "power plan", "shell:::{025A5937-A6BE-4686-A844-36FE4BEC8B6D}", g::BOLT),
     ("Credential Manager", "saved passwords", "shell:::{1206F5F1-0569-412C-8FEC-3204630DFB70}", g::KEY),
 ];
+
+/// One of them by its name, if this Windows has it.
+pub fn tool(name: &str) -> Option<(char, &'static str, Act)> {
+    let (name, _, to, glyph) = PAGES.iter().find(|p| p.0 == name)?;
+    let to = if to.contains(':') { to.to_string() } else { Some(smooth_platform::util::system(to)).filter(|p| std::path::Path::new(p).exists())? };
+    Some((*glyph, tr(name), Act::Url(to)))
+}
 
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
     Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
@@ -96,9 +104,9 @@ fn app_actions(st: &State, id: &str, app: Option<&App>) -> [Vec<(char, &'static 
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
     let mut v = vec![];
-    let start = crate::views::start::pinned(st).iter().any(|p| p == id);
-    v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
     let bar = st.pins().iter().any(|p| p == id);
+    let start = st.cfg.bar.start_pins.as_ref().map_or(bar, |pins| pins.contains(id));
+    v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match app.map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
@@ -372,9 +380,18 @@ mod tests {
         st.results = results(&st, "notep");
         let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
-        st.cfg.bar.start_pins = Some(vec!["notepad".into()]);
+        st.cfg.bar.start_pins = Some(smooth_core::start::StartPins::from_bar(&["notepad".into()]));
         pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
+        let pins = st.cfg.bar.start_pins.as_mut().unwrap();
+        use smooth_core::start::Tile;
+        pins.set_pin("notion", true);
+        pins.group(&Tile::App("notepad".into()), &Tile::App("notion".into()), "Tools");
+        pins_changed(&mut st);
+        assert!(can(&st, false) && !can(&st, true));
+        st.cfg.bar.start_pins.as_mut().unwrap().set_pin("notepad", false);
+        pins_changed(&mut st);
+        assert!(can(&st, true) && !can(&st, false));
         assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.more.is_empty()));
     }
     #[test]

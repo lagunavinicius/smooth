@@ -29,6 +29,8 @@ pub struct App {
     pub shared: bool,
     /// The folder of a package or a game.
     pub place: String,
+    /// The folder it is in, in the Start menu of Windows. Only found out when asked for.
+    pub folder: String,
     pub remove: Remove,
 }
 
@@ -109,6 +111,36 @@ fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> 
         }
     }
     out
+}
+
+/// Fill in the folders of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
+pub fn sort_into_folders(apps: &mut [App]) {
+    // As Windows shows it, which can be in another language than on the disk.
+    let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
+    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>)>) {
+        for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
+            let p = f.path();
+            if f.file_type().is_ok_and(|t| t.is_dir()) {
+                if depth < 5 && !skip.contains(&p) {
+                    // Windows shows one level: what is in a folder of a folder is in the first one.
+                    let name = folder.map(str::to_string).or_else(|| shown(&p));
+                    walk(&p, name.as_deref(), depth + 1, shown, skip, out);
+                }
+            } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+                out.extend(shown(&p).map(|n| (n, folder.map(str::to_string))));
+            }
+        }
+    }
+    // What starts with Windows is not in its list.
+    let skip: Vec<PathBuf> = [&FOLDERID_Startup, &FOLDERID_CommonStartup].into_iter().filter_map(known_dir).collect();
+    let mut out = vec![];
+    for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
+        walk(&root, None, 0, &shown, &skip, &mut out);
+    }
+    let homes = smooth_core::applist::homes(out);
+    for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
+        a.folder = homes.get(&a.name.to_lowercase()).cloned().unwrap_or_default();
+    }
 }
 
 /// Everything in the Start menu's app list, and the programs on the desktop.

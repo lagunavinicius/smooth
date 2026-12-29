@@ -4,7 +4,7 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::layout;
 use crate::lyrics::{Step, Words};
-use crate::overlay::{belongs_to, in_the_middle, orphaned, stand, Known, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{belongs_to, floats, in_the_middle, orphaned, stand, Known, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -14,7 +14,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Backing, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Shows, Symbol, Theme, Tile};
+use smooth_core::config::{Agents, AppsAs, AppsOn, Backing, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Shows, Symbol, Theme, Tile};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -78,6 +78,8 @@ pub enum Tick {
     Tip,
     /// The pointer has rested on the music in the pill.
     Keys,
+    /// A shortcut has rested over another shortcut.
+    StartGroup,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -820,6 +822,7 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
                 let was_day = self.st.now.div_euclid(86_400);
                 self.st.now = util::local_now();
@@ -1628,14 +1631,16 @@ impl App {
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);
-                let start = st.cfg.bar.start_pins.clone().filter(|v| v.contains(&id));
-                let bar = Some(st.pins().to_vec()).filter(|v| v.contains(&id));
-                if start.is_some() || bar.is_some() {
-                    let without = |v: Vec<String>| v.into_iter().filter(|p| *p != id).collect::<Vec<_>>();
-                    let (start, bar) = (start.map(without), bar.map(without));
+                let bar = st.pins().contains(&id).then(|| st.pins().to_vec());
+                if st.cfg.bar.start_pins.as_ref().is_some_and(|v| v.contains(&id)) || bar.is_some() {
                     self.set(|c| {
-                        c.bar.start_pins = start.or(c.bar.start_pins.take());
-                        c.bar.pins = bar.or(c.bar.pins.take());
+                        if let Some(start) = &mut c.bar.start_pins {
+                            start.set_pin(&id, false);
+                        }
+                        if let Some(mut pins) = bar {
+                            pins.retain(|p| *p != id);
+                            c.bar.pins = Some(pins);
+                        }
                     });
                 }
                 self.windows();
@@ -1899,6 +1904,9 @@ impl App {
         (self.called, self.shut) = (None, false);
         self.st.keys = None;
         self.grab = crate::input::Grab::None;
+        self.st.pin_drag = None;
+        self.st.start_folder = None;
+        self.cancel(Tick::StartGroup);
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -2044,7 +2052,8 @@ impl App {
     pub fn refresh_apps(&mut self) {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
-            jobs::apps(&self.link);
+            let search = &self.st.cfg.search;
+            jobs::apps(&self.link, search.folders && search.apps_as == AppsAs::List);
         }
     }
     /// Look at the apps again in `ms`, and twice more: Windows takes some seconds to put a new shortcut into its own
@@ -2072,7 +2081,11 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps, &shared);
-        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        let bar = st.cfg.bar.pins.as_deref().map(mend);
+        let mut start = st.cfg.bar.start_pins.clone();
+        if let Some(pins) = &mut start {
+            pins.mend(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared));
+        }
         st.taskbar_pins = mend(&st.taskbar_pins);
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
     }
@@ -2431,6 +2444,13 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if matches!(self.grab, crate::input::Grab::Start { .. }) {
+            win::capture(None);
+            self.let_go();
+        }
+        if what != What::Start {
+            self.st.start_folder = None;
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -2442,7 +2462,7 @@ impl App {
         let island = belongs_to(&self.st, &what).unwrap_or(Island::Pill);
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !crate::overlay::floats(&self.st, &what) {
+            if !floats(&self.st, &what) {
                 return Some(s.place(&self.st, island).or_else(|| s.place(&self.st, Island::Pill)).unwrap_or_else(|| s.anchor(&self.st)));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -2519,9 +2539,11 @@ impl App {
         self.st.mixer = false;
         match w {
             What::Start => {
+                self.st.start_folder = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
+                self.st.open_folders.clear();
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
@@ -2587,6 +2609,10 @@ impl App {
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.end_peek();
+        if matches!(self.grab, crate::input::Grab::Start { .. }) {
+            win::capture(None);
+            self.let_go();
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
@@ -2599,6 +2625,7 @@ impl App {
         }
         self.commit_field();
         self.set_field(None);
+        self.st.start_folder = None;
         self.forget_password();
         self.st.only = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
@@ -3116,6 +3143,10 @@ impl App {
         }
         if was.status.keyboard != now.status.keyboard {
             self.look_at_keyboard();
+        }
+        if (was.search.folders, was.search.apps_as) != (now.search.folders, now.search.apps_as) {
+            self.apps_at = None;
+            self.refresh_apps();
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);

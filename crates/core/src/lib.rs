@@ -1,5 +1,6 @@
 //! Everything the shell decides without asking Windows. All of it is unit-tested.
 pub mod agents;
+pub mod applist;
 pub mod battery;
 pub mod bluetooth;
 pub mod bubble;
@@ -29,6 +30,7 @@ pub mod search;
 pub mod shelf;
 pub mod spotify;
 pub mod stand;
+pub mod start;
 pub mod stash;
 pub mod store;
 pub mod tasks;

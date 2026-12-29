@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, AtRest, Backing, Config, Edge, Finish, Island, Layout, MusicColor};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Finish, Island, Layout, MusicColor, StartSize};
 use smooth_core::date::Date;
 use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
@@ -45,6 +45,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        let screen = val("screen").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1920.0, 1080.0));
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
@@ -96,7 +97,6 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
-        let screen = val("screen").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1920.0, 1080.0));
         // The pill is as wide as before somebody pointed at it.
         if let Some(k) = st.keys.take() {
             let ctx = Ctx { apps: 0, monitor: k.monitor, w: screen.0, h: screen.1 };
@@ -224,6 +224,48 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-small" => {
+            st.cfg.search.start_size = StartSize::Small;
+            What::Start
+        }
+        "start-large" => {
+            (st.cfg.search.start_size, st.cfg.search.pinned) = (StartSize::Large, false);
+            What::Start
+        }
+        "start-list" => {
+            (st.cfg.search.apps_as, st.cfg.search.folders, st.cfg.search.recent) = (AppsAs::List, true, false);
+            for i in [2, 3, 4] {
+                st.apps[i].folder = "Accessories".into();
+            }
+            st.open_folders.insert("Accessories".into());
+            What::Start
+        }
+        "start-folders" | "start-folder" | "start-rename" => {
+            use smooth_core::start::Tile;
+            let mut pins = st.start_pins();
+            let app = |i: usize| Tile::App(st.taskbar_pins[i].clone());
+            pins.group(&app(2), &app(1), tr("Apps"));
+            pins.group(&app(3), &Tile::Folder(1), tr("Apps"));
+            st.cfg.bar.start_pins = Some(pins);
+            if name != "start-folders" {
+                st.start_folder = Some(1);
+            }
+            if name == "start-rename" {
+                let mut field = TextBox::new(tr("Apps"));
+                field.select_all();
+                st.field = Some(Field::FolderName);
+                st.drafts.insert(Field::FolderName, field);
+            }
+            What::Start
+        }
+        "start-new-folder" | "start-insert" => {
+            use smooth_core::start::{Drag, Tile, Zone};
+            let mut d = Drag::new(&st.start_pins(), None, &Tile::App(st.taskbar_pins[3].clone()))?;
+            d.aim(Some(if name == "start-new-folder" { Zone::Over(1) } else { Zone::Between(1) }), false);
+            d.arm();
+            st.pin_drag = Some(d);
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -416,6 +458,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-system" => What::Menu(Menu::System),
+        "menu-letters" => What::Menu(Menu::Letters),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-islands" => What::Menu(Menu::Islands),
@@ -926,6 +969,15 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
             p.inner(rect(r.x, r.y - down, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
+                if let Some(d) = st.pin_drag.as_ref().filter(|d| d.folder.is_some() == matches!(w, What::StartFolder(_))) {
+                    for (i, tile) in d.tiles.iter().enumerate() {
+                        if i != d.from {
+                            if let Some(&r) = ui.out.pin_cells.get(d.position(i)) {
+                                views::start::paint_tile(&ui, r, tile, d.preview(i));
+                            }
+                        }
+                    }
+                }
                 let o = ui.out;
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
@@ -1063,7 +1115,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let (w, h) = match list.first() {
-        None => (1920.0, 130.0),
+        None => (screen.0, 130.0),
         Some(x) if hangs(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, layout::music(st, ctx, how(st, x), s).bottom() + 40.0)
@@ -1116,6 +1168,15 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
                 glass(p, st, r, views::radius(x, r.h));
                 view(p, st, ctx, x, r, scroll);
+                if let Some(f) = st.start_folder().filter(|_| *x == What::Start) {
+                    let sheet = What::StartFolder(f.id);
+                    let (w, h) = views::start::folder_size(st, ctx);
+                    let folder = r.center(w, h);
+                    let radius = views::radius(&sheet, h);
+                    p.fill(folder, radius, st.pal.tint.0.alpha(1.0));
+                    glass(p, st, folder, radius);
+                    view(p, st, ctx, &sheet, folder, scroll);
+                }
             }
         }
     })?;
