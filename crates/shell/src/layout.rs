@@ -113,8 +113,7 @@ pub fn to_the_edge(st: &State, ctx: Ctx, what: &What, r: Rect) -> Option<Rect> {
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::pill_height(st) + gap;
+    let inset = MARGIN + bar::pill_height(st) + 10.0;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -300,8 +299,7 @@ mod tests {
     }
     #[test]
     fn start_and_search_share_an_anchor() {
-        let (ctx, mut st) = screen(1920.0, 1080.0);
-        st.cfg.bar.magnify = false;
+        let (ctx, st) = screen(1920.0, 1080.0);
         let button = rect(902.0, 1033.0, 36.0, 32.0);
         for size in [(640.0, 615.0), (800.0, 478.0)] {
             let r = popover(&st, ctx, button, size);
