@@ -16,6 +16,21 @@ pub enum At<S> {
     Free(Place),
 }
 
+/// Where an island is one of the row again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dock {
+    pub rect: Rect,
+    /// Where those that stand there have their middle.
+    pub line: f32,
+}
+impl Dock {
+    /// The only place there is for one that belongs nowhere else. It is left by moving that far, and not only by getting all of the
+    /// island out of it: so its sides are swapped.
+    pub fn home(r: Rect) -> Dock {
+        Dock { rect: rect(r.right(), r.bottom(), -r.w, -r.h), line: r.cy() }
+    }
+}
+
 /// What is on the screen besides the island that is held, in units of the interface.
 #[derive(Clone, Copy, Debug)]
 pub struct Around<'a> {
@@ -23,9 +38,9 @@ pub struct Around<'a> {
     pub screen: Rect,
     /// Where free ones can be: the screen within its margins and without the bar.
     pub area: Rect,
-    /// Where an island is one of the row again. That is the bar from side to side, for on the way to its other end nothing may
-    /// come loose; for one that hangs somewhere by itself it is its place there. The middle of it is the line they stand on.
-    pub docks: &'a [Rect],
+    /// The bar from side to side, for on the way to its other end nothing may come loose; for one that hangs somewhere by itself
+    /// its place there.
+    pub docks: &'a [Dock],
     /// The bar is at the side of the screen, so that line runs from top to bottom.
     pub upright: bool,
     /// The other free islands.
@@ -87,16 +102,16 @@ impl<S: Copy + PartialEq> Drag<S> {
         // All that is decided comes from where the pointer wants it, never from where it was drawn to.
         let want = rect(at.0 - size.0 * self.hold.0, at.1 - size.1 * self.hold.1, size.0, size.1);
         let was_free = matches!(self.now.as_ref().map_or(self.from, |n| n.0.at), At::Free(_));
-        let (to, at, lines, grip) = if around.docks.iter().all(|d| loose(was_free, want, *d)) {
+        let (to, at, lines, grip) = if around.docks.iter().all(|d| loose(was_free, want, d.rect)) {
             let Snap { to, lines } = snap(want, around.area, around.others);
             (to, At::Free(Place::of(to, around.area)), lines, (lines.0.map(|_| to.x), lines.1.map(|_| to.y)))
         } else {
             // Along the row it goes with the hand. Only a pull away from its line shows that it can leave it.
             let across = |r: &Rect| if around.upright { r.cx() } else { r.cy() };
             let far = |d: &f32| (d - across(&want)).abs();
-            let line = around.docks.iter().map(across).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or_default();
+            let line = around.docks.iter().map(|d| d.line).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or_default();
             let to = on_line(want, around.screen, line, around.upright);
-            let kept = across(&to) == line;
+            let kept = (across(&to) - line).abs() < 0.01;
             let grip = if around.upright { (kept.then_some(to.x), None) } else { (None, kept.then_some(to.y)) };
             (to, At::Row(slot(want)), (None, None), grip)
         };
@@ -137,19 +152,23 @@ mod tests {
         screen: Rect,
         area: Rect,
         bar: [Rect; 1],
+        docks: [Dock; 1],
+    }
+    fn dock(r: Rect) -> Dock {
+        Dock { rect: r, line: r.cy() }
     }
     fn desks() -> Vec<Desk> {
         // Between the bar and the free ones there is a little more than what takes them back into it.
         let desk = |(w, h): (f32, f32), y: f32| {
             let from = if y < 100.0 { y + 46.0 + 17.0 } else { 8.0 };
             let to = if y < 100.0 { h - 8.0 } else { y - 17.0 };
-            Desk { screen: rect(0.0, 0.0, w, h), area: rect(8.0, from, w - 16.0, to - from), bar: [rect(0.0, y, w, 46.0)] }
+            Desk { screen: rect(0.0, 0.0, w, h), area: rect(8.0, from, w - 16.0, to - from), bar: [rect(0.0, y, w, 46.0)], docks: [dock(rect(0.0, y, w, 46.0))] }
         };
         SCREENS.into_iter().flat_map(|s| [desk(s, s.1 - 54.0), desk(s, 8.0)]).collect()
     }
     impl Desk {
         fn around<'a>(&'a self, others: &'a [Rect]) -> Around<'a> {
-            Around { screen: self.screen, area: self.area, docks: &self.bar, upright: false, others }
+            Around { screen: self.screen, area: self.area, docks: &self.docks, upright: false, others }
         }
         fn top(&self) -> bool {
             self.bar[0].y < 100.0
@@ -317,13 +336,15 @@ mod tests {
     #[test]
     fn one_that_hangs_by_itself_docks_only_there() {
         for d in desks().into_iter().filter(|d| !d.top()) {
-            let home = [rect(d.area.cx() - 100.0, 0.0, 200.0, 40.0)];
-            let around = Around { docks: &home, ..d.around(&[]) };
-            let mut drag: D = Drag::press(At::Row(0), home[0], (d.area.cx(), 20.0));
+            let home = rect(d.area.cx() - 100.0, 0.0, 200.0, 40.0);
+            let docks = [Dock::home(home)];
+            let around = Around { docks: &docks, ..d.around(&[]) };
+            let mut drag: D = Drag::press(At::Row(0), home, (d.area.cx(), 20.0));
             let mut to = |x: f32, y: f32| matches!(drag.moved((x, y), (200.0, 40.0), &around, |_| 0).unwrap().at, At::Free(_));
             assert!(!to(d.area.cx(), 34.0) && to(d.area.cx(), 100.0) && !to(d.area.cx(), 35.0));
-            // Along the edge it comes loose too, and on the bar it is free: it is none of the row.
-            assert!(to(d.area.cx() + 240.0, 20.0) && to(d.area.cx(), d.bar[0].cy()));
+            // Along the edge it comes loose just as soon, and on the bar it is free: it is none of the row.
+            assert!(!to(d.area.cx() - 30.0, 20.0) && to(d.area.cx() - 34.0, 20.0) && to(d.area.cx() + 17.0, 20.0) && !to(d.area.cx() + 15.0, 20.0));
+            assert!(to(d.area.cx(), d.bar[0].cy()));
         }
     }
     #[test]
@@ -331,7 +352,8 @@ mod tests {
         for x in [8.0, 1866.0] {
             let (screen, bar) = (rect(0.0, 0.0, 1920.0, 1080.0), [rect(x, 0.0, 46.0, 1080.0)]);
             let area = if x < 100.0 { rect(71.0, 8.0, 1841.0, 1064.0) } else { rect(8.0, 8.0, 1841.0, 1064.0) };
-            let around = Around { screen, area, docks: &bar, upright: true, others: &[] };
+            let docks = [Dock { rect: bar[0], line: bar[0].cx() }];
+            let around = Around { screen, area, docks: &docks, upright: true, others: &[] };
             let (size, inwards) = ((40.0, 100.0), if x < 100.0 { 1.0 } else { -1.0 });
             let r = rect(x + 3.0, 300.0, size.0, size.1);
             let mut drag = Drag::press(At::Row(3), r, r.center_point());

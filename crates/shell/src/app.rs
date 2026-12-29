@@ -758,6 +758,10 @@ impl App {
                 failed |= s.refresh(&self.st, self.motion, &self.shown, topic::ALL).is_err();
             }
         }
+        if let Some(h) = &mut self.shown.held {
+            // Shown once.
+            h.leap = (0.0, 0.0);
+        }
         if self.screens.iter_mut().fold(false, |any, s| std::mem::take(&mut s.moved) | any) {
             self.after(Tick::Look, 0);
         }
@@ -2173,6 +2177,7 @@ impl App {
         self.after(Tick::Display, 2000);
     }
     pub fn start_over(&mut self) {
+        self.put_back();
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         (self.called, self.shut) = (None, false);
@@ -2609,6 +2614,9 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        if self.shown.held.is_some_and(|h| self.covered.contains(&h.monitor)) {
+            self.put_back();
+        }
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
@@ -2655,7 +2663,7 @@ impl App {
                 let k = Known {
                     covered,
                     // One that is being moved stays whole.
-                    pointed: called.is_some_and(|c| s.together(c, i)) || self.shown.held.is_some_and(|h| (h.0, h.1) == (id, i)),
+                    pointed: called.is_some_and(|c| s.together(c, i)) || self.shown.held.is_some_and(|h| (h.monitor, h.island) == (id, i)),
                     open: used.contains(&i) || open == Some(i) && i != Island::Music,
                     news: self.telling(id, i, full),
                     out: s.stand(i) == Stand::Out,
@@ -3623,6 +3631,7 @@ impl App {
 
     /// Change the settings and do whatever follows from the change.
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
+        self.put_back();
         let was = self.st.cfg.clone();
         f(&mut self.st.cfg);
         self.changed(was);
@@ -3664,7 +3673,12 @@ impl App {
         }
         // What hides stands elsewhere then, and can be reached there.
         let looks = |c: &Config| (c.bar.finish, c.bar.music_color);
-        if looks(&was) != looks(&now) || was.bar.rest != now.bar.rest || was.bar.screens != now.bar.screens || !now.bar.rest.is_empty() && !was.bar.islands().eq(now.bar.islands()) {
+        if looks(&was) != looks(&now)
+            || was.bar.rest != now.bar.rest
+            || was.bar.places != now.bar.places
+            || was.bar.screens != now.bar.screens
+            || !now.bar.rest.is_empty() && !was.bar.islands().eq(now.bar.islands())
+        {
             self.called = None;
             self.reserve();
             self.look_around();
@@ -3822,7 +3836,10 @@ impl App {
         let (st, to) = (&self.st, &self.writer);
         let mut ok = true;
         if u.config {
-            ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), |b| b)).is_ok();
+            // An island on the pointer is only seen where it is.
+            let mut cfg = st.cfg.clone();
+            self.before_drag().into_iter().for_each(|a| cfg.bar.set_arrangement(a.clone()));
+            ok &= cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), |b| b)).is_ok();
         }
         if u.todos {
             ok &= to.save(file(TODOS), &st.todos).is_ok();

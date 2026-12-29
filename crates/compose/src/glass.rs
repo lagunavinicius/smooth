@@ -704,6 +704,11 @@ impl Glass {
         }
         Ok(())
     }
+    /// It has just been put `by` pixels further on its own, at once: show that as a movement, from where it was.
+    pub fn leap(&self, by: (f32, f32), on: Option<Spring>) -> Result<()> {
+        self.lifted.set((0.0, 0.0));
+        [(h!("Offset.X"), by.0), (h!("Offset.Y"), by.1)].into_iter().filter(|p| p.1 != 0.0).try_for_each(|(n, by)| go(&self.root, n, Some(-by), 0.0, on, Duration::ZERO))
+    }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(h!("Vector3(g.px, g.py, 0)"))?;

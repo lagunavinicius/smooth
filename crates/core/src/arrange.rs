@@ -412,7 +412,7 @@ mod tests {
     #[test]
     fn a_drag_is_one_change_or_none() {
         let screen = rect(0.0, 0.0, 1920.0, 1080.0);
-        let bar = [rect(0.0, 1026.0, 1920.0, 46.0)];
+        let bar = [crate::drag::Dock { rect: rect(0.0, 1026.0, 1920.0, 46.0), line: 1049.0 }];
         let around = Around { screen, area: rect(8.0, 8.0, 1904.0, 1001.0), docks: &bar, upright: false, others: &[] };
         let size = (140.0, 40.0);
         let slot = |r: Rect| Slot::In { row: ((r.cx() / 640.0) as usize).min(2), after: None };

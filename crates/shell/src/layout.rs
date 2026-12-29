@@ -5,6 +5,7 @@ use crate::views::{bar, brief};
 use smooth_compose::painter::Shared;
 use smooth_compose::Sides;
 use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
+use smooth_core::drag::{Around, Dock};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, widen, Item, Placed, Seat};
 use smooth_core::place;
 use smooth_core::stand::{runs, slices, Rest, Run, Stand, BRIEF, END, HIGH, LONG, NEAR};
@@ -340,6 +341,59 @@ pub fn all_apart(st: &State, sh: &Shared, ctx: Ctx, grown: Option<(Island, (f32,
         }
     }
     (places, marks)
+}
+/// What an island finds on its screen that is taken to be put somewhere else.
+#[derive(Debug, Default)]
+pub struct Ground {
+    screen: Rect,
+    area: Rect,
+    docks: Vec<Dock>,
+    upright: bool,
+    others: Vec<Rect>,
+    /// How large it is as one of the row, and by itself.
+    pub sizes: [(f32, f32); 2],
+}
+impl Ground {
+    pub fn new(st: &mut State, sh: &Shared, mut ctx: Ctx, i: Island) -> Ground {
+        let screen = (ctx.w, ctx.h);
+        let (edge, deep) = (st.cfg.bar.edge, st.cfg.bar.distance + bar::PILL_H);
+        let others = all_apart(st, sh, ctx, None, &Stands::default()).0.into_iter().filter(|p| p.0 != i).map(|p| p.1).collect();
+        // Both ways to stand are looked at as if it did, whatever it does now.
+        let was = st.cfg.bar.places.remove(&i);
+        let (row, docks) = if i == Island::Music {
+            let home = whole(st, sh, ctx, i);
+            // At the same edge as the bar it has no place of its own: the pill has the music there.
+            ((home.w, home.h), if edge == Edge::Top { vec![] } else { vec![Dock::home(home)] })
+        } else {
+            let there = islands(st, sh, &mut ctx, None).into_iter().find(|p| p.0 == i).map(|p| (p.1.w, p.1.h));
+            let size = match i {
+                // What it tells beside an upright bar is not carried along.
+                Island::Pill if edge.upright() => edge.turn((bar::pill_slot(st, sh), bar::PILL_H)),
+                _ => there.unwrap_or_else(|| bar::size(st, sh, ctx, i)),
+            };
+            let line = edge.turn(edge.place(screen, Seat { off: st.cfg.bar.distance + bar::PILL_H / 2.0, ..Default::default() }).center_point()).1;
+            (size, vec![Dock { rect: edge.place(screen, Seat { at: 0.0, len: edge.turn(screen).0, off: 0.0, deep }), line }])
+        };
+        st.cfg.bar.places.insert(i, place::Place::TOP);
+        let alone = whole(st, sh, ctx, i);
+        match was {
+            Some(p) => st.cfg.bar.places.insert(i, p),
+            None => st.cfg.bar.places.remove(&i),
+        };
+        Ground { screen: rect(0.0, 0.0, ctx.w, ctx.h), area: free(st, ctx), docks, upright: edge.upright(), others, sizes: [row, (alone.w, alone.h)] }
+    }
+    pub fn around(&self) -> Around<'_> {
+        Around { screen: self.screen, area: self.area, docks: &self.docks, upright: self.upright, others: &self.others }
+    }
+}
+/// Where one of the row is shown while it is held at `to`. The others know it at `r`.
+pub fn held(st: &State, ctx: Ctx, i: Island, r: Rect, to: Rect) -> Rect {
+    let (edge, screen) = (st.cfg.bar.edge_of(i), (ctx.w, ctx.h));
+    let (s, to) = (edge.seat(screen, r), edge.seat(screen, to));
+    // What hangs on the edge stays there until it comes loose.
+    let by = if i == Island::Music { 0.0 } else { to.off + to.deep / 2.0 - st.cfg.bar.distance - bar::PILL_H / 2.0 };
+    let most = (edge.turn(screen).0 - s.len).max(0.0);
+    edge.place(screen, Seat { at: (to.middle() - s.len / 2.0).clamp(0.0, most), off: s.off + by, ..s })
 }
 /// The middle of the Start button while nothing is open.
 pub fn start(st: &State, sh: &Shared, mut ctx: Ctx) -> Option<(f32, f32)> {
@@ -1469,6 +1523,77 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+    /// Taken from wherever it is and held at a point of the screen, as the shell does it: where it is held, and where it then stands.
+    fn carry(st: &mut State, sh: &Shared, ctx: Ctx, i: Island, to: &[(f32, f32)]) -> (Rect, Rect) {
+        use smooth_core::arrange::Slot;
+        use smooth_core::drag::{At, Drag};
+        let before = st.cfg.bar.arrangement();
+        let from = islands(st, sh, &mut ctx.clone(), None).into_iter().find(|p| p.0 == i).map_or_else(|| whole(st, sh, ctx, i), |p| p.1);
+        let ground = Ground::new(st, sh, ctx, i);
+        assert_eq!(st.cfg.bar.arrangement(), before, "it is only looked at");
+        let mut drag = Drag::press(before.at(i).unwrap(), from, from.center_point());
+        let mut at = Rect::default();
+        for p in to {
+            let is = matches!(drag.now().map_or(drag.from(), |h| h.at), At::Free(_));
+            let slot = |_| if i == Island::Music { Slot::Top } else { before.behind(i, 1, &[], 0) };
+            let was = drag.clone();
+            let mut h = drag.moved(*p, ground.sizes[is as usize], &ground.around(), slot).unwrap();
+            if matches!(h.at, At::Free(_)) != is {
+                drag = was;
+                h = drag.moved(*p, ground.sizes[!is as usize], &ground.around(), slot).unwrap();
+            }
+            st.cfg.bar.set_arrangement(before.with(i, h.at));
+            at = h.rect;
+        }
+        (at, whole(st, sh, ctx, i))
+    }
+    #[test]
+    fn it_stands_where_it_was_held() {
+        let sh = shared();
+        for i in ALONE.into_iter().chain([Island::Music]) {
+            everywhere(|st, ctx, place| {
+                if place.x > 100.0 || i == Island::Music && st.cfg.bar.edge == Edge::Top {
+                    return;
+                }
+                st.cfg.bar.music_top = true;
+                let size = Ground::new(st, &sh, ctx, i).sizes[1];
+                let to = place.lay(size, free(st, ctx)).center_point();
+                let (held, stands) = carry(st, &sh, ctx, i, &[(ctx.w / 2.0 + 200.0, ctx.h / 2.0), to]);
+                if !st.cfg.bar.places.contains_key(&i) {
+                    // In the middle of the upper edge the music is at home.
+                    assert!(i == Island::Music && place.anchor == Anchor::Top, "{i:?} {place:?}");
+                    return;
+                }
+                // The pill is a little higher, what hangs on an edge reaches it, and no pixel is cut in two.
+                let most = st.cfg.bar.distance + 3.51;
+                assert!((stands.cx() - held.cx()).abs() <= 1.0 && (stands.cy() - held.cy()).abs() <= most, "{i:?} {place:?} {held:?} {stands:?}");
+                // Back at the bar it is one of the row, and nothing of the way is left.
+                let edge = st.cfg.bar.edge;
+                let line = edge.place((ctx.w, ctx.h), Seat { at: edge.turn((ctx.w, ctx.h)).0 / 2.0, off: st.cfg.bar.distance + 20.0, ..Default::default() }).center_point();
+                let home = if i == Island::Music { (ctx.w / 2.0, 23.0) } else { line };
+                let was = st.cfg.bar.arrangement();
+                carry(st, &sh, ctx, i, &[(ctx.w / 2.0 + 200.0, ctx.h / 2.0), home]);
+                assert!(!st.cfg.bar.places.contains_key(&i), "{i:?} {place:?}");
+                assert_eq!(st.cfg.bar.arrangement(), smooth_core::arrange::Arrangement { free: Default::default(), ..was });
+            });
+        }
+    }
+    #[test]
+    fn one_of_the_row_goes_along_it_with_the_hand() {
+        let sh = shared();
+        for (edge, w) in Edge::ALL.iter().flat_map(|e| [1920.0, 1000.0].map(|w| (*e, w))) {
+            let (ctx, mut st) = screen(w, 900.0);
+            st.cfg.bar.edge = edge;
+            let r = islands(&st, &sh, &mut ctx.clone(), None).into_iter().find(|p| p.0 == Island::Status).unwrap().1;
+            assert_eq!(held(&st, ctx, Island::Status, r, r), r);
+            // Pulled out a little it follows, and it never leaves the screen.
+            let (x, y) = edge.inward(20.0);
+            assert_eq!(held(&st, ctx, Island::Status, r, r.offset(x, y)), r.offset(x, y));
+            let far = edge.slide(r, 5000.0);
+            let h = held(&st, ctx, Island::Status, r, far);
+            assert_eq!(edge.seat((ctx.w, ctx.h), h).end(), edge.turn((ctx.w, ctx.h)).0);
         }
     }
 }

@@ -250,9 +250,21 @@ pub struct Shown {
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
-    /// An island that is being dragged: on which screen, and where its middle is. On the others it only changes places.
-    pub held: Option<(isize, Island, f32)>,
+    pub held: Option<Lifted>,
     pub cargo: Option<Cargo>,
+}
+
+/// An island that is being dragged. On the other screens it only changes places.
+#[derive(Clone, Copy, Debug)]
+pub struct Lifted {
+    pub monitor: isize,
+    pub island: Island,
+    /// Where it is held while it is one of the row. By itself it stands where the settings say.
+    pub row: Option<Rect>,
+    /// What has caught it: a line from top to bottom, and one across.
+    pub lines: (Option<f32>, Option<f32>),
+    /// How far it has jumped on its own since it was shown last.
+    pub leap: (f32, f32),
 }
 
 /// The layers of a screen, from the top.
@@ -350,6 +362,10 @@ pub struct Overlay {
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
+    /// The lines that have caught an island which is being dragged.
+    guides: Option<[Frame; 2]>,
+    /// That island. Its glass is made for where it stands once it is let go.
+    lifted: Option<Island>,
     leaving: Vec<(Surface, Option<Carrier>)>,
     /// Drag previews fading out after a drop, and when to remove them.
     fading_drags: Vec<(ContainerVisual, Instant)>,
@@ -458,6 +474,8 @@ impl Overlay {
             tip: None,
             cargo: None,
             target: None,
+            guides: None,
+            lifted: None,
             leaving: vec![],
             fading_drags: vec![],
             shot_flight: None,
@@ -802,13 +820,14 @@ impl Overlay {
                 p.1 = edge.slide(p.1, layout::alone(st, self.ctx, edge.turn((p.1.w, p.1.h)).0));
             }
         }
-        let held = shown.held.filter(|h| h.0 == self.m.id).map(|h| (h.1, h.2));
-        if let Some((i, at)) = held {
-            if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
-                let (len, all) = (edge.turn((p.1.w, p.1.h)).0, edge.turn((self.ctx.w, self.ctx.h)).0);
-                p.1 = edge.slide(p.1, (at - len / 2.0).clamp(0.0, (all - len).max(0.0)));
+        let held = shown.held.filter(|h| h.monitor == self.m.id);
+        let is_held = |i: Island| held.is_some_and(|h| h.island == i);
+        let hold = |places: &mut Vec<(Island, Rect)>| {
+            if let (Some(p), Some(to)) = (places.iter_mut().find(|p| is_held(p.0)), held.and_then(|h| h.row)) {
+                p.1 = layout::held(st, self.ctx, p.0, p.1, to);
             }
-        }
+        };
+        hold(&mut places);
         self.depth = layout::strip(st);
         if self.united(st) {
             let (x, y) = edge.inward(-layout::sink(&bar));
@@ -820,12 +839,19 @@ impl Overlay {
                 }
             }
         }
-        let (apart, their_marks) = layout::all_apart(st, &sh, self.ctx, grown, &self.looks);
+        let (mut apart, their_marks) = layout::all_apart(st, &sh, self.ctx, grown, &self.looks);
+        hold(&mut apart);
         let shared = layout::shared(&places).into_iter().chain(apart.iter().map(|_| [false; 2])).collect::<Vec<_>>();
         places.extend(apart);
         marks.extend(their_marks);
         let mark = |i: Island| marks.iter().find(|m| m.0 == i).map(|m| Shape { rect: px(m.1, self.scale), radius: stand::HIGH / 2.0 * self.scale });
-        let joints: Vec<_> = places.iter().map(|p| (p.0, layout::joint(st, p.0))).collect();
+        // Glass on the pointer stays what it was made for until it is let go, or there would be new one at every line it crosses. Black
+        // cannot be anything else.
+        let made_for = |i: Island| {
+            let (is, black) = (layout::joint(st, i), |j: Joint| matches!(j, Joint::Black(_)));
+            self.joints.iter().find(|j| j.0 == i && is_held(i) && !black(j.1) && !black(is)).map_or(is, |j| j.1)
+        };
+        let joints: Vec<_> = places.iter().map(|p| (p.0, made_for(p.0))).collect();
         let ways: Vec<_> = places.iter().map(|p| (p.0, [st.cfg.bar.edge_of(p.0), falls(&st.cfg.bar, p.0)])).collect();
         // The point of a place that is closest to that edge.
         let foot = |e: Edge, r: Rect| (r.x + r.w * e.anchor().0, r.y + r.h * e.anchor().1);
@@ -855,8 +881,18 @@ impl Overlay {
         let mut shut = false;
         // Glass is made for what an island can become, so one that is told to rest in another way, or in another colour, gets a new
         // one.
-        let (mut old, turned): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bar).into_iter().partition(|b| self.joints.contains(&(b.0, layout::joint(st, b.0))));
+        let (mut old, turned): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bar).into_iter().partition(|b| self.joints.contains(&(b.0, made_for(b.0))));
+        let put = self.lifted.filter(|i| !is_held(*i));
+        let mut put_from = None;
         for (i, s) in turned {
+            if put == Some(i) {
+                // It has just been let go. Nobody is to see that there is another one in its place.
+                put_from = Some(s.rect);
+                if let Some(k) = self.carriers.iter().position(|c| c.0 == i) {
+                    note(self.bars.Children().and_then(|c| c.Remove(&self.carriers.remove(k).1.visual)));
+                }
+                continue;
+            }
             note(part(&mut self.carriers, &mut self.leaving, motion, i, s, None));
         }
         for (((i, r), shared), (_, joint)) in places.iter().zip(shared).zip(&joints) {
@@ -864,12 +900,12 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
-                    let held = held.is_some_and(|h| h.0 == *i);
+                    let held = held.filter(|h| h.island == *i);
                     let opens = s.what.closed() && !what.closed();
                     shut |= !s.what.closed() && what.closed();
                     // Growing swings a little, going back does not.
                     let spring = match panel {
-                        _ if held || unseen => None,
+                        _ if held.is_some() || unseen => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -883,8 +919,11 @@ impl Overlay {
                         let painted = s.update(&cx, &what, *r, dirty, spring);
                         s.glass.sides(shared, spring)?;
                         s.glass.mark(mark(*i), shared, spring, motion.swap())?;
-                        if opens || held {
+                        if opens || held.is_some() {
                             s.glass.lift((0.0, 0.0), motion.feedback())?;
+                            if let Some((x, y)) = held.map(|h| h.leap) {
+                                s.glass.leap((x * self.scale, y * self.scale), motion.follow())?;
+                            }
                             // Panels lie above the other islands.
                             if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
                                 self.bars.Children()?.Remove(&c.visual)?;
@@ -903,8 +942,9 @@ impl Overlay {
                     let style = style_at(&self.style, st, *i);
                     // Over the edge, as when it comes alone, once the others have begun to make room.
                     let slides = *i == Island::Pill && what == What::Island(*i);
+                    let from = put_from.take_if(|_| put == Some(*i));
                     let make = || -> Result<(Surface, Carrier)> {
-                        let s = Surface::new(&cx, &style, size, &what, *r, st.cfg.bar.edge_of(*i).anchor())?;
+                        let s = Surface::new(&cx, &style, size, &what, from.unwrap_or(*r), st.cfg.bar.edge_of(*i).anchor())?;
                         let up = |e: &Edge| if *e == Edge::Top { 1.0 } else { -1.0 };
                         match joint {
                             Joint::Plain => {}
@@ -918,6 +958,9 @@ impl Overlay {
                         Ok((s, c))
                     };
                     let enter = |s: &Surface, c: &Carrier| -> Result<()> {
+                        if from.is_some() {
+                            return s.glass.show();
+                        }
                         if first || slides || !self.shows(*i) {
                             c.stow()?;
                             s.glass.show()?;
@@ -932,8 +975,11 @@ impl Overlay {
                         s.glass.pop_in((from.0 * self.scale, from.1 * self.scale), motion.popover())
                     };
                     match make() {
-                        Ok((s, c)) => {
+                        Ok((mut s, c)) => {
                             note(enter(&s, &c));
+                            if from.is_some() {
+                                note(s.update(&cx, &what, *r, 0, motion.panel()));
+                            }
                             self.carriers.push((*i, c));
                             self.bar.push((*i, s));
                         }
@@ -949,9 +995,10 @@ impl Overlay {
             let over = (i == Island::Pill).then(|| self.away(st, i, s.rect, 0.0, 0.72));
             note(part(&mut self.carriers, &mut self.leaving, motion, i, s, over));
         }
-        (self.joints, self.ways) = (joints, ways);
+        (self.joints, self.ways, self.lifted) = (joints, ways, held.map(|h| h.island));
 
-        self.unite(st, motion, held.map(|h| h.0))?;
+        self.guide(st, motion, held.map(|h| h.lines).unwrap_or_default())?;
+        self.unite(st, motion, self.lifted)?;
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {
@@ -1086,6 +1133,38 @@ impl Overlay {
         }
         self.mask(st);
         failed
+    }
+
+    /// Show which lines of the screen or of another island have caught the one on the pointer.
+    fn guide(&mut self, st: &State, motion: Motion, lines: (Option<f32>, Option<f32>)) -> Result<()> {
+        if lines == (None, None) && self.guides.is_none() {
+            return Ok(());
+        }
+        let (w, h) = self.whole_screen();
+        if self.guides.is_none() {
+            let f = [0, 1].map(|_| Frame::new(&self.gfx, (w, h), 0.0, st.pal.accent));
+            let f = match f {
+                [Ok(a), Ok(b)] => [a, b],
+                [a, b] => return a.and(b).map(|_| ()),
+            };
+            for f in &f {
+                self.bars.Children()?.InsertAtBottom(&f.visual)?;
+            }
+            self.guides = Some(f);
+        }
+        let (thick, time) = (self.scale.round().max(1.0), motion.popover().mul_f32(0.6));
+        let on = |at: f32, all: f32| (at * self.scale - thick / 2.0).round().clamp(0.0, all - thick);
+        let places = [lines.0.map(|x| rect(on(x, w), 0.0, thick, h)), lines.1.map(|y| rect(0.0, on(y, h), w, thick))];
+        for (f, r) in self.guides.iter().flatten().zip(places) {
+            match r {
+                Some(r) => {
+                    f.color(&self.gfx, st.pal.accent)?;
+                    f.go(r, 0.0, None, time)?;
+                }
+                None => f.hide(time)?,
+            }
+        }
+        Ok(())
     }
 
     /// Take the settings along with the pointer, without a spring. Returns how far from the middle they are now.
@@ -1759,6 +1838,7 @@ impl Overlay {
             || !self.fading_drags.is_empty()
             || self.shot_flight.is_some()
             || self.held.is_some()
+            || self.lifted.is_some()
             || self.target.iter().flatten().any(|f| f.at().is_some());
         let furthest = self.bar.iter().map(|b| self.seat(b.1.rect).far()).fold(self.depth, f32::max);
         let rest = (!open).then(|| ((furthest + REACH) * self.scale).ceil() as i32);
