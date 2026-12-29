@@ -280,6 +280,11 @@ fn tells(cfg: &Config, i: Island, quiet: bool) -> Option<Duration> {
     (cfg.bar.hides(i) && !quiet).then_some(Duration::from_secs(secs))
 }
 
+/// Has something just begun? `was` remembers it for the next time, its end too.
+fn begins(was: &mut bool, now: bool) -> bool {
+    !std::mem::replace(was, now) && now
+}
+
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
@@ -560,7 +565,7 @@ impl App {
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || Island::ALL.iter().any(|i| measured(i) && self.seen(*i));
         // What comes out of a curve is looked at now, and its numbers are from when it was last out.
-        let late = stats && !std::mem::replace(&mut self.measuring, stats) && Island::ALL.iter().any(|i| measured(i) && self.seen(*i) && self.st.cfg.bar.hides(*i));
+        let late = begins(&mut self.measuring, stats) && Island::ALL.iter().any(|i| measured(i) && self.seen(*i) && self.st.cfg.bar.hides(*i));
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -2666,6 +2671,11 @@ mod tests {
         }
         c.bar.rest.insert(Island::Music, Rest::Full);
         assert_eq!(tells(&c, Island::Music, false), None);
+    }
+    #[test]
+    fn what_ended_can_begin_again() {
+        let mut was = false;
+        assert_eq!([false, true, true, false, false, true].map(|now| begins(&mut was, now)), [false, true, false, false, false, true]);
     }
     #[test]
     fn power_source_changed_tracks_ac_saver_and_presence() {
