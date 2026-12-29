@@ -7,9 +7,10 @@ pub mod notch;
 pub mod painter;
 pub mod parts;
 pub mod play;
+mod seam;
 pub mod thumbs;
 
 pub use gfx::{Gfx, Layer};
-pub use glass::{Backdrop, Glass, GlassStyle, Shape};
+pub use glass::{Backdrop, Glass, GlassStyle, Shape, Sides};
 pub use painter::{Align, Bitmap, Painter, TextStyle};
 pub use thumbs::Thumbs;

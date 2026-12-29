@@ -566,7 +566,7 @@ impl Overlay {
                     let s = Surface::new(&cx, &self.style, size, &what, *r, foot(st.cfg.bar.edge_of(*i)))?;
                     let (joined, top) = (self.joined.contains(i), st.cfg.bar.edge_of(*i) == Edge::Top);
                     if joined {
-                        s.glass.join(if top { 1.0 } else { -1.0 }, self.scale, &self.style)?;
+                        s.glass.join_black(if top { 1.0 } else { -1.0 }, self.scale, &self.style)?;
                     }
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;

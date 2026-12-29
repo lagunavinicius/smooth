@@ -5,6 +5,7 @@
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use crate::notch;
+use crate::seam::Seam;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -97,14 +98,31 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// What is beside a piece of glass, on its left and on its right. Lengths are physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sides {
+    /// The next one goes on right there, as if the two were one: no corners, no end, no line between them.
+    pub shared: [bool; 2],
+    /// How wide the soft end may be at the most, and how large both may be.
+    pub room: [f32; 2],
+    pub most: f32,
+}
+impl Sides {
+    pub const FREE: Sides = Sides { shared: [false; 2], room: [f32::MAX; 2], most: f32::MAX };
+    /// The same in pixels, `k` of them to a unit.
+    pub fn times(self, k: f32) -> Sides {
+        Sides { room: self.room.map(|r| r * k), most: self.most * k, ..self }
+    }
+}
+
 pub struct Glass {
-    gfx: Rc<Gfx>,
+    pub(crate) gfx: Rc<Gfx>,
     pub root: ContainerVisual,
-    props: CompositionPropertySet,
-    backdrop: SpriteVisual,
-    tint: SpriteVisual,
-    shadow: SpriteVisual,
-    rim: ShapeVisual,
+    pub(crate) props: CompositionPropertySet,
+    pub(crate) backdrop: SpriteVisual,
+    pub(crate) tint: SpriteVisual,
+    pub(crate) shadow: SpriteVisual,
+    pub(crate) rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
@@ -115,10 +133,16 @@ pub struct Glass {
     pressed: Cell<bool>,
     lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
+    /// Its outline, and the line along it.
+    outline: CompositionRoundedRectangleGeometry,
+    pub(crate) line: CompositionRoundedRectangleGeometry,
     /// 1 if its upper edge is the edge of the screen, -1 if it is the lower one, else 0. It does not leave that edge.
     joined: Cell<f32>,
-    /// The soft ends of what hangs there.
+    unit: Cell<f32>,
+    /// The soft ends of what hangs there and is black.
     ends: RefCell<Vec<SpriteVisual>>,
+    /// What is known about its sides, once anybody has said something about them.
+    seam: RefCell<Option<Seam>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
@@ -191,6 +215,8 @@ impl Glass {
             rim,
             content,
             above,
+            outline: geo,
+            line,
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
@@ -198,7 +224,9 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             joined: Cell::new(0.0),
+            unit: Cell::new(1.0),
             ends: RefCell::new(vec![]),
+            seam: RefCell::new(None),
             frost: RefCell::new(None),
         })
     }
@@ -277,10 +305,10 @@ impl Glass {
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
-        if self.joined.get() == 0.0 {
-            Ok(())
-        } else {
-            self.blacken(s)
+        match &*self.seam.borrow() {
+            Some(seam) => self.sew(seam, s, p),
+            None if self.joined.get() != 0.0 => self.blacken(s),
+            None => Ok(()),
         }
     }
 
@@ -304,12 +332,27 @@ impl Glass {
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
     }
 
-    /// From now on it is a part of the frame of the screen (see `notch`) and hangs on the upper edge, or on the lower one
-    /// with `up` -1. `k`: pixels to a unit of the interface.
-    pub fn join(&self, up: f32, k: f32, s: &GlassStyle) -> Result<()> {
+    /// From now on it hangs on the upper edge of the screen, or on the lower one with `up` -1, with soft ends there. `k`:
+    /// pixels to a unit of the interface.
+    fn hang(&self, up: f32, k: f32) -> Result<()> {
         self.joined.set(up);
+        self.unit.set(k);
         self.props.InsertScalar(h!("k"), k)?;
-        self.props.InsertScalar(h!("up"), up)?;
+        self.props.InsertScalar(h!("up"), up)
+    }
+    /// It can shrink to a mark at the edge of the screen, and stays glass. It hangs there, or floats near it with `up` 0.
+    pub fn join(&self, up: f32, k: f32, s: &GlassStyle, p: &Palette) -> Result<()> {
+        self.hang(up, k)?;
+        let mut seam = Seam::new(self)?;
+        if up != 0.0 {
+            seam.cut(self)?;
+        }
+        self.seam.replace(Some(seam));
+        self.style(s, p)
+    }
+    /// It hangs there as a part of the frame of the screen (see `notch`).
+    pub fn join_black(&self, up: f32, k: f32, s: &GlassStyle) -> Result<()> {
+        self.hang(up, k)?;
         let (w, h) = notch::end_expr();
         let edge = "g.py - g.h * g.ay + g.h * Max(-g.up, 0)";
         // The same pictures for all corners, turned over for the other sides. A pixel of it lies under the body, so that no
@@ -337,6 +380,74 @@ impl Glass {
         self.tint.SetIsVisible(false)?;
         self.rim.SetIsVisible(false)?;
         self.shadow.SetIsVisible(false)
+    }
+    /// What is beside glass that `join` was told about, with a spring like that of `move_to`, after which this is called.
+    pub fn sides(&self, sides: Sides, spring: Option<Spring>) -> Result<()> {
+        match &*self.seam.borrow() {
+            Some(seam) => seam.go(self, sides, spring),
+            // What is black is one with everything there.
+            None => Ok(()),
+        }
+    }
+    /// Everything that has to know the sides.
+    fn sew(&self, seam: &Seam, s: &GlassStyle, p: &Palette) -> Result<()> {
+        let up = self.joined.get();
+        let expr = |e: String| seam.expr(self, &e);
+        // On a side that it shares the outline goes on, and is cut off there.
+        let (l, r) = ("Clamp(j.sl, 0, 1)", "Clamp(j.sr, 0, 1)");
+        let corner = format!("(g.r + {})", notch::soft_expr());
+        let grown = format!("({corner} * ({l} + {r}))");
+        if up == 0.0 {
+            self.outline.StartAnimation(h!("Offset"), &expr(format!("Vector2(g.px - g.w * g.ax - {corner} * {l}, g.py - g.h * g.ay)"))?)?;
+            self.outline.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {grown}, g.h)"))?)?;
+        } else {
+            // The glass reaches to the tips of its ends.
+            let (from, size) = ("Vector3(g.px - g.w * g.ax - j.wl, g.py - g.h * g.ay, 0)", "Vector2(g.w + j.wl + j.wr, g.h)");
+            if !matches!(s.backdrop, Backdrop::Wallpaper(_)) {
+                self.backdrop.StartAnimation(h!("Offset"), &expr(from.into())?)?;
+                self.backdrop.StartAnimation(h!("Size"), &expr(size.into())?)?;
+            }
+            self.tint.StartAnimation(h!("Offset"), &expr(from.into())?)?;
+            self.tint.StartAnimation(h!("Size"), &expr(size.into())?)?;
+        }
+        // As a mark it is solid, and has a line that can be seen.
+        let c = &self.gfx.compositor;
+        let (fill, line) = p.mark();
+        seam.fill.SetBrush(&c.CreateColorBrushWithColor(ui_color(fill))?)?;
+        let ink = |usual: Color| -> Result<ExpressionAnimation> {
+            let x = expr("ColorLerp(usual, mark, j.low)".into())?;
+            x.SetColorParameter(h!("usual"), ui_color(usual))?;
+            x.SetColorParameter(h!("mark"), ui_color(line))?;
+            Ok(x)
+        };
+        let shape = |v: &ShapeVisual| -> Result<CompositionSpriteShape> { v.Shapes()?.GetAt(0)?.cast() };
+        let along = shape(&self.rim)?;
+        let stops = along.StrokeBrush()?.cast::<CompositionLinearGradientBrush>()?.ColorStops()?;
+        for (i, col) in [p.rim, p.rim.alpha(p.rim.a * 0.3)].into_iter().enumerate() {
+            stops.GetAt(i as u32)?.StartAnimation(h!("Color"), &ink(col)?)?;
+        }
+        let round = c.CreateColorBrush()?;
+        round.StartAnimation(h!("Color"), &ink(p.rim)?)?;
+        seam.rims.iter().try_for_each(|v| shape(v)?.SetStrokeBrush(&round))?;
+        for v in seam.rims.iter().chain([&self.rim]) {
+            shape(v)?.StartAnimation(h!("StrokeThickness"), &expr("j.line".into())?)?;
+        }
+        self.line.StartAnimation(h!("Offset"), &expr(format!("Vector2(g.px - g.w * g.ax - {corner} * {l} + j.line / 2, g.py - g.h * g.ay - Max(g.up, 0) * g.r + j.line / 2)"))?)?;
+        self.line.StartAnimation(h!("Size"), &expr(format!("Vector2(Max(g.w + {grown} - j.line, 0), Max(g.h + Abs(g.up) * g.r - j.line, 0))"))?)?;
+        // The shadow is that of all of it.
+        let (o, down) = (s.shadow_reach, (s.shadow_reach * 0.18).round());
+        self.shadow.StartAnimation(h!("Offset"), &expr(format!("Vector3(g.px - g.w * g.ax - {o} - {o} * {l}, g.py - g.h * g.ay - Max(g.up, 0) * g.r - {o} + {down}, 0)"))?)?;
+        self.shadow.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {o} * (2 + {l} + {r}), g.h + Abs(g.up) * g.r + {o} * 2)"))?)?;
+        // A mark lies on the ground, and what still belongs together throws none on each other.
+        self.shadow.StartAnimation(h!("Opacity"), &expr(format!("(1 - j.low) * (1 - Max({l}, {r}))"))?)?;
+        seam.close(self, o, matches!(s.backdrop, Backdrop::Wallpaper(_)))
+    }
+    /// The edge it hangs on, as in `join`, and how many pixels a unit has there.
+    pub(crate) fn up(&self) -> f32 {
+        self.joined.get()
+    }
+    pub(crate) fn unit(&self) -> f32 {
+        self.unit.get()
     }
     /// Change the resting point without moving anything.
     pub fn set_anchor(&self, ax: f32, ay: f32) -> Result<()> {
@@ -373,6 +484,9 @@ impl Glass {
                 let to = a.target();
                 drive(&self.gfx.compositor, &self.props, name, a, to, None, now)?;
             }
+        }
+        if let Some(seam) = &*self.seam.borrow() {
+            seam.settle(self, now)?;
         }
         Ok(())
     }
