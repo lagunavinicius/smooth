@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download the original</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -107,7 +107,6 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>X</kbd> or right-click Start | the tools of Windows: Terminal, Task Manager, power and more |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
-| <kbd>Win</kbd>+<kbd>X</kbd>, or a right click on Start | the tools of Windows, a terminal, and shutting down |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | volume of each app, and where the sound goes |
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings, or behind the arrow of the tray icons. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
@@ -169,8 +168,8 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
-an ARM processor. It is one file:
+This version is built from its source and has no file to download. Get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, and
+run `cargo build --release`; the program is then in `target\release`. It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -180,22 +179,16 @@ smooth.exe --install    copies it to your programs, with a shortcut
 
 The last one is also a button under *Settings → General* while Smooth is not installed.
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
-Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
+The file is not signed, so Windows may warn about it the first time.
 
-**If Microsoft Defender calls it a trojan**, first check that your file is the published one. In PowerShell, this should print the sum
-that the [release page](https://github.com/fursonek/smooth/releases) shows next to the file:
+**If Microsoft Defender calls it a trojan**, it can be a false alarm: names that end in `!ml` come from machine learning and not from a known virus.
+If you built the file yourself, nobody has published a sum to compare it with, and a new build has another one each time. Look at where the source came from, and
+send the file to Microsoft as a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with the name Defender gave. Please leave
+Defender switched on.
 
-```
-(Get-FileHash .\smooth.exe -Algorithm SHA256).Hash
-```
-
-If it differs, do not run the file. If it is the same, you have the published file, and Microsoft can look at it again: send it as
-a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with the name Defender gave. Names that end in `!ml` come from
-machine learning and not from a known virus, but only Microsoft can take the detection back. Please leave Defender switched on.
-
-From 0.6.0 on, each release also carries a proof that GitHub built it from this source:
-`gh attestation verify smooth.exe -R fursonek/smooth`.
+The [original program](https://github.com/fursonek/smooth/releases) has files to download, for PCs with an ARM processor as well. The sum its release
+page shows, and the proof that GitHub built it (`gh attestation verify smooth.exe -R fursonek/smooth`, from 0.6.0 on), are about those files and say nothing
+about one of this version.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
@@ -203,13 +196,12 @@ From 0.6.0 on, each release also carries a proof that GitHub built it from this 
 
 Needs Windows 11, on x64 or ARM64. So far it has run on one build of Windows, 26300.
 
-**Updates** are off in this version, which is built from its source. In the original they come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Updates** are off in this version: it does not look for new ones, and it neither downloads nor installs anything. Those of the original program would take
+its place. A new version is a new build.
 
 ## What it costs
 
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+Release build of the original program, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
 
 | | |
 |---|---|
@@ -225,13 +217,11 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 ## Privacy
 
-There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
-day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
-else talks to the network only once you switch it on:
+There is no telemetry and no account. In this version nothing talks to the network until you switch it on; the look for new versions of the original
+program is off for good.
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
 | Weather, and the air if you ask for it | what you type to find your town, then its coordinates (or those of where you are, to about a kilometre, if you choose that), to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Lyrics | title, artist and length of each song that plays, to [LRCLIB](https://lrclib.net) |
