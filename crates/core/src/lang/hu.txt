@@ -696,6 +696,7 @@ Takes the place of what is set now = A mostani beállítások helyére kerül
 Load… = Betöltés…
 The settings are saved = A beállítások elmentve
 The settings are loaded = A beállítások betöltve
+Without what lies on other computers = A más számítógépeken lévő dolgok nélkül
 This file does not hold settings of Smooth = Ebben a fájlban nincsenek Smooth-beállítások
 Version = Verzió
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = Szabad szoftver GPL 3.0 licenc alatt. Független projekt, nem kapcsolódik a Microsofthoz.

@@ -1876,12 +1876,9 @@ impl App {
             Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Loaded(None) => self.say(tr("That did not work"), tr("This file does not hold settings of Smooth")),
             Msg::Loaded(Some(new)) => {
-                // Which programs start is not for a file to say that may come from somebody else.
-                self.set(|c| {
-                    let general = smooth_core::config::General { welcomed: c.general.welcomed, ..new.general.clone() };
-                    *c = Config { general, tools: std::mem::take(&mut c.tools), ..*new };
-                });
-                self.say(tr("The settings are loaded"), "");
+                let (new, left) = new.taken(&self.st.cfg);
+                self.set(|c| *c = new);
+                self.say(tr("The settings are loaded"), if left { tr("Without what lies on other computers") } else { "" });
             }
             Msg::Picked(p) => self.picked(p),
         }

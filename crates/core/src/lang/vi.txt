@@ -699,6 +699,7 @@ Takes the place of what is set now = Thay thế những gì đang được đặ
 Load… = Tải…
 The settings are saved = Đã lưu cài đặt
 The settings are loaded = Đã tải cài đặt
+Without what lies on other computers = Trừ những gì nằm trên máy tính khác
 This file does not hold settings of Smooth = Tệp này không chứa cài đặt của Smooth
 Version = Phiên bản
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = Phần mềm tự do theo giấy phép GPL 3.0. Dự án độc lập, không liên quan đến Microsoft.

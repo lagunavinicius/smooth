@@ -694,6 +694,7 @@ Takes the place of what is set now = Ersetzt, was jetzt eingestellt ist
 Load… = Laden…
 The settings are saved = Die Einstellungen sind gespeichert
 The settings are loaded = Die Einstellungen sind geladen
+Without what lies on other computers = Ohne das, was auf anderen Computern liegt
 This file does not hold settings of Smooth = In dieser Datei stehen keine Einstellungen von Smooth
 Version = Version
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = Freie Software unter GPL 3.0. Ein unabhängiges Projekt, nicht verbunden mit Microsoft.

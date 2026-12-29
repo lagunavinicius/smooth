@@ -697,6 +697,7 @@ Takes the place of what is set now = 現在の設定と置き換わります
 Load… = 読み込む…
 The settings are saved = 設定を保存しました
 The settings are loaded = 設定を読み込みました
+Without what lies on other computers = ほかのコンピューターにあるものは除きました
 This file does not hold settings of Smooth = このファイルに Smooth の設定はありません
 Version = バージョン
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = GPL 3.0ライセンスのフリーソフトウェアです。Microsoftとは関係のない独立したプロジェクトです。

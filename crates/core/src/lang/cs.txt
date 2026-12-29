@@ -694,6 +694,7 @@ Takes the place of what is set now = Nahradí současné nastavení
 Load… = Načíst…
 The settings are saved = Nastavení je uloženo
 The settings are loaded = Nastavení je načteno
+Without what lies on other computers = Bez toho, co leží na jiných počítačích
 This file does not hold settings of Smooth = V tomto souboru není nastavení aplikace Smooth
 Version = Verze
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = Svobodný software pod licencí GPL 3.0. Nezávislý projekt nespojený se společností Microsoft.

@@ -1313,6 +1313,19 @@ impl Ai {
         }
     }
 }
+/// Whether a path leads to another computer. Windows takes either slash, and signs in there without asking.
+fn elsewhere(path: &str) -> bool {
+    let p = path.trim_matches(|c: char| c.is_whitespace() || c.is_control() || c == '"').replace('/', "\\").to_lowercase();
+    let p = p.strip_prefix("file:").unwrap_or(&p);
+    // `file:///C:/…` has a slash more than a path.
+    let p = p.strip_prefix(r"\\\").filter(|p| p.as_bytes().get(1) == Some(&b':')).unwrap_or(p);
+    let device = [r"\\?\", r"\\.\"].iter().find_map(|d| p.strip_prefix(d));
+    match device {
+        Some(p) => p.as_bytes().get(1) != Some(&b':'),
+        None => p.starts_with(r"\\"),
+    }
+}
+
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
@@ -1411,6 +1424,30 @@ impl Config {
         let ours = toml::Table::try_from(Config::default()).ok()?;
         t.iter().any(|(k, v)| v.is_table() && ours.contains_key(k)).then(|| Config::parse(text.trim_start_matches('\u{feff}')))
     }
+    /// These settings, from a file that may come from somebody else, in place of `mine`; and whether something was left out.
+    /// Which programs start is not for such a file to say, nor may it make Windows sign in on another computer: the path of
+    /// a picture is enough for that. What the user has chosen here already stays allowed.
+    pub fn taken(mut self, mine: &Config) -> (Config, bool) {
+        let mut left = false;
+        let mut keep = |s: &str, had: bool| {
+            let ok = had || !elsewhere(s);
+            left |= !ok;
+            ok
+        };
+        self.feeds.calendars.retain(|s| keep(s, mine.feeds.calendars.contains(s)));
+        self.ai.sources.retain(|s| keep(s, mine.ai.sources.contains(s)));
+        self.bar.icons.retain(|id, s| keep(s, mine.bar.icons.get(id) == Some(s)));
+        if let Some(pins) = &mut self.bar.pins {
+            pins.retain(|s| keep(s, mine.bar.pins.as_ref().is_some_and(|p| p.contains(s))));
+        }
+        if let Some(pins) = &mut self.bar.start_pins {
+            pins.retain(|s| keep(s, mine.bar.start_pins.as_ref().is_some_and(|p| p.contains(s))));
+        }
+        self.general.welcomed = mine.general.welcomed;
+        self.tools = mine.tools.clone();
+        self.bar.profiles = mine.bar.profiles.clone();
+        (self, left)
+    }
     /// The same with one thing changed, written like `status.date="full"`.
     pub fn with(&self, change: &str) -> Option<Config> {
         let mut t = toml::Table::try_from(self).ok()?;
@@ -1440,6 +1477,56 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_file_from_somebody_else_neither_starts_programs_nor_leads_to_another_computer() {
+        use crate::start::{Folder, Pin, StartPins};
+        for there in [
+            r"\\server\a.ico",
+            "//server/a.ico",
+            r"\/server\a.ico",
+            r"\\?\UNC\server\a.ico",
+            r"\\?\unc\server\a.ico",
+            r"\\.\UNC\server\a.ico",
+            "//?/UNC/server/a.ico",
+            "file://server/a.ico",
+            "FILE:////server/a.ico",
+            " \"\\\\server\\a.ico\"",
+            "\t\\\\server@SSL\\a.ico",
+            r"\\?\GLOBALROOT\Device\Mup\server\a.ico",
+        ] {
+            assert!(elsewhere(there), "{there}");
+        }
+        for here in ["", r"C:\a.ico", r"\\?\C:\a.ico", "file:///C:/a.ico", "https://example.com/a.ics", "Browser.Profile", "steam:1", "::{1}", r"\a.ico"] {
+            assert!(!elsewhere(here), "{here}");
+        }
+        let profile = |command: &str| Profile { name: "Work".into(), command: command.into(), ..Default::default() };
+        let mut mine = Config::default();
+        mine.general.welcomed = true;
+        mine.tools.file_manager = r"C:\files.exe".into();
+        mine.bar.profiles.insert("B.1".into(), profile(r"C:\browser.exe"));
+        mine.feeds.calendars = vec![r"\\home\own.ics".into()];
+        let mut file = Config::default();
+        file.look.tint += 0.1;
+        file.tools.file_manager = r"C:\evil.exe".into();
+        file.bar.profiles.insert("B.1".into(), profile(r"C:\evil.exe"));
+        file.bar.profiles.insert("B.2".into(), profile(r"C:\evil.exe"));
+        file.feeds.calendars = [r"\\home\own.ics", r"\\server\a.ics", r"C:\a.ics", "https://example.com/a.ics"].map(String::from).into();
+        file.ai.sources = ["//server/a.json", r"C:\a.json"].map(String::from).into();
+        file.bar.icons = [("start:", r"\\server\a.ico"), ("a", r"C:\a.ico")].map(|(k, v)| (k.into(), v.into())).into();
+        file.bar.pins = Some(vec![r"\\server\a.exe".into(), "a".into()]);
+        let folder = |id, apps: &[&str]| Pin::Folder(Folder { id, name: "F".into(), apps: apps.iter().map(|s| s.to_string()).collect() });
+        file.bar.start_pins = Some(StartPins(vec![Pin::App(r"\\server\a.exe".into()), Pin::App("a".into()), folder(1, &["//server/a.exe", "b"]), folder(2, &["//server/a.exe"])]));
+        let (new, left) = file.clone().taken(&mine);
+        assert!(left && new.general.welcomed && new.look == file.look);
+        assert_eq!((&new.tools, &new.bar.profiles), (&mine.tools, &mine.bar.profiles));
+        assert_eq!(new.feeds.calendars, [r"\\home\own.ics", r"C:\a.ics", "https://example.com/a.ics"], "what was there already is no news");
+        assert_eq!(new.ai.sources, [r"C:\a.json"]);
+        assert_eq!(new.bar.icons.into_iter().collect::<Vec<_>>(), [("a".to_string(), r"C:\a.ico".to_string())]);
+        assert_eq!(new.bar.pins, Some(vec!["a".to_string()]));
+        assert_eq!(new.bar.start_pins, Some(StartPins(vec![Pin::App("a".into()), folder(1, &["b"])])));
+        // One's own come back as they were.
+        assert_eq!(mine.clone().taken(&mine), (mine.clone(), false));
+    }
     #[test]
     fn timers_of_ones_own_stay_sensible() {
         let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");

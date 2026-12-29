@@ -699,6 +699,7 @@ Takes the place of what is set now = Şimdiki ayarların yerini alır
 Load… = Yükle…
 The settings are saved = Ayarlar kaydedildi
 The settings are loaded = Ayarlar yüklendi
+Without what lies on other computers = Başka bilgisayarlarda olanlar dışında
 This file does not hold settings of Smooth = Bu dosyada Smooth ayarları yok
 Version = Sürüm
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = GPL 3.0 lisanslı özgür yazılım. Microsoft ile bağlantısı olmayan bağımsız bir projedir.

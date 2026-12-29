@@ -64,6 +64,19 @@ pub struct Drag {
     pub target: Target,
 }
 
+impl StartPins {
+    /// Drops the apps that do not fit, and the folders nothing is left in.
+    pub fn retain(&mut self, mut fits: impl FnMut(&str) -> bool) {
+        self.0.retain_mut(|p| match p {
+            Pin::App(id) => fits(id),
+            Pin::Folder(f) => {
+                f.apps.retain(|id| fits(id));
+                !f.apps.is_empty()
+            }
+        });
+    }
+}
+
 impl Drag {
     pub fn new(pins: &StartPins, folder: Option<u32>, pin: &Tile) -> Option<Self> {
         let tiles = pins.tiles(folder)?;

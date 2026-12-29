@@ -695,6 +695,7 @@ Takes the place of what is set now = Заменят то, что настрое�
 Load… = Загрузить…
 The settings are saved = Настройки сохранены
 The settings are loaded = Настройки загружены
+Without what lies on other computers = Кроме того, что лежит на других компьютерах
 This file does not hold settings of Smooth = В этом файле нет настроек Smooth
 Version = Версия
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = Свободное ПО под лицензией GPL 3.0. Независимый проект, не связанный с Microsoft

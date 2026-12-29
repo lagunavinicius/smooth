@@ -697,6 +697,7 @@ Takes the place of what is set now = 将替换当前的设置
 Load… = 读取…
 The settings are saved = 设置已保存
 The settings are loaded = 设置已读取
+Without what lies on other computers = 其他电脑上的内容除外
 This file does not hold settings of Smooth = 此文件不包含 Smooth 的设置
 Version = 版本
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = Smooth 是采用 GPL 3.0 许可证的自由软件，属独立项目，与微软无关。

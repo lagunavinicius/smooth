@@ -174,7 +174,7 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
-*Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
+*Settings → Privacy* writes the settings into a file for another PC, and reads them from one. Programs a file names, and paths on other computers, are left out.
 
 Needs Windows 11, on x64 or ARM64. So far it has run on one build of Windows, 26300.
 

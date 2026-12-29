@@ -696,6 +696,7 @@ Takes the place of what is set now = 지금 설정을 대신합니다
 Load… = 불러오기…
 The settings are saved = 설정을 저장했습니다
 The settings are loaded = 설정을 불러왔습니다
+Without what lies on other computers = 다른 컴퓨터에 있는 항목은 제외했습니다
 This file does not hold settings of Smooth = 이 파일에는 Smooth 설정이 없습니다
 Version = 버전
 Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft. = GPL 3.0 라이선스에 따른 자유 소프트웨어입니다. Microsoft와 관계없는 독립 프로젝트입니다.
