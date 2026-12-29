@@ -2,7 +2,7 @@
 //! right-click, so the two cannot offer different things.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::config::{AppsOn, Bar, Config, DiskShows, Edge, Island, MusicColor};
+use smooth_core::config::{AppsOn, Bar, Config, DiskShows, Edge, Island, MusicColor, Zone};
 use smooth_core::i18n::tr;
 use smooth_core::stand::{has_summary, Rest};
 use smooth_core::tasks::Aside;
@@ -131,7 +131,7 @@ fn left_out(st: &State) -> Vec<Row> {
 /// Whether an island is there. The pill, the apps and the clock always are.
 pub fn there(bar: &Bar, i: Island) -> Option<Row> {
     let on = bar.has(i);
-    let act = set(move |c| c.bar.put(i, !on));
+    let act = set(move |c| c.bar.show(i, !on));
     match i {
         _ if i.fixed() => None,
         // No switch brings it to the edge where the bar is.
@@ -145,6 +145,11 @@ pub fn there(bar: &Bar, i: Island) -> Option<Row> {
 pub fn rows(st: &State, i: Island) -> Vec<Row> {
     let bar = &st.cfg.bar;
     let mut v: Vec<Row> = there(bar, i).into_iter().collect();
+    if let Some(now) = bar.zone(i) {
+        let items = [(tr("Left"), Zone::Left), (tr("Middle"), Zone::Middle), (tr("Right"), Zone::Right)];
+        let items = items.map(|(label, z)| (label, now == z, set(move |c| c.bar.put(i, Some(z)))));
+        v.push(Row::Pick { part: Part::Place, sub: "", items: items.into() });
+    }
     if bar.has(i) {
         let items = rests(i).into_iter().map(|(how, label)| {
             let act = set(move |c| {
@@ -217,6 +222,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
 /// What a choice that opens by itself is called.
 pub fn part_name(p: Part) -> &'static str {
     match p {
+        Part::Place => tr("Place on the screen"),
         Part::Rest => tr("When not in use"),
         Part::Colour => tr("Colour"),
         Part::Disk => tr("On the disk island"),
@@ -238,7 +244,7 @@ pub mod tests {
             let mut st = fresh();
             let bar = &mut st.cfg.bar;
             (bar.edge, bar.all_screens, bar.hidden_apps) = (edge, true, vec!["a".into(), "b".into()]);
-            Island::ALL.iter().for_each(|i| bar.put(*i, on));
+            Island::ALL.iter().for_each(|i| bar.show(*i, on));
             // One of them is open, one is not, and one was never chosen.
             bar.always_show = vec!["c".into(), "d".into()];
             st.left_out = vec![("d".into(), Aside::Asked), ("e".into(), Aside::ClickThrough)];
@@ -314,7 +320,7 @@ pub mod tests {
         let made = after(&st.cfg, acts(&all).into_iter());
         assert!(made.iter().any(|c| c.home.new_songs != st.cfg.home.new_songs));
         type Get = fn(&Bar) -> String;
-        let old: [(&str, Get); 13] = [
+        let old: [(&str, Get); 14] = [
             ("colour of the music", |b| format!("{:?}", b.music_color)),
             ("music at the top", |b| format!("{}", b.music_top)),
             ("lyrics", |b| format!("{}", b.lyrics)),
@@ -327,7 +333,8 @@ pub mod tests {
             ("windows shown whole", |b| format!("{}", b.peek)),
             ("windows left out", |b| format!("{:?}", b.always_show)),
             ("rest", |b| format!("{:?}", b.rest)),
-            ("islands", |b| format!("{:?}", b.order)),
+            ("islands", |b| format!("{:?}", b.listed())),
+            ("rows", |b| format!("{:?}{:?}{:?}", b.left, b.order, b.right)),
         ];
         for (name, get) in old {
             assert!(made.iter().any(|c| get(&c.bar) != get(&st.cfg.bar)), "{name}");

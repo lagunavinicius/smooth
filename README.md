@@ -16,9 +16,9 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
-previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
-screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
+activity, screen time, wallpaper. Drag islands and apps to reorder them, within the middle of the bar or to one of its
+ends. Icons grow under the pointer, windows show live previews that can be dragged to where the window should go, a
+program that wants you turns amber. It appears on every screen, at the bottom or at the top. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 

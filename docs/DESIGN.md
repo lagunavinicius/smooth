@@ -243,8 +243,8 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
-  if the rest of the bar follows.
+- A pill that comes out alone takes the middle of the screen itself, or the end of the bar it is at, and slides to its place in the row if the
+  rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away. At the top, the thread ends before the buttons of a window in the right corner.
@@ -273,7 +273,7 @@ a *detail*, which is only a mark at the edge. One for which nothing is chosen co
 - `Bar::joins` says what hangs on the edge. `layout::joint` is the glass that is needed, for all that an island can become, so it gets another one only
   when it is told to rest in another way.
 - The row is laid out as if nothing were out. A detail keeps the place of its island, so nothing moves when that comes out; for a
-  summary the others make room (`widen`).
+  summary the others make room (`widen`): in the middle to both sides, at the ends towards the middle, and another row only when it is touched.
 - Neighbouring details share one mark and come out together, since nobody could tell which part of it is whose. Each has a slice of it
   (`stand::slices`), side by side in whole units: glass on glass would show. Each keeps its name for a screen reader too. While they are out, the gaps
   between them and the place of the mark still belong to them, or they would go back under the pointer. With one of them out for news, the others share
@@ -295,7 +295,7 @@ What can be chosen for an island is written down once, as rows (`island::rows` i
 (`Page::Island`) and the menu of a right-click (`Menu::Island`) are both made from them, so a new choice is added there and nowhere else.
 
 - The page Bar keeps what is about the whole bar. The page Islands lists all of them: those that are there in the order of the bar, then the
-  others (`Bar::islands`). `Bar::has` and `Bar::put` are the only way to ask and to change that; the music is not in the order and counts too.
+  others (`Bar::listed`). `Bar::has` and `Bar::show` are the way to ask and to change that; the music is in none of the rows and counts too.
 - An island that is off shows only what brings it back and what works without it. Its page stays open, but a panel of it closes (`orphaned` in
   `shell/overlay.rs`).
 - The menu leaves out explanations and what leads to other pages. Its last line about the island opens the page, which has them. A list that can
@@ -342,6 +342,20 @@ With `Bar::lyrics`, off from the start, the open player shows the words of the s
 - Words light up whole when they begin. `Painter::verse` turns bytes into places in UTF-16 and never lights half a cluster.
 - Words without times stand still and are scrolled with the wheel. Elsewhere on the player the wheel is the volume.
 - Lines are list items for screen readers, the sung one is selected, and Tab only stops at that. Nothing is announced: it would talk over the song.
+## Rows
+
+The bar has three rows of islands: one in the middle of the screen, and one at each end (`bar.order`, `bar.left`, `bar.right`; an island is in
+one of them at most). `core/layout.rs` places them.
+
+- The middle row is centred, whatever is at the ends. It steps aside only when one of them needs the room, and they never lie on each other.
+- When there is not enough room, the apps take fewer places first, down to four. Then islands go: those that are read before those that are clicked, and
+  of these the one furthest from the pill. The pill, the apps and the clock always stay.
+- A panel that grows out of an island at an end opens towards the middle, and moves only those it touches.
+- A dragged island goes to the place that would be closest to where it is held (`drop_at`). That is worked out from the pointer alone, not from what the
+  bar looks like in the meantime, or a wide island would jump to and fro.
+- Out in a corner of the screen a click means the island next to it.
+- Which row an island is in is one of its choices (`Part::Place`), so its page and its menu have it. The music hangs by itself and is in none.
+- An island that hides does so in any row. While one is dragged it is whole, and what is only a detail counts with the width of its island.
 
 ## Moving windows
 

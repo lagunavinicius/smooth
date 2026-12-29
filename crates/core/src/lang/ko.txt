@@ -394,6 +394,9 @@ The bar is at the top, so the pill shows the music. With the bar at the bottom, 
 Switch islands on or off and choose what each one shows = 섬을 켜거나 끄고 무엇을 표시할지 선택하세요
 A right-click on an island shows its choices too. = 섬을 마우스 오른쪽 버튼으로 클릭해도 설정이 나타납니다.
 The islands of the bar = 바의 섬
+Left = 왼쪽
+Middle = 가운데
+Right = 오른쪽
 Magnify icons = 아이콘 확대
 Middle-click to close an app = 가운데 버튼으로 클릭해 앱 닫기
 Closes all its windows instead of opening a new one = 새 창을 여는 대신 앱의 모든 창을 닫습니다.

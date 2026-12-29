@@ -688,9 +688,9 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let on_bar = Island::ALL.iter().any(|i| measured(i) && self.seen(*i));
-        if let Some(ms) = measure_every(on_bar, widget.is_some_and(|i| measured(&i)), self.game, self.looks) {
+        let measured = |i: Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let on_bar = Island::ALL.iter().any(|i| measured(*i) && self.seen(*i));
+        if let Some(ms) = measure_every(on_bar, widget.is_some_and(measured), self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -922,13 +922,13 @@ impl App {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     // On the bar it is looked at all the time.
-                    let minutes = if self.st.cfg.bar.order.contains(&Island::Github) { 15 } else { 60 };
+                    let minutes = if self.st.cfg.bar.zone(Island::Github).is_some() { 15 } else { 60 };
                     self.after(Tick::Github, minutes * 60_000);
                 }
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -1625,7 +1625,7 @@ impl App {
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
         // The accent colour needs the main screen only.
-        let n = if glass || self.st.cfg.bar.order.contains(&Island::Wallpaper) { self.screens.len() } else { 1 };
+        let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
         let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
         jobs::wallpaper(&self.link, v, glass);
     }
@@ -1917,7 +1917,7 @@ impl App {
                 self.beneath.push((s.m.id, Island::Music));
             }
             let under = |i: &Island| s.rest_area(&self.st, *i).is_some_and(reached);
-            self.beneath.extend(self.st.cfg.bar.order.iter().copied().chain(self.st.music_shown().then_some(Island::Music)).filter(under).map(|i| (s.m.id, i)));
+            self.beneath.extend(self.st.cfg.bar.islands().chain(self.st.music_shown().then_some(Island::Music)).filter(under).map(|i| (s.m.id, i)));
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
             if self.xbox || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
@@ -2028,12 +2028,13 @@ impl App {
             let called = self.called.filter(|c| c.0 == id).map(|c| c.1);
             let open = self.shown.panel.as_ref().filter(|p| p.monitor == id).and_then(|p| belongs_to(&self.st, &p.what));
             let (mut now, mut rest) = (BTreeMap::new(), BTreeMap::new());
-            for i in bar.order.iter().copied().chain(self.st.music_shown().then_some(Island::Music)) {
+            for i in bar.islands().chain(self.st.music_shown().then_some(Island::Music)) {
                 let music = i == Island::Music;
                 let covered = self.beneath.contains(&(id, i));
                 let k = Known {
                     covered,
-                    pointed: called.is_some_and(|c| s.together(c, i)),
+                    // One that is being moved stays whole.
+                    pointed: called.is_some_and(|c| s.together(c, i)) || self.shown.held.is_some_and(|h| (h.0, h.1) == (id, i)),
                     open: if music { used } else { open == Some(i) },
                     news: self.telling(id, i, full),
                     out: s.stand(i) == Stand::Out,
@@ -2746,7 +2747,7 @@ impl App {
         }
         // What hides stands elsewhere then, and can be reached there.
         let looks = |c: &Config| (c.bar.finish, c.bar.music_color);
-        if looks(&was) != looks(&now) || was.bar.rest != now.bar.rest || !now.bar.rest.is_empty() && was.bar.order != now.bar.order {
+        if looks(&was) != looks(&now) || was.bar.rest != now.bar.rest || !now.bar.rest.is_empty() && !was.bar.islands().eq(now.bar.islands()) {
             self.called = None;
             self.reserve();
             self.look_around();
@@ -2809,13 +2810,13 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
+        if now.bar.zone(Island::Disk).is_some() && (was.bar.zone(Island::Disk).is_none() || was.bar.disk != now.bar.disk) {
             self.later(Tick::Stats, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
-        if now.bar.order.contains(&Island::Wallpaper) && !was.bar.order.contains(&Island::Wallpaper) {
+        if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
         }
         self.dirty = topic::ALL;

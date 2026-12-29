@@ -74,6 +74,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
     let mut opened = vec![];
     // Those that would make the menu long are one line of it.
     let behind = |p: Part| match p {
+        Part::Place => Some(g::SCREEN),
         Part::OpenApps => Some(g::WINDOW),
         Part::Colour => Some(g::BRUSH),
         _ => None,
@@ -190,7 +191,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Part(island, part) => choices(st, *island, *part).into_iter().map(Some).collect(),
         Menu::Islands => {
-            let order = st.cfg.bar.order.iter().copied().chain(st.music_shown().then_some(Island::Music));
+            let order = st.cfg.bar.islands().chain(st.music_shown().then_some(Island::Music));
             // What the pill happens to say may be gone by the time it is chosen.
             let open = |island| if island == Island::Pill { Some(Act::Toggle(What::Home)) } else { super::bar::main(st, island).map(|m| m.1) };
             order.filter_map(|island| i(NONE, super::settings::island_name(island), open(island)?)).map(Some).collect()
@@ -406,7 +407,7 @@ mod tests {
     #[test]
     fn the_colour_of_the_music_takes_one_line() {
         let mut st = super::super::engine::tests::state();
-        st.cfg.bar.put(Island::Music, true);
+        st.cfg.bar.show(Island::Music, true);
         let v: Vec<Item> = own(&st, Island::Music).into_iter().flatten().collect();
         assert_eq!(v.iter().filter(|i| i.leads() && matches!(i.act, Act::Open(What::Menu(Menu::Part(Island::Music, Part::Colour))))).count(), 1);
         assert!(v.iter().all(|i| i.label != tr("Black") && i.label != tr("As the bar")));

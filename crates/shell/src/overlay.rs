@@ -184,8 +184,8 @@ pub struct Shown {
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
-    /// An island under the pointer while it is being dragged, and the pointer's place.
-    pub held: Option<(Island, f32)>,
+    /// An island that is being dragged: on which screen, and where its middle is. On the others it only changes places.
+    pub held: Option<(isize, Island, f32)>,
     pub cargo: Option<Cargo>,
 }
 
@@ -521,6 +521,10 @@ impl Overlay {
     pub fn stand(&self, i: Island) -> Stand {
         self.stands.get(&i).copied().unwrap_or(Stand::Away)
     }
+    /// How much of the row an island takes that is only a detail now.
+    pub fn wide(&self, i: Island) -> Option<f32> {
+        self.row.iter().find(|p| p.kind == i && self.stand(i).small()).map(|p| p.w)
+    }
     /// Is there anything to be seen of this island?
     pub fn shows(&self, i: Island) -> bool {
         self.stand(i) != Stand::Away
@@ -564,20 +568,19 @@ impl Overlay {
         (self.row, self.runs) = (row.rest, row.runs);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
-            let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
-            if let (Some(old), Some((_, new))) = (old, places.iter().find(|p| p.0 == Island::Status)) {
-                let dx = old.rect.x - new.x;
-                places.retain_mut(|(i, r)| layout::slide(r, dx, self.ctx.w, *i == Island::Status, self.looks.of(st, *i).small()));
+            if let Some(x) = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray)).map(|s| s.rect.x) {
+                layout::hold(st, self.ctx, &mut places, Island::Status, x, |i| self.looks.of(st, i).small());
             }
         }
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
-                p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
+                p.1.x = layout::alone(st, self.ctx, p.1.w);
             }
         }
-        if let Some((i, x)) = shown.held {
+        let held = shown.held.filter(|h| h.0 == self.m.id).map(|h| (h.1, h.2));
+        if let Some((i, x)) = held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
-                p.1.x = x - p.1.w / 2.0;
+                p.1.x = (x - p.1.w / 2.0).clamp(0.0, (self.ctx.w - p.1.w).max(0.0));
             }
         }
         if self.edge != st.cfg.bar.edge {
@@ -623,7 +626,7 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
-                    let held = shown.held.is_some_and(|h| h.0 == *i);
+                    let held = held.is_some_and(|h| h.0 == *i);
                     let opens = s.what.closed() && !what.closed();
                     shut |= !s.what.closed() && what.closed();
                     // Growing swings a little, going back does not.
@@ -1039,7 +1042,10 @@ impl Overlay {
                 let below = || {
                     // Below a panel there is nothing, but it is still over it.
                     let y_in = if matches!(f.what, What::Drop | What::Music) { y - f.rect.y } else { f.rect.h / 2.0 };
-                    layout::to_the_edge(st, self.ctx, &f.what, f.rect)?.contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), y_in))
+                    // Out in the corner it is the button next to it that is meant.
+                    let inside = f.rect.h / 2.0;
+                    let x_in = if f.rect.x <= x && x < f.rect.right() { x - f.rect.x } else { (x - f.rect.x).clamp(inside, (f.rect.w - inside).max(inside)) };
+                    layout::to_the_edge(st, self.ctx, &f.what, f.rect)?.contains(x, y).then_some((x_in, y_in))
                 };
                 let (lx, ly) = f.local(x, y).or_else(below)?;
                 Some((s, f.page.hit(lx, ly)))
@@ -1534,8 +1540,8 @@ mod tests {
         let panels = [What::Widget(Island::Cpu), What::Music, What::Home, What::Settings(Page::Island(Island::Cpu)), What::Settings(Page::Islands)];
         assert!(!panels.iter().any(|w| orphaned(&st, &was, w)));
         let had = was.has(Island::Music);
-        st.cfg.bar.put(Island::Cpu, false);
-        st.cfg.bar.put(Island::Music, false);
+        st.cfg.bar.show(Island::Cpu, false);
+        st.cfg.bar.show(Island::Music, false);
         // Its page stays, or it could not be brought back there.
         assert_eq!(panels.map(|w| orphaned(&st, &was, &w)), [true, had, false, false, false]);
     }

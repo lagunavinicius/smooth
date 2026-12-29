@@ -439,7 +439,7 @@ fn islands(l: &mut List) {
     l.section(tr("On the bar"));
     l.note(tr("Drag islands along the bar to arrange them."));
     l.note(tr("A right-click on an island shows its choices too."));
-    for i in bar.islands() {
+    for i in bar.listed() {
         l.island(i, bar.has(i), island::state(bar, i));
     }
 }
@@ -604,8 +604,8 @@ fn ai(l: &mut List) {
     );
     l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
     l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-    let on = cfg.bar.order.contains(&Island::Ai);
-    l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
+    let on = cfg.bar.zone(Island::Ai).is_some();
+    l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| c.bar.show(Island::Ai, !on))));
     l.section(tr("Notifications"));
     l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
 }
@@ -746,8 +746,8 @@ mod tests {
             (st.cfg.bar.edge, st.cfg.bar.music_top) = (edge, music);
             assert!(ways(&painted(&gfx, &st, &What::Settings(Page::Bar)).1).iter().any(|w| w.0 == Page::Islands));
             let (_, list) = painted(&gfx, &st, &What::Settings(Page::Islands));
-            assert_eq!(ways(&list), st.cfg.bar.islands().into_iter().map(|i| (Page::of(i), island_name(i))).collect::<Vec<_>>());
-            for (s, i) in list.spots.iter().zip(st.cfg.bar.islands()) {
+            assert_eq!(ways(&list), st.cfg.bar.listed().into_iter().map(|i| (Page::of(i), island_name(i))).collect::<Vec<_>>());
+            for (s, i) in list.spots.iter().zip(st.cfg.bar.listed()) {
                 assert_eq!(s.detail == "Off", !st.cfg.bar.has(i), "{i:?}: {}", s.detail);
                 assert!(!s.detail.is_empty(), "{i:?}");
             }
@@ -769,7 +769,7 @@ mod tests {
     fn the_search_finds_what_is_on_the_pages_of_the_islands() {
         let (_queue, gfx) = painter();
         let mut st = state();
-        Island::ALL.iter().for_each(|i| st.cfg.bar.put(*i, true));
+        Island::ALL.iter().for_each(|i| st.cfg.bar.show(*i, true));
         let mut found = |q: &str| {
             st.drafts.insert(Field::Find, TextBox::new(q));
             let (chrome, page) = painted(&gfx, &st, &What::Settings(Page::General));

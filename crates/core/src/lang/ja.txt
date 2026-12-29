@@ -395,6 +395,9 @@ The bar is at the top, so the pill shows the music. With the bar at the bottom, 
 Switch islands on or off and choose what each one shows = アイランドのオン/オフと表示内容を選びます
 A right-click on an island shows its choices too. = アイランドを右クリックしても、同じ設定が表示されます。
 The islands of the bar = バーのアイランド
+Left = 左
+Middle = 中央
+Right = 右
 Magnify icons = アイコンを拡大する
 Middle-click to close an app = 中クリックでアプリを閉じる
 Closes all its windows instead of opening a new one = 新しいウィンドウを開く代わりに、すべてのウィンドウを閉じる

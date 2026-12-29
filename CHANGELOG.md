@@ -3,27 +3,99 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## 0.6.1
+## 0.7.0
+
+Not released yet. This is what is in so far; more is on its way.
+
+### New
+
+- The settings have a search field, and what stood on long pages has pages of its own.
+- Settings can be kept in a file and loaded from one, under Settings → Privacy. A change you make to `config.toml` yourself is taken over at
+  once.
+- Smooth can be installed from Settings → General, so that it is in Start and under Installed apps.
+- There is a version for PCs with an ARM processor, `smooth-arm64.exe`. It updates itself like the other one.
+- Pointing at the preview of a window can show the window whole. Switch it on under Settings → Apps and windows → "Peek at windows".
+- Drag a file onto an app and rest there: its window comes forward, or its windows to choose from, so that you can drop the file.
+- The pill can show every new song for a moment, also while the bar is hidden. Switch it on under Settings → Home panel → Music.
+- Windows that ask to be left out of the taskbar can be shown on the bar and in Alt+Tab, one by one, under Settings → Apps and windows.
+- Start finds programs that are only on your desktop, the tools of Windows such as Device Manager and Services, and programs by the name of
+  their file, such as `regedit`. What you chose for the same letters before comes first the next time.
+- In Start, the right arrow reaches what can be done with a result, such as running it as administrator.
+- Dates work when you add an event or a to-do, in every language: "Dentist 5 January", "Trip May 5, 2028", "Zahnarzt am 5. Januar um 15 Uhr".
+- The wheel turns the calendar of the home panel, by weeks or by months.
+- AI limits: accounts of T3 Code are found when it works in WSL, too, and a click on a notification of the Claude app opens the session it came
+  from.
 
 ### Better
 
+- The previews of windows and the pictures in Alt+Tab are sharp enough to read. Those on the bar come sooner, and minimized windows have one,
+  too.
 - Alt+Tab lists windows by when you used them. A video that stays on top is no longer always first.
-- During a game the numbers for the processor, the memory and the like go on on your other screens.
+- On a touchpad lists follow your fingers exactly, a wheel moves as many lines as you set in Windows, and long lists can be dragged by the mark
+  at their edge.
+- The icons of packaged apps have no square plate behind them any more, and those of Steam games keep their transparency.
+- With several screens, each bar shows the wallpaper of its own screen and follows a slideshow, an app moves to the other bar with its window,
+  and during a game the numbers go on on your other screens, where the bars take clicks.
+- Icons in the background: all of them are there, with a name and with the preview some programs show while you point at them. Their messages
+  carry the picture of their program, and a click goes to it.
+- The search forgives one slip of the fingers, finds names with accents when you type them without, and knows what was typed on the English
+  layout instead of the Russian one. Pages of the settings are found by many more words.
+- `localhost:3000`, `192.168.1.1` and addresses of more countries open right from the search, and `wiki …` opens the Wikipedia of your
+  language.
+- Adding an event understands more ways to say it: "3 p.m.", "tomorrow at 5", "this Friday", "the day after tomorrow". Turkish knows many
+  more days and times.
+- The home panel grows with your notifications and to-dos where the screen has the room, and the list of a day scrolls.
+- The song stays in the pill until the next one begins, without a jump in between.
+- Small grey text is easier to read, and black icons in the background are light on dark glass.
+- "Close" is the last line in the menu of an app, where Windows has it.
+- Times, sums and dates are written the way your language does it.
+- The town search takes a state or a country after the name.
+- A calendar can be up to 32 MB. One that is larger says so instead of staying empty.
+- Smooth does less while nothing changes, during a game and while the screen is off.
+- Smooth starts on a fresh Windows, without anything else to install. In the Xbox mode of Windows the bar stays off the screen.
 
 ### Fixed
 
 - Smooth no longer keeps Windows writing to the disk while there are notifications. That could be gigabytes within minutes.
-- The taskbar of Windows should no longer flash on a second screen. If it still does for you, tell us how your screens are set up.
-- The first letter after Win+Space is no longer lost in Telegram, and programs that listen for Ctrl+Win, such as Wispr Flow, hear it again.
-- Ctrl+Esc opens our Start in full-screen games too, and so does Win when a program like PowerToys has swapped it with Alt.
-- Icons in the background that were missing after the start of Smooth come back.
-- After a menu of the bar closes you can go on typing in the window you were in.
-- The frame in Alt+Tab no longer slides behind the pictures of the windows.
-- The limits of Claude are right when the Claude app comes as a package of Windows. They could stay at 100%.
-- Login codes you copy are kept out of the clipboard history of Windows and are not sent to your other devices. What you copy from Google
-  Password Manager in Chrome or Edge is not kept in the clipboard list.
-- Settings, to-dos and the clipboard list are no longer lost when another program holds their file while Smooth starts.
+- The taskbar of Windows should no longer flash on a second screen, and it comes back in full, whatever happened to Smooth. If it still flashes
+  for you, tell us how your screens are set up.
+- Pressing Win over a game or a program that runs as administrator opens our Start instead of the one of Windows, or both.
+- Games that take the whole screen for themselves no longer minimize right after they start.
+- The bar comes back when Win+D shows the desktop over a game. Overlays of other tools no longer make it go away.
 - The bar goes back into place after the screen was off. We could not see this one for ourselves, so tell us if it still happens.
+- Two apps with the same launcher no longer share a button, and a pinned app no longer gets a second one when it is opened.
+- With a hidden bar at the top, the close button of a maximized window can be clicked again.
+- Maximized windows no longer end up below the bar after Explorer was restarted.
+- Panels and menus open where their island is going to be, not where it was a moment ago.
+- After a menu of the bar closes you can go on typing in the window you were in, and a click on an app brings its window back also when it was
+  minimized a moment ago.
+- The first letter after Win+Space is no longer lost in Telegram, and programs that listen for Ctrl+Win hear it again. Alt+Shift+Tab goes
+  backwards every time.
+- The power mode in quick settings is the one Windows uses, and changing it works.
+- "Sleep" works on computers with Modern Standby. We could not try this one ourselves, so tell us if it still does nothing.
+- Smooth looks at the microphones far less often, so security programs should stop asking about it. The camera icon works again on newer
+  versions of Windows.
+- Covers that were missing, such as those of Amazon Music, are shown, and a click on a song opens its player also when that only sits in the
+  tray.
+- Settings, to-dos and the clipboard list are no longer lost when another program holds their file, and one damaged entry no longer costs the
+  whole list.
+- What is copied while another program keeps the clipboard busy is no longer missed, and Ctrl+V right after choosing something from the list no
+  longer pastes it twice.
+- Login codes you copy are kept out of the clipboard history of Windows. What you copy from Google Password Manager is not kept in the list.
+  Codes that look like a year are found, and a phone number is not taken for one.
+- Notifications you cleared stay away after the next start. Those that showed "{title}" show their words, and a click no longer opens a
+  different one.
+- Events that repeat are on the right days, also around the change to summer or winter time, and a very full calendar no longer makes Smooth
+  slow.
+- A timer of ".5h" takes half an hour and not five.
+- Networks whose key has 64 hexadecimal digits can be joined, and a second attempt to join is no longer undone by the first.
+- The memory of programs is counted as in Task Manager, and the network shows no false peak after it was away.
+- AI limits: the limits of Claude are right when the Claude app comes as a package of Windows, the newest reading of Codex counts, and readings
+  that make no sense are left out.
+- The calculator takes capital letters and `ln(e)`, and gives no answer to sums that divide by zero on the way.
+- The colours and the wallpaper in the pill follow at once when the wallpaper changes.
+- The last two icons missing on Windows 10 are there.
+- Smooth goes on looking for updates after you switched that on. It looked only once.
 
 ## 0.6.0
 

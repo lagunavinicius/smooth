@@ -392,6 +392,9 @@ The bar is at the top, so the pill shows the music. With the bar at the bottom, 
 Switch islands on or off and choose what each one shows = Zapněte nebo vypněte ostrůvky a zvolte, co ukazují
 A right-click on an island shows its choices too. = Možnosti ostrůvku zobrazíte také kliknutím pravým tlačítkem.
 The islands of the bar = Ostrůvky na liště
+Left = Vlevo
+Middle = Uprostřed
+Right = Vpravo
 Magnify icons = Zvětšovat ikony při najetí
 Middle-click to close an app = Zavřít aplikaci prostředním tlačítkem
 Closes all its windows instead of opening a new one = Zavře všechna její okna místo otevření nového

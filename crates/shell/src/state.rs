@@ -102,6 +102,8 @@ pub enum Menu {
 /// A choice for an island that can be opened by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
+    /// Which row of the bar it is in.
+    Place,
     /// What is to be seen of it while nobody needs it.
     Rest,
     /// Whether the island of the music is black or like the bar.
@@ -1056,10 +1058,10 @@ pub mod tests {
         assert!(!st.between_songs(Some(&paused), false), "the song stays in the pill anyway");
         st.now = Date::new(2026, 12, 24).at(14 * 60 + 30);
         st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600 }];
-        st.cfg.bar.put(Island::Music, false);
+        st.cfg.bar.show(Island::Music, false);
         assert!(st.between_songs(Some(&paused), false));
         assert!(!st.between_songs(Some(&paused), true) && !st.between_songs(Some(&other), false));
-        st.cfg.bar.put(Island::Music, true);
+        st.cfg.bar.show(Island::Music, true);
         assert!(!st.between_songs(Some(&paused), false) && st.between_songs(None, false));
     }
     #[test]

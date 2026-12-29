@@ -397,6 +397,9 @@ The bar is at the top, so the pill shows the music. With the bar at the bottom, 
 Switch islands on or off and choose what each one shows = Bật hoặc tắt tiện ích và chọn nội dung hiển thị
 A right-click on an island shows its choices too. = Nhấp chuột phải vào một tiện ích cũng hiện các tùy chọn của nó.
 The islands of the bar = Các tiện ích trên thanh
+Left = Trái
+Middle = Giữa
+Right = Phải
 Magnify icons = Phóng to biểu tượng
 Middle-click to close an app = Nhấp chuột giữa để đóng ứng dụng
 Closes all its windows instead of opening a new one = Đóng tất cả các cửa sổ của nó thay vì mở một cửa sổ mới

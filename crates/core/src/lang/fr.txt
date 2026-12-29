@@ -393,6 +393,9 @@ The bar is at the top, so the pill shows the music. With the bar at the bottom, 
 Switch islands on or off and choose what each one shows = Activez ou désactivez les îlots et choisissez ce qu’ils affichent
 A right-click on an island shows its choices too. = Un clic droit sur un îlot affiche aussi ses options.
 The islands of the bar = Les îlots de la barre
+Left = Gauche
+Middle = Milieu
+Right = Droite
 Magnify icons = Agrandir les icônes
 Middle-click to close an app = Clic molette pour fermer une app
 Closes all its windows instead of opening a new one = Ferme toutes ses fenêtres au lieu d'en ouvrir une nouvelle
