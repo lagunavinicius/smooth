@@ -157,40 +157,58 @@ fn order(exe: &Path, args: &[&str], screen: Option<u32>) -> Done {
     start(exe, &all).map_or_else(|why| why, |_| Done::Sent)
 }
 
-/// Show a wallpaper from `list`, on one screen or on all. Starts Wallpaper Engine if need be, and then
-/// waits until it listens, for up to 15 s.
+/// Start it, unless it runs, and wait until it listens, for up to 15 s or as long as `wanted`.
+pub fn start_up(wanted: impl Fn() -> bool) -> Done {
+    if process().is_none() {
+        let Some(exe) = installed() else { return Done::Missing };
+        match start(&exe, &[]) {
+            // Returns as soon as the new program waits for messages.
+            Ok(child) => unsafe { WaitForInputIdle(HANDLE(child.as_raw_handle()), START_MS) },
+            Err(why) => return why,
+        };
+    }
+    // Steam may start it once more, and then there is none for a moment.
+    let since = std::time::Instant::now();
+    loop {
+        match process() {
+            Some((pid, _)) if out_of_reach(pid) => return Done::Elevated,
+            Some(_) => return Done::Sent,
+            // It was started, and nobody waits for the rest.
+            None if !wanted() => return Done::Sent,
+            None if since.elapsed().as_millis() >= START_MS as u128 => return Done::Failed,
+            None => std::thread::sleep(std::time::Duration::from_millis(250)),
+        }
+    }
+}
+
+/// The copy that can be told something.
+fn listening() -> Result<PathBuf, Done> {
+    match process() {
+        Some((pid, _)) if out_of_reach(pid) => Err(Done::Elevated),
+        Some((_, exe)) => Ok(exe),
+        None if installed().is_some() => Err(Done::NotRunning),
+        None => Err(Done::Missing),
+    }
+}
+
+/// Show a wallpaper from `list`, on one screen, or where Wallpaper Engine puts it. Does not start it.
 pub fn set(project: &Path, screen: Option<u32>) -> Done {
     let Ok(file) = std::fs::canonicalize(project) else { return Done::Failed };
     if !file.file_name().is_some_and(|n| n.eq_ignore_ascii_case("project.json")) {
         return Done::Failed;
     }
-    let exe = match process() {
-        Some((pid, _)) if out_of_reach(pid) => return Done::Elevated,
-        Some((_, exe)) => exe,
-        None => {
-            let Some(exe) = installed() else { return Done::Missing };
-            let child = match start(&exe, &[]) {
-                Ok(c) => c,
-                Err(why) => return why,
-            };
-            // Returns as soon as the new program waits for messages.
-            unsafe { WaitForInputIdle(HANDLE(child.as_raw_handle()), START_MS) };
-            match process() {
-                Some((pid, _)) if out_of_reach(pid) => return Done::Elevated,
-                Some((_, exe)) => exe,
-                None => return Done::Failed,
-            }
-        }
-    };
-    order(&exe, &["openWallpaper", "-file", &core::argument(&file.to_string_lossy())], screen)
+    match listening() {
+        Ok(exe) => order(&exe, &["openWallpaper", "-file", &core::argument(&file.to_string_lossy())], screen),
+        Err(why) => why,
+    }
 }
 
 /// Pause, play or next. Does not start Wallpaper Engine.
 pub fn control(what: Control) -> Done {
-    let Some((pid, exe)) = process() else { return if installed().is_some() { Done::NotRunning } else { Done::Missing } };
-    if out_of_reach(pid) {
-        return Done::Elevated;
-    }
+    let exe = match listening() {
+        Ok(exe) => exe,
+        Err(why) => return why,
+    };
     match what {
         Control::Pause => order(&exe, &["pause"], None),
         Control::Play => order(&exe, &["play"], None),
