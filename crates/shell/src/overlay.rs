@@ -212,6 +212,8 @@ pub struct Overlay {
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
+    /// How long they take to appear then.
+    thumbs_fade: Duration,
     strip: Option<Strip>,
     strip_at: Option<Instant>,
     strip_tries: Tries,
@@ -288,6 +290,7 @@ impl Overlay {
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             thumbs_for: vec![],
+            thumbs_fade: Duration::ZERO,
             strip: None,
             strip_at: None,
             strip_tries: Tries::default(),
@@ -618,7 +621,7 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, 9.0 * self.scale, Duration::ZERO);
         }
 
         let k = self.scale;
@@ -685,12 +688,13 @@ impl Overlay {
         }
     }
     /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand. They
-    /// cannot travel with it: they go when it sets out, and come when it is there.
+    /// cannot travel with it: they fade out when it sets out, and in when it has all but arrived. In the middle of the screen
+    /// they come at once, as somebody who holds Alt is in a hurry.
     fn pictures(&mut self, motion: Motion) {
         let list = self.wanted_pictures();
         let now = Instant::now();
         let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
-        let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
+        let (delay, fade) = if self.sheet.is_some() { (motion.content_out() / 2, Duration::ZERO) } else { (motion.popover().max(there.saturating_sub(motion.content_in())), motion.content_in()) };
         match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, delay) {
             ThumbPlan::Clear => {
                 self.thumbs.clear();
@@ -705,8 +709,9 @@ impl Overlay {
             ThumbPlan::Wait(at) => {
                 if !self.thumbs.any(&list) {
                     // The windows of another app, whose panel this was a moment ago.
-                    self.thumbs.clear();
+                    self.thumbs.leave(motion.content_out());
                 }
+                self.thumbs_fade = fade;
                 self.thumbs_for = list;
                 self.thumbs_at = Some(at);
             }
@@ -1030,7 +1035,7 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, 9.0 * self.scale, self.thumbs_fade);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;
