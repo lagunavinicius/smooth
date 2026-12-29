@@ -87,6 +87,8 @@ pub enum Msg {
     Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>),
     /// A file that could not be written.
     NotSaved(PathBuf),
+    /// Windows could not encrypt what was copied, so it was written as it is.
+    NotSealed,
     Icon(String, Option<Pixels>),
     /// Which dropped files are done, the new ones, and what did not work.
     Made(u64, Vec<String>, Vec<Failed>),

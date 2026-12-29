@@ -264,6 +264,7 @@ The list and its pictures are sealed with the key Windows keeps for the user (`p
 computer, shows nothing. It does not help against programs of the same user. What older versions wrote is read as it is. A picture that another
 program is to see, because it is dragged out, opened, drawn on or shown in its folder, becomes an ordinary file before that and stays one: nobody
 knows how long the other program comes back to it. A list that cannot be opened is put aside as `stash.bad`.
+If Windows cannot seal it, it is written as it is, and the pill says so. In a folder of one's own (`SMOOTH_HOME`) nothing is sealed.
 
 Text that looks like an access key, a token or a private key is not remembered (`core/secrets.rs`). The patterns are few and strict: a commit, an address
 or a page about passwords has to stay. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by

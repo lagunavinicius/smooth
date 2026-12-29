@@ -2,6 +2,7 @@
 use crate::util::data_dir;
 use std::io::{Error, ErrorKind, Result};
 use std::path::Path;
+use std::sync::OnceLock;
 use windows::Win32::Foundation::{LocalFree, HLOCAL};
 use windows::Win32::Security::Cryptography::*;
 
@@ -10,8 +11,25 @@ const MARK: &[u8] = b"Smooth sealed 1\n";
 
 /// Not in a folder somebody chose: that may be on a stick, and another computer does not have the key.
 pub fn seal(plain: Vec<u8>) -> Vec<u8> {
-    let sealed = std::env::var_os("SMOOTH_HOME").is_none().then(|| crypt(&plain, true)).flatten();
-    sealed.map_or(plain, |s| [MARK, &s].concat())
+    if std::env::var_os("SMOOTH_HOME").is_some() {
+        return plain;
+    }
+    seal_with(plain, |b| crypt(b, true), || TELL.get().into_iter().for_each(|t| t()))
+}
+/// What was copied is not thrown away because Windows cannot seal it, but nobody shall believe it was sealed.
+fn seal_with(plain: Vec<u8>, crypt: impl Fn(&[u8]) -> Option<Vec<u8>>, tell: impl Fn()) -> Vec<u8> {
+    match crypt(&plain) {
+        Some(s) => [MARK, &s].concat(),
+        None => {
+            tell();
+            plain
+        }
+    }
+}
+static TELL: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+/// `tell` hears each time that something went to the disk as it is.
+pub fn on_failure(tell: impl Fn() + Send + Sync + 'static) {
+    let _ = TELL.set(Box::new(tell));
 }
 /// An error if it was sealed by another user, or on another computer.
 pub fn unseal(b: Vec<u8>) -> Result<Vec<u8>> {
@@ -68,5 +86,12 @@ mod tests {
         open_up(&file);
         assert_eq!(std::fs::read(&file).unwrap(), b"a secret");
         let _ = std::fs::remove_file(file);
+    }
+    #[test]
+    fn what_windows_cannot_seal_is_kept_and_told() {
+        let told = std::cell::Cell::new(0);
+        let tell = || told.set(told.get() + 1);
+        assert_eq!((seal_with(b"text".to_vec(), |_| None, tell), told.get()), (b"text".to_vec(), 1));
+        assert_eq!((seal_with(b"text".to_vec(), |_| Some(b"?".to_vec()), tell), told.get()), ([MARK, b"?"].concat(), 1));
     }
 }

@@ -680,4 +680,68 @@ mod tests {
         // The thread did not even start.
         assert_eq!(outcome(&[], &[]), s("That did not work", ""));
     }
+    #[test]
+    fn a_list_from_before_it_was_sealed_is_taken_over() {
+        // As the version before wrote it.
+        const OLD: &str = r#"{
+  "items": [
+    {
+      "id": 3,
+      "at": 1790000200,
+      "pinned": false,
+      "kind": {
+        "Image": "C:\\Users\\me\\AppData\\Local\\Smooth\\stash\\0123456789abcdef\\Screenshot 2026-10-01.png"
+      },
+      "picture": {
+        "w": 800,
+        "h": 600,
+        "bytes": 12345,
+        "shot": true
+      }
+    },
+    {
+      "id": 2,
+      "at": 1790000100,
+      "pinned": false,
+      "kind": {
+        "Files": [
+          "C:\\Trip\\Beach.jpg",
+          "C:\\Trip\\plan.pdf"
+        ]
+      }
+    },
+    {
+      "id": 1,
+      "at": 1790000000,
+      "pinned": true,
+      "kind": {
+        "Text": "Olá, “mundo”\nzwei"
+      }
+    }
+  ],
+  "next": 3
+}"#;
+        let file = std::env::temp_dir().join(format!("smooth-list-{}.json", std::process::id()));
+        std::fs::write(&file, OLD).unwrap();
+        let old: Stash = smooth_core::store::load_with(&file, vault::unseal);
+        let kinds: Vec<_> = old.items.iter().map(|i| (i.id, i.at, i.pinned, i.kind.clone(), i.picture)).collect();
+        let picture = r"C:\Users\me\AppData\Local\Smooth\stash\0123456789abcdef\Screenshot 2026-10-01.png";
+        assert_eq!(
+            kinds,
+            [
+                (3, 1_790_000_200, false, StashKind::Image(picture.into()), Some(Picture { w: 800, h: 600, bytes: 12_345, shot: true })),
+                (2, 1_790_000_100, false, StashKind::Files([r"C:\Trip\Beach.jpg", r"C:\Trip\plan.pdf"].map(String::from).into()), None),
+                (1, 1_790_000_000, true, StashKind::Text("Olá, “mundo”\nzwei".into()), None),
+            ]
+        );
+        // From the first time it is saved on it is sealed, and nothing is missing.
+        std::fs::write(&file, vault::seal(serde_json::to_vec(&old).unwrap())).unwrap();
+        assert!(!std::fs::read(&file).unwrap().windows(5).any(|w| w == b"mundo"));
+        let mut again: Stash = smooth_core::store::load_with(&file, vault::unseal);
+        assert_eq!(again.items, old.items);
+        again.push(StashKind::Text("next".into()), 1_790_000_300, None);
+        assert_eq!(again.items.iter().map(|i| i.id).max(), Some(4), "the numbers go on");
+        assert!(!file.with_extension("bad").exists());
+        let _ = std::fs::remove_file(file);
+    }
 }

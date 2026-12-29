@@ -286,6 +286,8 @@ pub struct App {
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
     blinks: Blinks<(isize, u32)>,
+    /// Once is enough to say that what was copied is not encrypted.
+    not_sealed: bool,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Another program's file or text hangs on it, over our windows.
@@ -479,6 +481,8 @@ impl App {
             loader: Loader::new(&link),
         };
         let writer = {
+            let sealing = link.clone();
+            vault::on_failure(move || sealing.send(Msg::NotSealed));
             let link = link.clone();
             store::Writer::new(move |p| link.send(Msg::NotSaved(p.to_path_buf())))
         };
@@ -509,6 +513,7 @@ impl App {
             agents: Default::default(),
             unanswered: None,
             blinks: Default::default(),
+            not_sealed: false,
             hover: None,
             edge: None,
             dropping: false,
@@ -1737,6 +1742,11 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::NotSaved(p) => self.not_saved(&p),
+            Msg::NotSealed => {
+                if !std::mem::replace(&mut self.not_sealed, true) {
+                    self.say(tr("What you copied is not encrypted"), tr("Windows could not do it, so the list is saved as it is"));
+                }
+            }
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
