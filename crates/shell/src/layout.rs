@@ -376,7 +376,7 @@ mod tests {
                 assert!(apart(&one.places), "{i:?} on {w}");
                 assert_eq!(one.rest, rest.rest, "what lies under it is asked for the place it rests in");
                 let out = one.places.iter().find(|p| p.0 == *i).unwrap().1;
-                assert!(out.w >= r.w && out.h > r.h && hanging(&st, ctx, out));
+                assert!(out.w == bar::size(&st, &sh, ctx, *i).0 && out.h > r.h && hanging(&st, ctx, out), "{i:?} {out:?}");
                 // Over a window it is a curve, in the middle of where it was.
                 let mut over = stands(&st, &[(*i, Stand::Detail)]);
                 over.rest.insert(*i, Stand::Detail);

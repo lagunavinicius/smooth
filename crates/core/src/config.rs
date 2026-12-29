@@ -602,6 +602,7 @@ mod tests {
         assert!(only(Island::Music).any_hides() && !only(Island::Network).any_hides(), "it is not on the bar");
         assert!(!Bar { edge: Edge::Top, ..only(Island::Music) }.any_hides(), "the pill has the music there");
         c.bar.rest.insert(Island::Status, Rest::Summary);
+        assert!(c.bar.hides(Island::Status));
         assert_eq!(c.bar.strip(58.0), crate::stand::BRIEF);
         assert!(c.bar.gives_way(false));
         c.bar.rest.insert(Island::Status, Rest::Detail);
@@ -611,6 +612,7 @@ mod tests {
             c.bar.rest.extend(rest.map(|r| (Island::Music, r)));
             assert_eq!((c.bar.gives_way(false), c.bar.gives_way(true)), (false, moves), "{rest:?}");
         }
+        assert!(Bar { hide: Hide::Covered, ..c.bar.clone() }.gives_way(false), "the bar itself does");
         c.bar.rest.insert(Island::Status, Rest::Summary);
         // The music hangs at the other edge.
         c.bar.rest.remove(&Island::Music);
