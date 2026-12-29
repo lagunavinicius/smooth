@@ -399,6 +399,7 @@ Nothing = Hiçbir şey
 Memory = Bellek
 Processor = İşlemci
 Graphics card = Ekran kartı
+Card to show = Gösterilen kart
 Disks = Diskler
 Screen time = Ekran süresi
 Wallpaper = Duvar kâğıdı

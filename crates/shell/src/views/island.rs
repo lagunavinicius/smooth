@@ -329,9 +329,24 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         Island::Gpu if bar.has(i) => {
             let items = [(tr("Load"), GpuShows::Load), (tr("Video memory"), GpuShows::Memory), (tr("Temperature"), GpuShows::Temperature)];
             let items = items.map(|(label, on)| (label.to_string(), bar.gpu == on, set(move |c| c.bar.gpu = on)));
-            let silent = bar.gpu == GpuShows::Temperature && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
+            // One that was chosen may only be asleep.
+            let silent = bar.gpu == GpuShows::Temperature && bar.card.is_empty() && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
             let sub = if silent { tr("This card does not tell its temperature") } else { "" };
             v.push(Row::Pick { part: Part::Gpu, sub: sub.into(), items: items.into() });
+            let cards = st.cards();
+            if cards.len() > 1 || !bar.card.is_empty() {
+                let line = |to: &str, label: &str| {
+                    let to = to.to_string();
+                    (label.to_string(), bar.card == to, set(move |c| c.bar.card = to.clone()))
+                };
+                let mut items = vec![line("", tr("Automatic"))];
+                items.extend(cards.iter().map(|c| line(c, c)));
+                // Which ones there are is known since somebody looked at them.
+                if !items.iter().any(|x| x.1) {
+                    items.push(line(&bar.card, if cards.is_empty() { &bar.card } else { tr("Not connected") }));
+                }
+                v.push(Row::Pick { part: Part::Card, sub: String::new(), items });
+            }
         }
         Island::Network if bar.has(i) => {
             let line = |id: &str, label: &str| {
@@ -492,6 +507,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Meters => tr("Meters"),
         Part::Limits => tr("How much to show"),
         Part::Disk => tr("On the disk island"),
+        Part::Card => tr("Card to show"),
         Part::Drive => tr("Drive"),
         Part::Gpu => tr("On the graphics card island"),
         Part::Adapter => tr("Network adapter"),
@@ -533,6 +549,7 @@ pub mod tests {
             st.bright = Some(70);
             st.cfg.pill.quiet = vec!["browser".into()];
             st.stats.disks = ['C', 'D'].map(|letter| smooth_platform::stats::Disk { letter, ..Default::default() }).into();
+            st.stats.gpus = ["One", "Two"].map(|name| smooth_platform::stats::Gpu { name: name.into(), ..Default::default() }).into();
             st.adapters = vec![smooth_platform::stats::Adapter { id: "1".into(), name: "VPN".into() }];
             v.push(st);
         }
@@ -606,13 +623,14 @@ pub mod tests {
         let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
         let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 53] = [
+        let old: [(&str, Get); 54] = [
             ("meters", |c| format!("{:?}", c.bar.meters)),
             ("limits", |c| format!("{:?}", c.ai.detail)),
             ("both limits", |c| format!("{}", c.ai.both)),
             ("drive", |c| c.bar.drive.clone()),
             ("adapter", |c| c.bar.adapter.clone()),
             ("bits", |c| format!("{}", c.bar.bits)),
+            ("which graphics card", |c| c.bar.card.clone()),
             ("graphics card", |c| format!("{:?}", c.bar.gpu)),
             ("recycle bin", |c| format!("{}", c.bar.recycle_bin)),
             ("start button", |c| format!("{:?}", c.bar.start_button)),

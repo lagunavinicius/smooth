@@ -399,6 +399,7 @@ Nothing = Không có gì
 Memory = Bộ nhớ
 Processor = Bộ xử lý
 Graphics card = Card đồ họa
+Card to show = Card hiển thị
 Disks = Ổ đĩa
 Screen time = Thời gian sử dụng màn hình
 Wallpaper = Hình nền

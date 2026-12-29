@@ -397,6 +397,7 @@ Nothing = なし
 Memory = メモリ
 Processor = CPU
 Graphics card = グラフィックカード
+Card to show = 表示するカード
 Disks = ディスク
 Screen time = 使用時間
 Wallpaper = 壁紙

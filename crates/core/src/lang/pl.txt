@@ -393,6 +393,7 @@ Nothing = Nic
 Memory = Pamięć
 Processor = Procesor
 Graphics card = Karta graficzna
+Card to show = Pokazywana karta
 Disks = Dyski
 Screen time = Czas przed ekranem
 Wallpaper = Tapeta

@@ -167,6 +167,8 @@ Not released yet. This is what is in so far; more is on its way.
 - On an upright bar the pill is short. When it has something to tell, it lies down over the windows for a moment and moves nothing. Point at
   music, a timer, the next event or an agent to read all of it.
 - Panels, menus and the previews of windows open beside an upright bar and come out of the island they belong to.
+- With more than one graphics card you can choose which one its island shows (Settings → Islands → Card to show). Automatic, the busiest
+  one, stays the default.
 
 ### Better
 
@@ -244,6 +246,15 @@ Not released yet. This is what is in so far; more is on its way.
 - A file with limits of your own is read again as soon as it changes, not only every few minutes.
 - A click on a notification goes where the program wants it to, such as to the conversation, and not only to its window. Programs that name
   nobody to tell are brought forward as before.
+- In the springy style the bar lifts a little before it hides.
+- Start finds the pages of Windows with "windows" in front, too: "windows recovery", "windows update".
+- Settings are found with "ss" for "ß", and with accents typed separately.
+- Calendar files on this PC can be saved as Unicode text by an editor, and links to them may contain `%20`.
+- Keyboard layouts of two languages from the same region can be told apart by their label.
+- Keys set the way of PowerShell and cmd are recognised as secrets and not kept in the clipboard history.
+- The words of songs are found for titles like "Video Games" and for VEVO channels.
+- Updates are fetched only from the address of the release; no other program is asked for them any more.
+- A click on a notification can no longer open a search on another computer or a troubleshooter of Windows.
 
 ### Fixed
 
@@ -312,6 +323,23 @@ Not released yet. This is what is in so far; more is on its way.
 - On versions of Windows before 24H2 the load of the processor was a few percent below what the Task Manager shows.
 - A timer goes on after you sign out, restart Windows or Smooth ends in another way.
 - The words next to the pointer follow what they tell about, such as the speed in the tray icon of a VPN.
+- Pinned, hidden and sorted tray icons are known again after a restart, also those of programs that number their icon anew at every start.
+- Programs whose tray icon is missing are asked for it again when you open quick settings or the tray panel.
+- The bar no longer leaves and pops up again when a screenshot tool covers the screen.
+- The bar hides where Lossless Scaling fills the screen with a game.
+- Alt+Tab and clicks on the bar lead away from a small Store window that is kept on top, such as Calculator.
+- A maximised Windows Terminal leaves no gap at the edge any more.
+- A window stays with its app when its title fits two apps, as with the apps of Overwolf.
+- Uninstalling from Start removes programs that opened their installer instead.
+- The login code is taken, not the number of the order next to it.
+- "Tonight at 8:30" is in the evening, "Dentist wed at 3pm" is on Wednesday, and "à mon frère" is not on Monday.
+- The calculator no longer shows digits it cannot know, and very small results can be used in the next sum.
+- Extra dates of a calendar event keep their own length.
+- Hours without a forecast are left out instead of showing 0°.
+- Two Bluetooth devices of the same model no longer swap their batteries.
+- A typed timer has one button to start it, not two.
+- Comments inside a notification are no longer shown as its text.
+- The numbers of the AI limits have no gap behind them.
 
 ## 0.6.0
 

@@ -137,6 +137,10 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
     t.pm = t.pm.or(before.or(after).map(|h| h.0));
     t.dotted &= t.pm.is_none();
     (t.sure || t.pm.is_some()).then_some(())?;
+    // "Movie tonight at 8:30". The same hours as in `plain_hour`.
+    if t.pm.is_none() && (5..=11).contains(&t.h) && low.iter().any(|w| has(say, |s| &s.tonight, w)) {
+        t.pm = Some(true);
+    }
     i += low.get(i).is_some_and(|w| has(say, |w| &w.endings, w)) as usize;
     Some((t.minutes()?, i - at, t.dotted))
 }
@@ -156,22 +160,22 @@ fn plain_hour(say: Say, low: &[String], at: usize, beside_day: bool, today: Date
     end += hours as usize;
     end += (said > 0 && low.get(end).is_some_and(|w| has(say, |w| &w.endings, w))) as usize;
     let next = end + phrase(say, |w| &w.joiners, low, end).unwrap_or(0);
-    let before_day = next < low.len() && day_at(say, low, next, today).is_some_and(|d| d.0.is_some());
+    let before_day = || next < low.len() && day_at(say, low, next, today).is_some_and(|d| d.0.is_some());
     if midday {
-        return (said > 0 || beside_day || before_day).then_some((12 * 60, end - at));
+        return (said > 0 || beside_day || before_day()).then_some((12 * 60, end - at));
     }
     // "at 5 pm" says it all, "de las 9 a las 11" and "a las 9 y diez" are not understood.
     let part = phrase(say, |w| &w.am, low, end).or_else(|| phrase(say, |w| &w.pm, low, end)).is_some();
     let more = |i: usize| low.get(i).is_some_and(|w| has(say, |w| &w.more, w));
     let range = at > 0 && (more(at - 1) || more(at) && number(&low[at - 1]));
-    if said == 0 || !(beside_day || before_day || end == low.len()) || part || range || more(end) {
+    if said == 0 || !(beside_day || end == low.len() || before_day()) || part || range || more(end) {
         return None;
     }
     let digits = word.trim_end_matches('.');
     let h: i64 = digits.parse().ok().filter(|_| number(digits))?;
-    let evening = |i: usize| has(say, |w| &w.tonight, &low[i]);
+    let evening = |i: usize| low.get(i).is_some_and(|x| has(say, |w| &w.tonight, x));
     let h = match h {
-        5..=11 if beside_day && evening(at - 1) || before_day && evening(next) => h + 12,
+        5..=11 if beside_day && evening(at - 1) || evening(next) && before_day() => h + 12,
         // Nobody means the middle of the night without saying so.
         1..=6 if !word.starts_with('0') && !hours => h + 12,
         _ => h,
@@ -179,14 +183,22 @@ fn plain_hour(say: Say, low: &[String], at: usize, beside_day: bool, today: Date
     (h < 24).then_some((h * 60 + half.map_or(0, |_| 30), end - at))
 }
 
+/// A short form right after a joiner of its own language: "on sat", "w pt". "à mon frère" has nothing to do with Monday.
+fn joined(say: Say, low: &[String], at: usize) -> bool {
+    say.iter().any(|w| w.short.contains(&low[at].as_str()) && ends_with(&[*w], |w| &w.joiners, &low[..at]) > 0)
+}
 /// A short form is a day after a joiner ("on sat", "w pt"), or when it is not the first word and nothing but a time follows
-/// it ("Dentist sat 3pm"). Never right after "the".
-fn means_day(say: Say, low: &[String], at: usize, n: usize) -> bool {
-    if ends_with(say, |w| &w.joiners, &low[..at]) > 0 {
+/// it ("Dentist sat 3pm", "Dentist sat at 3"). Never right after "the".
+fn means_day(say: Say, low: &[String], at: usize, n: usize, today: Date) -> bool {
+    if joined(say, low, at) {
         return true;
     }
     let rest = at + n;
-    at > 0 && low[at - 1] != "the" && (rest == low.len() || time_at(say, low, rest).is_some_and(|t| rest + t.1 == low.len()))
+    let time = || {
+        let at = rest + phrase(say, |w| &w.at, low, rest).unwrap_or(0);
+        time_at(say, low, at).map(|t| at + t.1).or_else(|| Some(rest + plain_hour(say, low, rest, true, today)?.1))
+    };
+    at > 0 && low[at - 1] != "the" && (rest == low.len() || time() == Some(low.len()))
 }
 /// A month that is named from `at` on, how many words that takes, and whether nothing else is written like this behind the
 /// number of a day. `behind`: one stands in front of it. If not, accents must be right: "Marco 5" is not `março`.
@@ -331,11 +343,11 @@ fn day_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Option<Da
         // "Tuesday, January 5" is one day. A short form can also be a name: "Dinner with Sam Jan 5".
         let next = at + n + phrase(say, |w| &w.date_joiners, low, at + n).unwrap_or(0);
         if let Some((d, more)) = date_at(say, low, next, today, true) {
-            if !short || d.is_some_and(|d| d.weekday() == wd) || ends_with(say, |w| &w.joiners, &low[..at]) > 0 {
+            if !short || d.is_some_and(|d| d.weekday() == wd) || joined(say, low, at) {
                 return Some((d, next + more - at, true));
             }
         }
-        if short && !means_day(say, low, at, n) {
+        if short && !means_day(say, low, at, n, today) {
             return None;
         }
         let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
@@ -676,6 +688,19 @@ mod tests {
         assert_eq!(p("Dentist sat 3 pm"), Some(("Dentist".into(), t.add(2), Some(900))));
         assert_eq!(p("Dentysta sob 15:30"), Some(("Dentysta".into(), t.add(2), Some(930))));
         assert_eq!(p("Dentist sat"), Some(("Dentist".into(), t.add(2), None)));
+        // Also with the word that belongs to the time.
+        for (text, ahead, time) in [
+            ("Dentist wed at 3pm", 6, 900),
+            ("Dentist fri @ 3:30 pm", 1, 930),
+            ("Dentist mon at 9", 4, 540),
+            ("Dentist mon at 9 am", 4, 540),
+            ("Dentist fri at noon", 1, 720),
+            ("Dentist pt o 15:30", 1, 930),
+        ] {
+            assert_eq!(p(text), Some(("Dentist".into(), t.add(ahead), Some(time))), "{text}");
+        }
+        assert_eq!(p("They sat at 5 tables"), Some(("They sat at 5 tables".into(), t, None)));
+        assert_eq!(p("They wed at 3pm in Vegas"), Some(("They wed in Vegas".into(), t, Some(900))));
         // Ordinary words.
         assert_eq!(p("Watch the sun rise"), Some(("Watch the sun rise".into(), t, None)));
         assert_eq!(p("Watch the sun"), Some(("Watch the sun".into(), t, None)));
@@ -706,6 +731,11 @@ mod tests {
             ("fr", "déjeuner 13h", "déjeuner", 0, Some(780)),
             ("fr", "Appeler Luc après-demain", "Appeler Luc", 2, None),
             ("fr", "Dîner samedi 20 h", "Dîner", 2, Some(1200)),
+            // "mon" is Monday in English, "à" stands before a day in French. Together they are no day.
+            ("fr", "Téléphoner à mon frère", "Téléphoner à mon frère", 0, None),
+            ("fr", "Passer à mon bureau demain à 15h", "Passer à mon bureau", 1, Some(900)),
+            ("fr", "Dentiste le mar à 15h", "Dentiste", 5, Some(900)),
+            ("fr", "Dentist on mon", "Dentist", 4, None),
             ("es", "Dentista mañana a las 15:30", "Dentista", 1, Some(930)),
             ("es", "Dentista pasado mañana a las 9", "Dentista", 2, Some(540)),
             ("es", "Comer el sábado 14:00", "Comer", 2, Some(840)),
@@ -813,6 +843,15 @@ mod tests {
             ("Tonight at 8 movie", "movie", 0, Some(1200)),
             ("Movie at 8 tonight", "Movie", 0, Some(1200)),
             ("Movie tonight 8pm", "Movie", 0, Some(1200)),
+            ("Movie tonight at 8:30", "Movie", 0, Some(1230)),
+            ("Movie tonight 8:30", "Movie", 0, Some(1230)),
+            ("Movie at 8:30 tonight", "Movie", 0, Some(1230)),
+            ("Movie tonight at 8.30", "Movie", 0, Some(1230)),
+            ("Tonight dinner with Ann at 7:15", "dinner with Ann", 0, Some(1155)),
+            ("Movie tonight 20:30", "Movie", 0, Some(1230)),
+            ("Movie tonight at 12:15", "Movie", 0, Some(735)),
+            ("Finish tonight, not at 8:30 am", "Finish not", 0, Some(510)),
+            ("Movie today at 8:30", "Movie", 0, Some(510)),
             ("Run tomorrow morning at 6", "Run", 1, Some(360)),
             ("Run at 6 in the morning", "Run", 0, Some(360)),
             ("Dinner tomorrow evening at 7", "Dinner", 1, Some(1140)),
@@ -970,6 +1009,7 @@ mod tests {
             ("hu", "Fogorvos 2028. január 5.", "Fogorvos", "2028-01-05", None),
             ("hu", "Fogorvos május 5. Annával", "Fogorvos Annával", "2027-05-05", None),
             ("fr", "Dîner avec Sam 5 janvier", "Dîner avec Sam", "2027-01-05", None),
+            ("de", "Geschenk für Sun 5. Januar", "Geschenk für Sun", "2027-01-05", None),
             ("de", "Zahnarzt 5. Jan um 15 Uhr", "Zahnarzt", "2027-01-05", Some(900)),
             ("ru", "Стоматолог 5 января 2028г.", "Стоматолог", "2028-01-05", None),
             ("vi", "Nha sĩ thứ ba ngày 5 tháng 1", "Nha sĩ", "2027-01-05", None),

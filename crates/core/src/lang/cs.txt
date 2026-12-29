@@ -394,6 +394,7 @@ Nothing = Nic
 Memory = Paměť
 Processor = Procesor
 Graphics card = Grafická karta
+Card to show = Zobrazená karta
 Disks = Disky
 Screen time = Čas u obrazovky
 Wallpaper = Tapeta

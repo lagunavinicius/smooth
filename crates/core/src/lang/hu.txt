@@ -396,6 +396,7 @@ Nothing = Semmi
 Memory = Memória
 Processor = Processzor
 Graphics card = Videókártya
+Card to show = Megjelenített kártya
 Disks = Lemezek
 Screen time = Képernyőidő
 Wallpaper = Háttérkép

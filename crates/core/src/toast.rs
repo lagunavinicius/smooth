@@ -17,6 +17,13 @@ fn texts(xml: &str, values: &[(String, String)]) -> Vec<(String, bool)> {
     let mut rest = xml;
     while let Some(i) = rest.find('<') {
         rest = &rest[i + 1..];
+        // Comments, processing instructions and CDATA outside a text element
+        // are not elements, even if they contain something that looks like one.
+        if let Some((body, end)) = [("!--", "-->"), ("?", "?>"), ("![CDATA[", "]]>")].iter().find_map(|(start, end)| Some((rest.strip_prefix(start)?, end))) {
+            let Some((_, tail)) = body.split_once(end) else { break };
+            rest = tail;
+            continue;
+        }
         if rest.starts_with("/visual") {
             break;
         }
@@ -141,12 +148,13 @@ pub fn session(aumid: &str, group: &str) -> Option<String> {
     let fine = (1..=64).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     fine.then(|| format!("claude://code/continue?session={id}"))
 }
-/// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
+/// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path. A notification has no reason
+/// either to look through folders of another computer, or to start a troubleshooter that runs what it is told.
 fn is_link(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else { return false };
     // One letter is a drive.
     let named = scheme.len() > 1 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    named && !["file", "shell"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
+    named && !["file", "shell", "search", "search-ms", "ms-msdt"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
 }
 
 /// Those of one sender together, as places in the list, which has the newest first. Whoever sent something last comes first.
@@ -227,7 +235,7 @@ fn file(src: &str) -> Option<String> {
     let b = p.as_bytes();
     (b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\').then_some(p)
 }
-fn decode(s: &str) -> String {
+pub(crate) fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = vec![];
     let mut i = 0;
@@ -249,6 +257,14 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn comments_are_not_visible_notification_text() {
+        let xml = "<toast><visual><binding template=\"ToastGeneric\"><!-- <text>not visible</text> --><text>Real message</text><!-- </visual> --><text>Second line</text></binding></visual></toast>";
+        assert_eq!(lines(xml, &[]), ["Real message", "Second line"]);
+        let xml = "<toast><visual><binding><?data <text>not visible</text>?><!-- <text placement='attribution'>false source</text> --><text><![CDATA[Real <text>]]></text><text placement='attribution'>actual source</text></binding></visual></toast>";
+        assert_eq!(lines(xml, &[]), ["Real <text>"]);
+        assert_eq!(source(xml, &[]).as_deref(), Some("actual source"));
+    }
     #[test]
     fn names_those_who_wrote_the_most() {
         assert_eq!(callers(&["Chat", "Mail", "Mail", "Shop", "News", "Mail"]), "Mail 3 · Chat · Shop");
@@ -354,6 +370,9 @@ mod tests {
             r#"<toast activationType="protocol" launch="\\server\a.exe"/>"#,
             r#"<toast activationType="protocol" launch="File:///C:/Windows/notepad.exe"/>"#,
             r#"<toast activationType="protocol" launch="shell:AppsFolder\x"/>"#,
+            r#"<toast activationType="protocol" launch="search-ms:query=a&amp;crumb=location:\\server\b"/>"#,
+            r#"<toast activationType="protocol" launch="Search:query=a"/>"#,
+            r#"<toast activationType="protocol" launch="ms-msdt:/id PCWDiagnostic"/>"#,
             r#"<toast activationType="protocol" launch=" ms-settings:printers"/>"#,
             r#"<toast activationType="protocol" launch="1a:b"/>"#,
         ] {

@@ -110,7 +110,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let Some((g, others)) = st.stats.gpus.split_first() else {
                 return ui.empty(a, g::INFO, tr("No graphics card found"), "");
             };
-            lately(ui, &mut a, g.load, &st.gpu);
+            lately(ui, &mut a, g.load, st.gpu.of(g.id));
             let r = a.cut_top(CARD);
             card(ui, rect(r.x, r.y - 4.0, r.w, r.h - 4.0), g);
             for g in others {
@@ -225,7 +225,7 @@ fn card(ui: &mut Ui, r: Rect, g: &Gpu) {
     let mut q = r.inset(14.0, 10.0);
     let mut t = q.cut_top(20.0);
     if let Some(v) = g.celsius {
-        ui.right(&celsius(v), t.cut_right(52.0), 13.0, 600, c.text);
+        ui.right(&temperature(ui.st, v), t.cut_right(60.0), 13.0, 600, c.text);
     }
     ui.text(&g.name, t, 13.0, 600, c.text);
     t = q.cut_top(20.0);

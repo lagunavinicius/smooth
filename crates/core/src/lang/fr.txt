@@ -395,6 +395,7 @@ Nothing = Rien
 Memory = Mémoire
 Processor = Processeur
 Graphics card = Carte graphique
+Card to show = Carte affichée
 Disks = Disques
 Screen time = Temps d'écran
 Wallpaper = Fond d'écran

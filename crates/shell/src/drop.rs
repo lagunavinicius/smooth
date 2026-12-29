@@ -123,10 +123,13 @@ impl Target {
         }
     }
     fn say(&self, h: Option<Hint>) {
-        if let (Some(d), true) = (OVER.with_borrow(Clone::clone), *self.said.borrow() != h) {
-            describe(&d, h.as_ref());
-            *self.said.borrow_mut() = h;
+        if *self.said.borrow() == h {
+            return;
         }
+        // Nothing stays borrowed while the other program answers.
+        let Some(d) = OVER.with_borrow(Clone::clone) else { return };
+        describe(&d, h.as_ref());
+        self.said.replace(h);
     }
     fn over(&self, pt: &POINTL) {
         push(Ev::Drag(self.win, self.load.get(), Some((pt.x, pt.y))));
@@ -287,5 +290,16 @@ mod tests {
         assert_eq!(asked.get(), 1);
         drop((d, t));
         assert_eq!(Rc::strong_count(&asked), 1);
+    }
+    #[test]
+    fn the_words_by_the_pointer_change_while_something_is_held() {
+        let d: IDataObject = unsafe { SHCreateDataObject(None, None, None) }.unwrap();
+        let t = Target { win: 0, load: Cell::new(Load::Files), helper: None, said: Default::default() };
+        OVER.set(Some(d));
+        let hint = |does, text: &str| Some(Hint { does, text: text.into() });
+        for h in [hint(Does::Copy, "Open with Notepad"), hint(Does::Link, "Pin 100%"), hint(Does::Link, "Pin 100%"), None] {
+            t.say(h.clone());
+            assert_eq!(*t.said.borrow(), h);
+        }
     }
 }

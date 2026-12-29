@@ -300,7 +300,7 @@ impl List<'_, '_, '_> {
             // The same choice is on the page of each meter. Once is enough to find it.
             Row::Pick { part: Part::Meters, .. } if self.find.is_some() && i != Island::Memory => {}
             // Four of them side by side would not fit in every language.
-            Row::Pick { part: part @ (Part::Rest | Part::Date | Part::AtRest | Part::Drive | Part::Adapter | Part::Limits), sub, items } => {
+            Row::Pick { part: part @ (Part::Rest | Part::Date | Part::AtRest | Part::Drive | Part::Card | Part::Adapter | Part::Limits), sub, items } => {
                 let label = items.iter().find(|x| x.1).map_or("", |x| &x.0);
                 let widest = items.iter().map(|x| self.ui.p.measure(&x.0, 13.0, 600)).fold(0.0, f32::max);
                 self.select(island::part_name(part), &sub, label, widest, Menu::Part(i, part));
@@ -428,7 +428,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Islands => &["bar.order", "bar.left", "bar.right", "bar.music_top", "bar.rest", "bar.meters"],
         Page::Island(Island::Disk) => &["bar.disk", "bar.drive"],
         Page::Island(Island::Network) => &["bar.adapter", "bar.bits"],
-        Page::Island(Island::Gpu) => &["bar.gpu"],
+        Page::Island(Island::Gpu) => &["bar.gpu", "bar.card"],
         Page::Island(Island::Desktops) => &["bar.desktops"],
         Page::Island(Island::Tray) => &["bar.tray_arrow"],
         Page::Island(Island::Music) => &["bar.music_color", "bar.lyrics"],

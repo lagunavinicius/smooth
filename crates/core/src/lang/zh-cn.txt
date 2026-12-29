@@ -397,6 +397,7 @@ Nothing = 无
 Memory = 内存
 Processor = 处理器
 Graphics card = 显卡
+Card to show = 显示的显卡
 Disks = 磁盘
 Screen time = 屏幕使用时间
 Wallpaper = 壁纸

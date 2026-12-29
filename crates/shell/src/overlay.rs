@@ -1484,19 +1484,21 @@ impl Overlay {
             let f = far(i, place);
             // Gathered under the pointer, from where they spread out.
             let pull = if single(i) || fixed(i, s.rect) { 0.0 } else { ((x - place.middle()) * 0.24).clamp(-150.0, 150.0) * self.scale };
+            let near = (1.0 - f / 600.0).max(0.0);
             let _ = if on {
                 let after = motion.wave((f - first).max(0.0));
                 if i == Island::Apps {
                     let _ = s.page.emerge(&cx, x - place.at, after);
                 }
                 // What grows from less swings further, so the place of the pointer stands out.
-                let near = (1.0 - f / 600.0).max(0.0);
                 c.enter(self.away(st, i, s.rect, pull, 0.66 - 0.36 * near), arrival(motion, fixed(i, s.rect), near), after, motion.content_out())
             } else {
                 // The furthest go first, the last one is where the pointer was.
                 let after = if i == Island::Music { Duration::ZERO } else { motion.wave((last - f) * 0.4) };
                 longest = longest.max(after);
-                c.leave(self.away(st, i, s.rect, pull * 0.6, 0.72), motion.sink(), after, motion.sinking())
+                // Not beside something full screen, which is to have the edge at once. What hangs there would come off it.
+                let run_up = motion.run_up(near).filter(|_| !single(i) && !fixed(i, s.rect) && !self.kept_off);
+                c.leave(self.away(st, i, s.rect, pull * 0.6, 0.72), motion.sink(), after, motion.sinking(), run_up)
             };
         }
         longest + motion.sinking()
@@ -1813,7 +1815,7 @@ fn part(carriers: &mut Vec<(Island, Carrier)>, leaving: &mut Vec<(Surface, Optio
     let mut gone = s.glass.pop_out(motion.popover());
     let c = carriers.iter().position(|c| c.0 == i).map(|k| carriers.remove(k).1);
     if let (Some(to), Some(c)) = (over, &c) {
-        gone = gone.and(c.leave(to, motion.sink(), Duration::ZERO, motion.popover()));
+        gone = gone.and(c.leave(to, motion.sink(), Duration::ZERO, motion.popover(), None));
     }
     leaving.push((s, c));
     gone

@@ -103,10 +103,9 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
 fn store_app_above(h: HWND) -> bool {
     WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST) && class(h) == "ApplicationFrameWindow"
 }
-/// Windows lets no other program take the place of a Store app in full screen; only its own Alt+Tab can.
+/// Windows lets no other program take the front from such an app; only its own Alt+Tab can, or a click on another window.
 pub fn front_is_locked() -> bool {
-    let h = foreground();
-    store_app_above(hwnd(h)) && fullscreen(h).is_some()
+    store_app_above(hwnd(foreground()))
 }
 /// Windows hides a Store app in full screen while another window is in use, just as it hides those of other desktops and what
 /// is left of some that were closed. Only the first can be gone back to from here, and it stays above all others.
@@ -614,6 +613,38 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
     }
 }
+/// Is this a window for a moment, right over `ours`? A screenshot tool puts one over everything, and the taskbar would not show
+/// it. It hides the bar without any help. One that left for it would come back afterwards, as if something had happened.
+pub fn lies_over(h: isize, ours: isize) -> bool {
+    let top = WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
+    top && !stays(h) && above(h, ours) && !game_running()
+}
+fn above(h: isize, other: isize) -> bool {
+    let next = |w: &HWND| unsafe { GetWindow(*w, GW_HWNDNEXT).ok() };
+    // The order can change while we walk through it.
+    std::iter::successors(Some(hwnd(h)), next).skip(1).take(1000).any(|w| id(w) == other)
+}
+/// The monitors filled with the picture of a smaller game. Lossless Scaling shows it in a window like those of the overlays that
+/// `fullscreen` leaves out, and nothing but the name of the program tells them apart.
+pub fn scaled() -> Vec<isize> {
+    let on = |w: HWND| unsafe {
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        // What takes longer comes last. Few windows are above all others, and hardly one of them is as large as this.
+        if !ex.contains(WS_EX_TOPMOST) || !IsWindowVisible(w).as_bool() || cloaked(w) {
+            return None;
+        }
+        let mut r = RECT::default();
+        GetWindowRect(w, &mut r).ok()?;
+        let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let there = GetMonitorInfoW(m, &mut i).as_bool() && is_fullscreen_window(&class(w), WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32), IsZoomed(w).as_bool(), r, i.rcMonitor, || false);
+        (there && process_path(pid(w)).is_some_and(|exe| is_scaler(&exe))).then_some(m.0 as isize)
+    };
+    all().into_iter().filter_map(on).collect()
+}
+fn is_scaler(exe: &str) -> bool {
+    file_stem(exe).eq_ignore_ascii_case("LosslessScaling")
+}
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
 pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> bool {
     unsafe {
@@ -1108,6 +1139,25 @@ mod tests {
         assert!(!bubble_size(screen, screen), "Task View");
         assert!(!bubble_size(RECT { left: 2200, top: 300, right: 3500, bottom: 700 }, screen), "Alt+Tab");
         assert!(!bubble_size(RECT::default(), screen));
+    }
+    #[test]
+    fn what_lies_over_the_bar_does_not_move_it() {
+        let make = |ex| id(unsafe { CreateWindowExW(ex, w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None) }.unwrap());
+        let bar = make(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+        let (shot, low) = (make(WS_EX_TOPMOST | WS_EX_TOOLWINDOW), make(WS_EX_TOOLWINDOW));
+        assert!(lies_over(shot, bar));
+        assert!(!lies_over(bar, shot), "the bar would be seen in front of it");
+        assert!(!lies_over(low, bar), "not above it by itself");
+        for h in [bar, shot, low] {
+            let _ = unsafe { DestroyWindow(hwnd(h)) };
+        }
+    }
+    #[test]
+    fn one_program_scales_games() {
+        assert!(is_scaler(r"C:\SteamLibrary\steamapps\common\Lossless Scaling\LosslessScaling.exe") && is_scaler(r"d:\losslessscaling.exe"));
+        for other in [r"C:\Discord\Discord.exe", r"C:\Games\FakeLosslessScaling.exe", ""] {
+            assert!(!is_scaler(other), "{other}");
+        }
     }
     #[test]
     fn click_through_and_overlay_styles() {

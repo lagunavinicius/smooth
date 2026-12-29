@@ -74,7 +74,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             glyph(f, g::CARD, c.dim);
             match gpu(st) {
                 (Some(g), GpuShows::Memory) => load(f, part(g.used, g.total)),
-                (Some(Gpu { celsius: Some(t), .. }), GpuShows::Temperature) => f.sized(&celsius(*t), &celsius(88.0), 12.0, 600, c.text),
+                (Some(Gpu { celsius: Some(t), .. }), GpuShows::Temperature) => f.sized(&temperature(st, *t), &temperature(st, 88.0), 12.0, 600, c.text),
                 (Some(g), _) => load(f, g.load),
                 (None, _) => f.text("–", 12.0, 600, c.dim),
             }

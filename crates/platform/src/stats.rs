@@ -60,6 +60,8 @@ pub struct Ask {
     /// Which network adapter; empty for the one that leads to the internet.
     pub adapter: String,
     pub gpu: bool,
+    /// The name of a graphics card; empty for the busiest.
+    pub card: String,
     pub celsius: bool,
     /// The programs that take the most of something, and which processes have a window.
     pub top: Option<(By, HashSet<u32>)>,
@@ -77,7 +79,7 @@ pub struct Sampler {
     answer: Vec<u64>,
     process_total: u64,
     top_at: Option<Instant>,
-    cards: Option<Cards>,
+    cards: Cards,
     utility: Option<Utility>,
 }
 
@@ -140,16 +142,19 @@ impl Sampler {
         } else {
             self.drives.clear();
         }
-        if !ask.gpu {
-            self.cards = None;
-        }
-        let gpus = if ask.gpu { self.cards.get_or_insert_default().sample(ask.celsius) } else { vec![] };
+        let gpus = if ask.gpu {
+            self.cards.sample(ask.celsius, &ask.card)
+        } else {
+            self.cards.rest();
+            vec![]
+        };
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
         Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, adapter, gpus }
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {
-        (self.cards, self.utility) = (None, None);
+        self.cards.rest();
+        self.utility = None;
         self.clear_top();
     }
 
@@ -195,7 +200,7 @@ impl Sampler {
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
-        let gpu = |all: &[Instance]| self.cards.as_ref().map_or(0.0, |c| c.program(&all.iter().map(|i| i.pid).collect::<Vec<_>>()));
+        let gpu = |all: &[Instance]| self.cards.program(&all.iter().map(|i| i.pid).collect::<Vec<_>>());
         smooth_core::stats::top(&samples, windows, n, by, gpu)
     }
     /// All of them at once, also those that cannot be opened: a third of them on a normal computer.

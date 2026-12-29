@@ -395,6 +395,7 @@ Nothing = Ничего
 Memory = Память
 Processor = Процессор
 Graphics card = Видеокарта
+Card to show = Какую карту показывать
 Disks = Диски
 Screen time = Экранное время
 Wallpaper = Обои

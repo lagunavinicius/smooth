@@ -223,9 +223,6 @@ pub fn gpu(st: &State) -> (Option<&Gpu>, GpuShows) {
     let g = st.stats.gpus.first();
     (g, if g.is_some_and(|g| g.celsius.is_none()) && st.cfg.bar.gpu == GpuShows::Temperature { GpuShows::Load } else { st.cfg.bar.gpu })
 }
-pub fn celsius(v: f32) -> String {
-    format!("{v:.0} °C")
-}
 /// The downloaded file the pill tells about, in the list of what was copied.
 pub fn offered(st: &State) -> Option<u64> {
     let To::File(p) = &st.toast.as_ref()?.to else { return None };
@@ -242,7 +239,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             (None, _) => String::new(),
             (Some(g), GpuShows::Load) => percent(g.load),
             (Some(g), GpuShows::Memory) => format!("{}, {}", percent(part(g.used, g.total)), bytes(g.used)),
-            (Some(g), GpuShows::Temperature) => g.celsius.map(celsius).unwrap_or_default(),
+            (Some(g), GpuShows::Temperature) => g.celsius.map(|t| temperature(st, t)).unwrap_or_default(),
         },
         Island::Disk => disk(st).map_or(String::new(), |d| {
             let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
@@ -409,9 +406,17 @@ pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
         Sky::Storm => "⛈️",
     }
 }
+fn in_units(st: &State, t: f32) -> (i32, &'static str) {
+    let (t, unit) = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { (t * 1.8 + 32.0, "°F") } else { (t, "°C") };
+    (t.round() as i32, unit)
+}
 pub fn degrees(st: &State, t: f32) -> String {
-    let t = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { t * 1.8 + 32.0 } else { t };
-    format!("{}°", t.round() as i32)
+    format!("{}°", in_units(st, t).0)
+}
+/// That of a part of the computer. Beside loads and sizes the unit is part of it.
+pub fn temperature(st: &State, t: f32) -> String {
+    let (t, unit) = in_units(st, t);
+    format!("{t} {unit}")
 }
 pub fn net_glyph(st: &State) -> char {
     let n = &st.net;
@@ -813,9 +818,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.add(17.0, |ui, r| ui.sign(g::CARD, r, 15.0, c.dim));
                     f.step(7.0);
                 }
-                f.sized(&celsius(*t), &celsius(88.0), 13.0, 600, c.text);
+                f.sized(&temperature(st, *t), &temperature(st, 88.0), 13.0, 600, c.text);
             }
-            (g, _) => busy(f, form, g::CARD, g.map(|g| g.load), &st.gpu),
+            (g, _) => busy(f, form, g::CARD, g.map(|g| g.load), st.gpu.of(g.map_or(0, |g| g.id))),
         },
         Island::Disk => {
             let d = disk(st).unwrap_or_default();
@@ -946,7 +951,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 for (i, w) in windows.iter().enumerate() {
                     f.step(if i > 0 { 6.0 } else { 0.0 });
-                    f.sized(&percent(cfg.shown(w.used / 100.0)), &percent(1.0), 13.0, 600, if i > 0 { c.dim } else { c.text });
+                    // A limit changes every few minutes, not all the time like a load, so no room is kept for more digits.
+                    f.sized(&percent(cfg.shown(w.used / 100.0)), "", 13.0, 600, if i > 0 { c.dim } else { c.text });
                 }
                 if let Some(b) = p.balance.as_ref().filter(|_| !ringed) {
                     f.sized(&b.text(), "", 13.0, 600, if b.amount > 0.0 { c.text } else { c.bad });
@@ -1135,6 +1141,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.detail = match (far, &badge) {
                 (Some(p), _) => p,
                 (_, Some(Badge::Number(n))) => n.clone(),
+                _ if alert => tr("Wants your attention").into(),
                 _ => String::new(),
             };
             let icon = place(r, icon, edge);
@@ -1948,6 +1955,14 @@ mod tests {
         assert_eq!((desk_name(&st, 0), desk_name(&st, 1)), ("Desktop 1".into(), "2 · Work".into()));
     }
 
+    #[test]
+    fn temperatures_follow_the_chosen_units() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        assert_eq!((degrees(&st, 20.4), temperature(&st, 51.6)), ("20°".into(), "52 °C".into()));
+        st.cfg.weather.units = smooth_core::config::Units::Fahrenheit;
+        assert_eq!((degrees(&st, 20.0), temperature(&st, 52.0)), ("68°".into(), "126 °F".into()));
+    }
     #[test]
     fn a_limit_says_whether_it_is_used_or_left() {
         use super::*;

@@ -401,6 +401,7 @@ Nothing = Nada
 Memory = Memoria
 Processor = Procesador
 Graphics card = Tarjeta gráfica
+Card to show = Tarjeta mostrada
 Disks = Discos
 Screen time = Tiempo de pantalla
 Wallpaper = Fondo de pantalla

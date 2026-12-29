@@ -962,6 +962,7 @@ impl App {
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
                     adapter: self.st.cfg.bar.adapter.clone(),
                     gpu: card || gpu,
+                    card: self.st.cfg.bar.card.clone(),
                     celsius: card || gpu && self.st.cfg.bar.gpu == GpuShows::Temperature,
                     top: match widget {
                         Some(Island::Memory) => Some(stats::By::Memory),
@@ -1725,14 +1726,9 @@ impl App {
                 let was = views::bar::meters(st);
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
-                match s.gpus.first() {
-                    Some(g) => st.gpu.push_back(g.load),
-                    None => st.gpu.clear(),
-                }
-                for load in [&mut st.cpu, &mut st.gpu] {
-                    while load.len() > 60 {
-                        load.pop_front();
-                    }
+                st.gpu.next(s.gpus.iter().map(|g| (g.id, g.load)), 60);
+                while st.cpu.len() > 60 {
+                    st.cpu.pop_front();
                 }
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
@@ -2426,6 +2422,7 @@ impl App {
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
+        let scaled = wins::scaled();
         self.reached.clear();
         self.beneath.clear();
         for s in &self.screens {
@@ -2441,7 +2438,10 @@ impl App {
             self.beneath.extend(self.st.islands_on(s.m.id).chain(music.then_some(Island::Music)).filter(under).map(|i| (s.m.id, i)));
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
-            if self.xbox || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            if self.xbox
+                || scaled.contains(&s.m.id)
+                || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input))
+            {
                 covered.push(s.m.id);
             }
         }
@@ -2455,7 +2455,8 @@ impl App {
         let front_is_game = !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
-            self.xbox || wins::fullscreen(front).is_some() && known || wins::game_running()
+            let large = || wins::fullscreen(front).is_some() || scaled.contains(&wins::monitor_of(front));
+            self.xbox || known && large() || wins::game_running()
         };
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
@@ -2490,7 +2491,7 @@ impl App {
             self.leave_to_game();
         }
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
+        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
         // Nor does the player.
@@ -2755,6 +2756,9 @@ impl App {
                         self.before = front;
                     }
                     win::focus(h);
+                } else if self.before == 0 {
+                    // The click that opened it brought us forward already.
+                    self.before = self.st.active;
                 }
                 if switcher && wins::foreground() == h {
                     win::release_cursor();
@@ -2790,6 +2794,9 @@ impl App {
         self.st.mixer = false;
         if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home) {
             jobs::reads(&self.link);
+        }
+        if matches!(w, What::Quick(Quick::Main | Quick::Tray) | What::Widget(Island::Tray)) {
+            tray::ask_again();
         }
         match w {
             What::Start => {
@@ -2978,6 +2985,9 @@ impl App {
                         self.before = front;
                     }
                     win::focus(h);
+                } else if self.before == 0 {
+                    // The click that opened it brought us forward already.
+                    self.before = self.st.active;
                 }
             }
         }
@@ -3615,7 +3625,7 @@ impl App {
             self.st.traffic.clear();
             self.later(Tick::Stats, 0);
         }
-        let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu));
+        let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu, c.bar.card.clone()));
         if [Island::Disk, Island::Gpu].into_iter().any(|i| shows(&now, i).is_some() && shows(&now, i) != shows(&was, i)) {
             self.looks = 0;
             self.later(Tick::Stats, 0);
