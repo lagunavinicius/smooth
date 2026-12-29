@@ -65,11 +65,13 @@ Tapping a text field calls the keyboard of Windows, and the bar and its panels m
 
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
-this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
-(every account you use in it, also when it works in WSL), the Claude app, Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
+this pace. Those who want more on the bar can have a ring with the symbol of the service for each account, numbers, names, and the session together
+with the week. With many accounts the panel can put those of one service together. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
+(every account you use in it, also when it works in WSL), the Claude app, Claude Code, Codex, Orca, or [any file or address of your own](#limits-from-anywhere).
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
-permission, and a click opens that thread. Off until you switch it on under *Notifications*.
+permission, and a click opens that thread. Sessions of GitHub Copilot, in its app or in a terminal, and those of OpenCode or OpenChamber can do the same. Off until you switch it on
+under *Notifications*.
 
 **Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
@@ -175,6 +177,20 @@ The last one is also a button under *Settings → General* while Smooth is not i
 The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
+**If Microsoft Defender calls it a trojan**, first check that your file is the published one. In PowerShell, this should print the sum
+that the [release page](https://github.com/fursonek/smooth/releases) shows next to the file:
+
+```
+(Get-FileHash .\smooth.exe -Algorithm SHA256).Hash
+```
+
+If it differs, do not run the file. If it is the same, you have the published file, and Microsoft can look at it again: send it as
+a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with the name Defender gave. Names that end in `!ml` come from
+machine learning and not from a known virus, but only Microsoft can take the detection back. Please leave Defender switched on.
+
+From 0.6.0 on, each release also carries a proof that GitHub built it from this source:
+`gh attestation verify smooth.exe -R fursonek/smooth`.
+
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one. Programs a file names, and paths on other computers, are left out.
@@ -214,14 +230,21 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Lyrics | title, artist and length of each song that plays, to [LRCLIB](https://lrclib.net) |
 | Calendars | the `.ics` addresses you add |
-| AI plan limits | the `https://` addresses you add, if any |
+| AI plan limits | the `https://` addresses you add, if any; Claude Code and Codex ask their own makers when you let Smooth start them |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
-leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app and Codex keep on
-your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
-signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
+leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app, Codex and, if you
+switch it on, Orca keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
+also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Smooth never signs in anywhere,
+and never reads the keys of another program. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
+
+## Several accounts of Claude Code
+
+If you keep them apart with `CLAUDE_CONFIG_DIR`, each account shows up on its own, named after its folder: `.claude-work` is *Claude work*.
+Smooth connects one folder by itself. For the others, copy the `statusLine` part of that `settings.json` into theirs. Claude Code inside
+WSL can use the same command, with the path of Linux and `WSLENV=CLAUDE_CONFIG_DIR` in front of it.
 
 ## Limits from anywhere
 
@@ -236,7 +259,23 @@ can put a limit on the bar:
 ```
 
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
-may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again as soon as it changes, an address every five minutes.
+
+Where you pay by use there is no share, only what is left. Give that instead, or next to the windows:
+
+```json
+[
+  { "name": "API", "balance": 12.40, "currency": "USD" },
+  { "name": "Work", "maker": "Claude", "windows": [{ "label": "Spending", "used": 250, "of": 1000, "currency": "USD" }] }
+]
+```
+
+`currency` is a code of three letters, or a word such as `credits`. `maker` names the service an account belongs to, so that accounts of one
+service stand together. What [DeepSeek](https://api-docs.deepseek.com/api/get-user-balance/) and
+[OpenRouter](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) answer to a question for the balance is understood as
+it is: a script that asks them every now and then and saves the answer is enough. The key stays with that script; Smooth has no place for one,
+and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
+that one, because Google does not want other programs to.
 
 ## Known limits
 

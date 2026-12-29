@@ -106,14 +106,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 None => f.icon(g::BATTERY[0], 14.0, c.dim),
             }
         }
-        Island::Ai => match on_bar(st).max_by(|a, b| a.1.used.total_cmp(&b.1.used)) {
-            Some((_, w)) => {
+        Island::Ai => match on_bar(st).flat_map(|x| x.1).max_by(|a, b| a.used.total_cmp(&b.used)) {
+            Some(w) => {
                 let (v, cfg) = (w.used / 100.0, &st.cfg.ai);
                 f.add(15.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 6.2, 2.4, cfg.shown(v), load_color(&c, v), load_track(&c, v)));
                 f.gap(6.0);
                 f.sized(&percent(cfg.shown(v)), "88%", 12.0, 600, c.text);
             }
-            None => f.icon(g::BOLT, 13.0, c.dim),
+            // Somebody may only pay by use.
+            None => match on_bar(st).find_map(|(p, _)| p.balance.as_ref()) {
+                Some(b) => {
+                    glyph(f, g::BOLT, c.dim);
+                    f.text(&b.text(), 12.0, 600, if b.amount > 0.0 { c.text } else { c.bad });
+                }
+                None => f.icon(g::BOLT, 13.0, c.dim),
+            },
         },
         Island::Github => {
             let day = Date::of(st.now);

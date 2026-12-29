@@ -3,8 +3,8 @@
 use crate::state::*;
 use crate::ui::g;
 use smooth_core::config::{
-    AppsOn, AtRest, Bar, Config, DateShows, Desks, DiskShows, Edge, GpuShows, Island, Marks, Meters, MotionStyle, MusicColor, Percentage, Previews, Several, Shows, StartButton, Status, Symbol, Wheel,
-    Zone,
+    AppsOn, AtRest, Bar, Config, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, MotionStyle, MusicColor, Percentage, Previews, Several, Shows, StartButton, Status,
+    Symbol, Wheel, Zone,
 };
 use smooth_core::i18n::{percent, tr};
 use smooth_core::stand::{has_summary, Rest};
@@ -360,7 +360,12 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             let items = items.map(|(label, on)| (label.to_string(), bar.desktops == on, set(move |c| c.bar.desktops = on)));
             v.push(Row::Pick { part: Part::Desktops, sub: String::new(), items: items.into() });
         }
-        Island::Ai => v.push(Row::Lead { page: Page::Ai, sub: tr("How much to show") }),
+        Island::Ai => {
+            if bar.has(i) {
+                v.extend(limits(st));
+            }
+            v.push(Row::Lead { page: Page::Ai, sub: tr("Where the numbers come from") });
+        }
         Island::Github => v.push(Row::Lead { page: Page::Feeds, sub: "GitHub" }),
         Island::Music => {
             if bar.edge == Edge::Top {
@@ -434,6 +439,16 @@ fn apps(st: &State) -> Vec<Row> {
     v
 }
 
+/// How much of the AI limits stands on their island. It is a matter of the page about them as well.
+pub fn limits(st: &State) -> [Row; 2] {
+    let ai = &st.cfg.ai;
+    let ways =
+        [(tr("Only rings"), Detail::Rings), (tr("A ring for each account"), Detail::Apart), (tr("Numbers"), Detail::Numbers), (tr("Symbols too"), Detail::Marks), (tr("Names too"), Detail::Names)];
+    let items = ways.map(|(label, how)| (label.to_string(), ai.detail == how, set(move |c| c.ai.detail = how)));
+    let both = switch(tr("Session and week together"), tr("Each account has a ring of its own, the session around the week"), ai.both, |c| c.ai.both ^= true);
+    [Row::Pick { part: Part::Limits, sub: tr("A click always shows everything").into(), items: items.into() }, both]
+}
+
 /// Behind which other choices one stands in the menu, where there is no room for it.
 pub fn within(p: Part) -> Option<Part> {
     (p == Part::Marks).then_some(Part::Icons)
@@ -469,6 +484,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Music => tr("Music"),
         Part::Players => tr("Music players"),
         Part::Meters => tr("Meters"),
+        Part::Limits => tr("How much to show"),
         Part::Disk => tr("On the disk island"),
         Part::Drive => tr("Drive"),
         Part::Gpu => tr("On the graphics card island"),
@@ -584,8 +600,10 @@ pub mod tests {
         let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
         let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 51] = [
+        let old: [(&str, Get); 53] = [
             ("meters", |c| format!("{:?}", c.bar.meters)),
+            ("limits", |c| format!("{:?}", c.ai.detail)),
+            ("both limits", |c| format!("{}", c.ai.both)),
             ("drive", |c| c.bar.drive.clone()),
             ("adapter", |c| c.bar.adapter.clone()),
             ("bits", |c| format!("{}", c.bar.bits)),

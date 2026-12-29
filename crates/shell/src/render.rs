@@ -6,10 +6,10 @@ use crate::ui::*;
 use crate::views;
 use smooth_compose::notch::Outline;
 use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Finish, Island, Layout, MusicColor, Several, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Finish, Island, Layout, MusicColor, Seat, Several, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
@@ -23,7 +23,7 @@ use smooth_core::stand::{Rest, Stand};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::{Aside, Task};
-use smooth_core::usage::{Plan, Window};
+use smooth_core::usage::{Money, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
+/// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [many] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -63,6 +63,9 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
+        }
+        if has("many") {
+            many(&mut st);
         }
         for change in args.iter().filter_map(|a| a.strip_prefix("set=")) {
             match st.cfg.with(change) {
@@ -531,6 +534,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Weather
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-limits" => What::Menu(Menu::Part(Island::Ai, Part::Limits)),
         "menu-engine" => What::Menu(Menu::Engine),
         "search-settings" => {
             (st.cfg.search.engine, st.cfg.search.apps_as) = (Engine::Own, AppsAs::List);
@@ -647,11 +651,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             Some(("menu", i)) => What::Menu(Menu::Island(island(i.strip_prefix("island-")?)?)),
             Some(("widget", i)) => What::Widget(island(i)?),
+            Some(("island", i)) => What::Island(island(i)?),
             Some(("pill", mode)) => {
                 if !mode.starts_with("music") {
                     st.track = None;
                 }
                 st.cfg.bar.music_top = false;
+                if mode.starts_with("agent") {
+                    // An event that soon begins comes first.
+                    st.events.clear();
+                    st.own.clear();
+                }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "over" => st.toast = Some(over(st)),
@@ -666,6 +676,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
+                    "agent-copilot" => st.agents = Some(vec![Agent { by: Maker::Copilot, ..agent("Dark theme for the settings", Phase::Approval) }]),
                     "code" => {}
                     "music-line" => st.cfg.pill.progress = true,
                     "music-lyrics" => read_along(st),
@@ -703,7 +714,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
-                st.cfg.alerts.agents = Agents::All;
+                (st.cfg.alerts.agents, st.cfg.alerts.copilot) = (Agents::All, Agents::All);
                 if mode != "code" {
                     st.code = None;
                 }
@@ -780,6 +791,23 @@ fn sing(st: &mut State, mode: &str) -> Option<()> {
     Some(())
 }
 
+/// Somebody pays for more than one plan, all of them on the bar.
+fn many(st: &mut State) {
+    let utc = os::util::now();
+    let win = |label: &str, used, left: i64, days: i64| Window { label: label.into(), used, resets_at: utc + left, length: if days == 0 { 18000 } else { days * 86400 }, worth: None };
+    let month = |used| win("", used, 12 * 86400, 30);
+    let plan = |name: &str, maker: &str, windows| Plan { id: name.into(), name: name.into(), maker: maker.into(), windows, seen: utc, ..Default::default() };
+    st.accounts = vec![
+        plan("Claude", "Claude", vec![win("", 58.0, 7200, 0), win("", 34.0, 4 * 86400, 7), win("Opus", 12.0, 4 * 86400, 7)]),
+        plan("Claude work", "Claude", vec![win("", 22.0, 11400, 0), win("", 88.0, 2 * 86400, 7)]),
+        plan("Claude team", "Claude", vec![Window { worth: Money::new(1000.0, "USD"), ..win(tr("Limit"), 25.0, 12 * 86400, 30) }]),
+        Plan { spare: 1, seen: utc - 4000, ..plan("Codex", "Codex", vec![win("", 81.0, 9000, 0), win("", 61.0, 2 * 86400, 7)]) },
+        plan("Copilot", "Copilot", vec![month(63.0)]),
+        plan("Gemini", "Antigravity", vec![win("", 24.0, 9000, 0), win("", 78.0, 5 * 86400, 7)]),
+        Plan { balance: Money::new(12.4, "USD"), ..plan("OpenRouter", "OpenRouter", vec![]) },
+    ];
+    st.cfg.ai.accounts = st.accounts.iter().map(|p| (p.id.clone(), Seat::Bar)).collect();
+}
 /// Nothing is going on.
 fn quiet(st: &mut State) {
     (st.track, st.code, st.agents) = (None, None, None);
@@ -1029,7 +1057,7 @@ fn new_version(newer: bool) -> Update {
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {
-    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
+    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, by: Maker::T3, within: vec![] }
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
@@ -1500,7 +1528,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         body: body.into(),
         at: utc - ago,
         face: None,
-        link: None,
+        click: None,
         source: None,
         asks: false,
         tray: None,
@@ -1547,13 +1575,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
             })
             .collect(),
     });
-    let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
-    let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
+    let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length, worth: None };
+    let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, ..Default::default() };
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
+    st.found = crate::jobs::Found { t3: Some(2), claude: true, copilot: true, opencode: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

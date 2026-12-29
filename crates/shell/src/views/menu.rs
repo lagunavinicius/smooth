@@ -90,6 +90,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         Part::Keyboard => Some(g::KEYBOARD),
         Part::AtRest => Some(g::HOME),
         Part::Meters => Some(g::SPEED),
+        Part::Limits => Some(g::SPEED),
         Part::Drive => Some(g::DISK),
         Part::Adapter => Some(g::NETWORK),
         _ => None,

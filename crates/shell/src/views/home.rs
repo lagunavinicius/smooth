@@ -708,7 +708,9 @@ mod tests {
     use smooth_platform::notify::Note;
 
     fn notes(n: u32) -> Vec<Note> {
-        (1..=n).map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false }).collect()
+        (1..=n)
+            .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false })
+            .collect()
     }
 
     #[test]

@@ -2,6 +2,7 @@
 use super::bar::{limit, utc};
 use super::island::{self, Row};
 use super::welcome::mark;
+use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
@@ -299,7 +300,7 @@ impl List<'_, '_, '_> {
             // The same choice is on the page of each meter. Once is enough to find it.
             Row::Pick { part: Part::Meters, .. } if self.find.is_some() && i != Island::Memory => {}
             // Four of them side by side would not fit in every language.
-            Row::Pick { part: part @ (Part::Rest | Part::Date | Part::AtRest | Part::Drive | Part::Adapter), sub, items } => {
+            Row::Pick { part: part @ (Part::Rest | Part::Date | Part::AtRest | Part::Drive | Part::Adapter | Part::Limits), sub, items } => {
                 let label = items.iter().find(|x| x.1).map_or("", |x| &x.0);
                 let widest = items.iter().map(|x| self.ui.p.measure(&x.0, 13.0, 600)).fold(0.0, f32::max);
                 self.select(island::part_name(part), &sub, label, widest, Menu::Part(i, part));
@@ -500,11 +501,13 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.over_full",
             "alerts.seconds",
             "alerts.agents",
+            "alerts.copilot",
+            "alerts.opencode",
             "alerts.shots",
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.number", "ai.count", "ai.detail", "ai.warn"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -913,6 +916,22 @@ fn alerts(l: &mut List) {
         if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
         picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
     );
+    if st.found.copilot || cfg.alerts.copilot != Agents::Off {
+        l.section("GitHub Copilot");
+        l.pick(
+            tr("Agents"),
+            tr("The pill tells, a click opens its window"),
+            picks!(cfg.alerts.copilot, alerts.copilot; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
+        );
+    }
+    if st.found.opencode || cfg.alerts.opencode != Agents::Off {
+        l.section("OpenCode");
+        l.pick(
+            tr("Agents"),
+            tr("Cannot tell when it asks for permission"),
+            picks!(cfg.alerts.opencode, alerts.opencode; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
+        );
+    }
     l.section(tr("From other programs"));
     for id in &cfg.alerts.muted {
         let k = id.clone();
@@ -972,29 +991,62 @@ fn keys(l: &mut List) {
     l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
 }
 
+/// How it went when a program was asked for its limits.
+fn asked(o: Outcome, who: Who) -> String {
+    match o {
+        Outcome::None | Outcome::Limits => tr("Starts it for a moment now and then. That costs nothing from the limit"),
+        Outcome::Missing if who == Who::Claude => tr("Claude Code was not found on this computer"),
+        Outcome::Missing => tr("Codex was not found on this computer"),
+        Outcome::Old => tr("Your Claude Code is too old for this. Please update it"),
+        Outcome::Silent => return tr("{} did not answer. Smooth will try again").replace("{}", if who == Who::Claude { "Claude Code" } else { "Codex" }),
+        Outcome::Nothing => tr("It named no limits. Is it up to date and signed in with a plan?"),
+        Outcome::Spent => tr("Stopped until Smooth restarts, as asking was not free"),
+    }
+    .into()
+}
 fn ai(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Where the numbers come from"));
     match st.found.t3 {
         Some(n) => {
-            let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits"));
+            let sub = if cfg.ai.t3 { format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits")) } else { tr("Nothing is read").into() };
             l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
         }
         None => {
             l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
         }
     }
+    if cfg.ai.orca || st.found.orca.is_some() {
+        let sub = match st.found.orca {
+            Some(n) if cfg.ai.orca => format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits")),
+            _ => tr("Nothing is read").into(),
+        };
+        l.toggle("Orca", &sub, cfg.ai.orca, |c| c.ai.orca ^= true);
+    }
     let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {
         (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
         (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
         (false, _, true) => (Claude::Off, tr("Nothing is read")),
+        // It is asked instead of connected.
+        (true, ..) if cfg.ai.ask_claude => (Claude::Code, tr("Reads your limits from Claude Code, never your account")),
         _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),
     };
     let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
     ways.retain(|w| w.1 != Claude::App || st.found.claude);
     l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
-    l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+    l.toggle(tr("Ask Claude Code for its limits"), &asked(st.found.asked[Who::Claude as usize], Who::Claude), cfg.ai.claude && cfg.ai.ask_claude, |c| {
+        c.ai.ask_claude = !(c.ai.claude && c.ai.ask_claude);
+        c.ai.claude |= c.ai.ask_claude;
+    });
+    l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| {
+        c.ai.codex ^= true;
+        c.ai.ask_codex &= c.ai.codex;
+    });
+    l.toggle(tr("Ask Codex for its limits"), &asked(st.found.asked[Who::Codex as usize], Who::Codex), cfg.ai.codex && cfg.ai.ask_codex, |c| {
+        c.ai.ask_codex = !(c.ai.codex && c.ai.ask_codex);
+        c.ai.codex |= c.ai.ask_codex;
+    });
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
         let sub = match st.found.own.get(i) {
@@ -1010,8 +1062,12 @@ fn ai(l: &mut List) {
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
         for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-            let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
-            let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
+            let left = match &p.shown(&cfg.ai, utc(st))[..] {
+                [] => p.balance.as_ref().map_or(String::new(), |b| tr("{} left").replace("{}", &b.text())),
+                [w] => limit(&cfg.ai, w.used),
+                all => all.iter().map(|w| super::bar::percent(cfg.ai.shown(w.used / 100.0))).collect::<Vec<_>>().join(" · "),
+            };
+            let sub = [&p.maker, &left].into_iter().filter(|s| !s.is_empty() && **s != p.name).cloned().collect::<Vec<_>>().join(", ");
             let to = |s: Seat| -> Change {
                 let id = p.id.clone();
                 Rc::new(move |c: &mut Config| {
@@ -1022,13 +1078,15 @@ fn ai(l: &mut List) {
         }
     }
     l.section(tr("On the bar"));
-    l.pick(
-        tr("How much to show"),
-        tr("A click always shows everything"),
-        picks!(cfg.ai.detail, ai.detail; tr("Only rings") => Detail::Rings, tr("Numbers") => Detail::Numbers, tr("Names too") => Detail::Names),
-    );
+    // The page of the island has these too. Once is enough to find them.
+    if l.find.is_none() || !cfg.bar.has(Island::Ai) {
+        island::limits(st).into_iter().for_each(|r| l.put(Island::Ai, r));
+    }
     l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
-    l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
+    if !cfg.ai.both {
+        l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
+    }
+    l.toggle(tr("Accounts of one service together"), tr("In short lines, for those who have many"), cfg.ai.grouped, |c| c.ai.grouped ^= true);
     let on = cfg.bar.zone(Island::Ai).is_some();
     let sub = l.room(Island::Ai);
     l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.show(Island::Ai, !on))));

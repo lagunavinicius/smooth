@@ -3,16 +3,17 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
-use smooth_core::agents::Phase;
+use smooth_core::agents::{Maker, Phase};
 use smooth_core::battery::{rings, Peripheral};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Seat, Several, StartButton, Status, Symbol};
 use smooth_core::date::{minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr};
 use smooth_core::stand;
 use smooth_core::stash::StashKind;
+use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Cmd, Track};
 use smooth_platform::stats::{Disk, Gpu};
@@ -206,7 +207,12 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             st.device_batteries().iter().map(one).collect::<Vec<_>>().join(", ")
         }
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}: {}", p.name, super::widgets::window_name(&w), limit(&st.cfg.ai, w.used))).collect();
+            let all: Vec<_> = on_bar(st)
+                .flat_map(|(p, all)| {
+                    let b = p.balance.as_ref().filter(|_| all.is_empty()).map(|b| format!("{}: {}", p.name, tr("{} left").replace("{}", &b.text())));
+                    all.into_iter().map(|w| format!("{} {}: {}", p.name, super::widgets::window_name(&w), limit(&st.cfg.ai, w.used))).chain(b)
+                })
+                .collect();
             all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
@@ -232,6 +238,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
+                [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
             Pill::Prompt => (format!("{}. {}", tr("Windows is waiting for your permission"), tr("Click to open the prompt")), Act::Window(st.prompt?)),
@@ -258,10 +265,17 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     }
 }
 
-/// The AI accounts on the bar, each with the limit that stands for it.
-pub(super) fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
-    let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+/// The AI accounts on the bar, each with the limits that stand for it. One that has none has a balance.
+pub(super) fn on_bar(st: &State) -> impl Iterator<Item = (&Plan, Vec<Window>)> {
+    st.accounts.iter().zip(seats(&st.cfg.ai, &st.accounts)).filter(|x| x.1 == Seat::Bar).map(|(p, _)| (p, p.shown(&st.cfg.ai, utc(st))))
+}
+/// Limits around each other, the first one outside, in this colour until one is nearly used up.
+fn limit_rings(ui: &Ui, r: Rect, all: &[Window], radius: f32, width: f32, quiet: Color) {
+    for (i, w) in all.iter().enumerate() {
+        let (c, v) = (&ui.c, w.used / 100.0);
+        let col = if v > 0.8 { load_color(c, v) } else { quiet };
+        ui.p.ring(r.cx(), r.cy(), radius - (width + 1.4) * i as f32, width, ui.st.cfg.ai.shown(v), col, load_track(c, v));
+    }
 }
 
 /// 0–1, also of nothing.
@@ -288,10 +302,16 @@ pub fn load_track(c: &Palette, v: f32) -> Color {
         c.track
     }
 }
+pub fn words(ai: &Ai) -> &'static str {
+    if ai.count == Count::Left {
+        tr("{} left")
+    } else {
+        tr("{} used")
+    }
+}
 /// How far a limit is used, in words.
 pub fn limit(ai: &Ai, used: f32) -> String {
-    let words = if ai.count == Count::Left { tr("{} left") } else { tr("{} used") };
-    words.replace("{}", &percent(ai.shown(used / 100.0)))
+    words(ai).replace("{}", &percent(ai.shown(used / 100.0)))
 }
 /// Bytes in a second, told in bits if that is what is wanted.
 pub fn speed(bar: &Bar, v: f64) -> String {
@@ -782,37 +802,64 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Ai => {
-            let mut any = false;
             let cfg = &st.cfg.ai;
-            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
-                // One small thing, quiet until a limit is nearly used up. The rest is a click away.
-                f.x = (f.h - 24.0) / 2.0;
-                f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
-                        let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
-                    }
-                });
-                f.x += (f.h - 24.0) / 2.0;
-                return;
+            // Small things, quiet until a limit is nearly used up. The rest is a click away.
+            let quiet = matches!(cfg.detail, Detail::Rings | Detail::Apart);
+            let marks = matches!(cfg.detail, Detail::Apart | Detail::Marks);
+            // The rings, their lines, and the mark in them.
+            let (size, width, mark) = match (marks, cfg.both) {
+                (true, true) => (29.0, 2.2, 11.0),
+                (true, false) => (26.0, 2.3, 13.0),
+                (false, both) if quiet || both => (23.5, 2.3, 0.0),
+                _ => (20.0, 3.0, 0.0),
+            };
+            let mut all: Vec<_> = on_bar(st).filter(|(p, w)| !w.is_empty() || p.balance.is_some()).map(|(p, w)| (Some(p), w)).collect();
+            if cfg.detail == Detail::Rings && !cfg.both {
+                let first: Vec<_> = all.iter().filter_map(|x| x.1.first().cloned()).take(3).collect();
+                all.retain(|x| x.1.is_empty());
+                if !first.is_empty() {
+                    all.insert(0, (None, first));
+                }
             }
-            for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
-                let shown = cfg.shown(v);
-                f.gap(if any { 12.0 } else { 0.0 });
-                any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+            if all.is_empty() {
+                f.icon(g::BOLT, 14.0, c.dim);
                 f.gap(7.0);
+                f.text(tr("AI limits"), 12.5, 400, c.dim);
+            }
+            let edge = (f.h - size) / 2.0;
+            for (i, (p, windows)) in all.iter().enumerate() {
+                let ringed = !windows.is_empty();
+                match i {
+                    0 if quiet && ringed => f.x = edge,
+                    0 => {}
+                    _ => f.gap(if quiet && ringed { 8.0 } else { 12.0 }),
+                }
+                let mark = if ringed { mark } else { 16.0 };
+                if ringed || marks {
+                    f.add(if ringed { size } else { mark }, |ui, r| {
+                        limit_rings(ui, r, windows, (size - width) / 2.0, width, if quiet { c.dim } else { c.accent });
+                        if let Some(p) = p.filter(|_| marks) {
+                            super::marks::draw(ui.p, &p.maker, r.center(mark, mark), c.text);
+                        }
+                    });
+                }
+                let Some(p) = p.filter(|_| !(quiet && ringed)) else { continue };
+                f.gap(if ringed || marks { 7.0 } else { 0.0 });
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), &percent(1.0), 13.0, 600, c.text);
+                for (i, w) in windows.iter().enumerate() {
+                    f.gap(if i > 0 { 6.0 } else { 0.0 });
+                    f.sized(&percent(cfg.shown(w.used / 100.0)), &percent(1.0), 13.0, 600, if i > 0 { c.dim } else { c.text });
+                }
+                if let Some(b) = p.balance.as_ref().filter(|_| !ringed) {
+                    f.text(&b.text(), 13.0, 600, if b.amount > 0.0 { c.text } else { c.bad });
+                }
             }
-            if !any {
-                f.icon(g::BOLT, 14.0, c.dim);
-                f.gap(7.0);
-                f.text(tr("AI limits"), 12.5, 400, c.dim);
+            if quiet && all.last().is_some_and(|x| !x.1.is_empty()) {
+                f.x += edge;
+                return;
             }
         }
         Island::Github => {
@@ -1238,8 +1285,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let Some(a) = list.first() else { return };
             let waits = a.phase.waits();
             f.gap(11.0);
-            f.add(26.0, |ui, r| match st.t3() {
+            f.add(26.0, |ui, r| match st.app_by(a.by) {
                 Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
+                None if a.by != Maker::T3 => super::marks::draw(ui.p, a.by.name(), r.center(20.0, 20.0), c.text),
                 None => ui.p.icon(g::CODE, r, 16.0, c.dim),
             });
             f.gap(10.0);

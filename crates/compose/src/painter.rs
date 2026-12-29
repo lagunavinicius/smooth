@@ -391,6 +391,20 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// Closed outlines filled with a colour. One inside of another is a hole.
+    pub fn contours(&self, all: &[Vec<(f32, f32)>], col: Color) {
+        let g = self.path(|s| unsafe {
+            for o in all {
+                let Some((first, rest)) = o.split_first() else { continue };
+                s.BeginFigure(v2(first.0, first.1), D2D1_FIGURE_BEGIN_FILLED);
+                rest.iter().for_each(|p| s.AddLine(v2(p.0, p.1)));
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn ring(&self, x: f32, y: f32, radius: f32, width: f32, value: f32, col: Color, track: Color) {
         self.arc(x, y, radius, width, 0.0, 1.0, track);

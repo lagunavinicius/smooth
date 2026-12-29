@@ -6,6 +6,7 @@ pub mod drop;
 pub mod engine;
 pub mod home;
 pub mod island;
+pub mod marks;
 pub mod menu;
 pub mod music;
 pub mod note;

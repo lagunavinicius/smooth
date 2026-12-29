@@ -4,10 +4,12 @@
 //! Nothing here knows about the interface.
 pub mod agents;
 pub mod apps;
+pub mod ask;
 pub mod audio;
 pub mod badges;
 pub mod clipboard;
 pub mod convert;
+pub mod copilot;
 mod counters;
 pub mod desks;
 pub mod downloads;
@@ -25,6 +27,7 @@ pub mod net;
 pub mod night;
 pub mod notify;
 pub mod ocr;
+pub mod opencode;
 pub mod peripherals;
 pub mod power;
 pub mod privacy;

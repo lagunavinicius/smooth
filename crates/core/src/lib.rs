@@ -8,6 +8,7 @@ pub mod bubble;
 pub mod calc;
 pub mod codes;
 pub mod config;
+pub mod copilot;
 pub mod counters;
 pub mod date;
 pub mod downloads;

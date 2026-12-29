@@ -109,16 +109,31 @@ fn head(xml: &str) -> Option<&str> {
     Some(&rest[..end_of_tag(rest)?]).filter(|t| t.starts_with(char::is_whitespace))
 }
 
-/// Where a click on it leads, if that is an address anybody can open. Everything else in `launch` is
-/// for the program that sent it.
-pub fn link(xml: &str) -> Option<String> {
-    let tag = head(xml)?;
-    if !attr(tag, "activationType")?.eq_ignore_ascii_case("protocol") {
-        return None;
-    }
-    attr(tag, "launch").filter(|l| is_link(l))
+/// What a click on a notification does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Click {
+    /// It opens an address.
+    Open(String),
+    /// The program that sent it gets these words back, and only that one knows what they mean.
+    Tell(String),
 }
-/// The same for a sender that says it only in the group of its notifications: the desktop app of Claude keeps
+/// What a click on it does, if it says so.
+pub fn click(xml: &str) -> Option<Click> {
+    let tag = head(xml)?;
+    let words = attr(tag, "launch").filter(|w| !w.is_empty())?;
+    match attr(tag, "activationType").unwrap_or_default().to_ascii_lowercase().as_str() {
+        "protocol" => is_link(&words).then_some(Click::Open(words)),
+        "" | "foreground" | "background" => Some(Click::Tell(words)),
+        _ => None,
+    }
+}
+/// The class that an app of a package names for such words, in the manifest of the package.
+pub fn listener(manifest: &str, app: &str) -> Option<String> {
+    let of = |s: &str, name| attr(&s[..end_of_tag(s)?], name);
+    let own = manifest.split("<Application").skip(1).find(|a| of(a, "Id").is_some_and(|id| id == app))?;
+    of(&own[own.find("ToastNotificationActivation")?..], "ToastActivatorCLSID")
+}
+/// An address for a sender that says it only in the group of its notifications: the desktop app of Claude keeps
 /// those of one session together, and has an address for every session.
 pub fn session(aumid: &str, group: &str) -> Option<String> {
     let id = group.strip_prefix("session-").filter(|_| aumid.starts_with("Claude_"))?;
@@ -319,18 +334,17 @@ mod tests {
     }
     #[test]
     fn finds_where_a_click_leads() {
-        let to = |l: &str| Some(l.to_string());
-        assert_eq!(link(r#"<toast activationType="protocol" launch="ms-settings:printers"><visual/></toast>"#), to("ms-settings:printers"));
-        assert_eq!(link("<?xml version='1.0'?><toast launch='https://example.com/?a=1&amp;b=>' scenario='reminder' activationType = 'Protocol'/>"), to("https://example.com/?a=1&b=>"));
+        let to = |l: &str| Some(Click::Open(l.to_string()));
+        assert_eq!(click(r#"<toast activationType="protocol" launch="ms-settings:printers"><visual/></toast>"#), to("ms-settings:printers"));
+        assert_eq!(click("<?xml version='1.0'?><toast launch='https://example.com/?a=1&amp;b=>' scenario='reminder' activationType = 'Protocol'/>"), to("https://example.com/?a=1&b=>"));
         for x in [
             "",
             "<toast",
             "<toast>",
             "<toasts activationType=\"protocol\" launch=\"a-b:c\"/>",
-            // Only the program itself knows what this means.
-            r#"<toast launch="ms-settings:printers"/>"#,
-            r#"<toast activationType="foreground" launch="ms-settings:printers"/>"#,
             r#"<toast activationType="protocol"/>"#,
+            r#"<toast activationType="foreground" launch=""/>"#,
+            r#"<toast activationType="system" launch="dismiss"/>"#,
             // A button leads somewhere else than the notification.
             r#"<toast><actions><action activationType="protocol" launch="ms-settings:printers"/></actions></toast>"#,
             // Nothing that would start a program or open a file.
@@ -343,8 +357,22 @@ mod tests {
             r#"<toast activationType="protocol" launch=" ms-settings:printers"/>"#,
             r#"<toast activationType="protocol" launch="1a:b"/>"#,
         ] {
-            assert_eq!(link(x), None, "{x}");
+            assert_eq!(click(x), None, "{x}");
         }
+        // Only the program itself knows what this means.
+        let tell = |l: &str| Some(Click::Tell(l.to_string()));
+        assert_eq!(click(r#"<toast launch="ms-settings:printers"/>"#), tell("ms-settings:printers"));
+        assert_eq!(click(r#"<toast activationType="Foreground" launch="action=open&amp;chat=7"/>"#), tell("action=open&chat=7"));
+    }
+    #[test]
+    fn finds_who_hears_a_click() {
+        let m = r#"<Package><Applications><Application Id="Other" Executable="o.exe"><uap:VisualElements/></Application>
+            <Application Id="App" Executable="a.exe"><Extensions><desktop:Extension Category="windows.toastNotificationActivation">
+            <desktop:ToastNotificationActivation ToastActivatorCLSID="849d5497-0c74-4be8-a4e0-6f1b2a4f2c11"/></desktop:Extension></Extensions></Application></Applications></Package>"#;
+        assert_eq!(listener(m, "App").as_deref(), Some("849d5497-0c74-4be8-a4e0-6f1b2a4f2c11"));
+        assert_eq!(listener(m, "Third"), None);
+        assert_eq!(listener("<Application Id=\"App\"/>", "App"), None);
+        assert_eq!(listener("<Application Id=", "App"), None);
     }
     #[test]
     fn leads_to_the_session() {

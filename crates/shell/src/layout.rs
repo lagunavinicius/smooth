@@ -436,7 +436,7 @@ mod tests {
                     body: long.into(),
                     at: 0,
                     face: None,
-                    link: None,
+                    click: None,
                     source: None,
                     asks: false,
                     tray: None,
