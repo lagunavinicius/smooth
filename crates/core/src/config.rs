@@ -73,6 +73,18 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// When the status island names the language of the keyboard. `Auto`: when there is something to choose from.
+    Shows { Auto, Always, Never }
+);
+choice!(
+    /// What the status island shows, unless it is hidden. The microphone and the camera only while they are in use.
+    Symbol { Clock, Weather, Network, Sound, Battery, Microphone, Camera }
+);
+choice!(
+    /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
+    DateShows { Day, Windows, Full, Off }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -209,6 +221,7 @@ pub struct Config {
     pub look: Look,
     pub bar: Bar,
     pub quick: QuickCfg,
+    pub status: Status,
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
@@ -617,6 +630,40 @@ impl Bar {
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
 
+/// What the island with the clock shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Status {
+    pub seconds: bool,
+    pub date: DateShows,
+    /// The date goes below the time.
+    pub two_lines: bool,
+    pub hidden: Vec<Symbol>,
+    pub keyboard: Shows,
+    /// The pill names the new language when it changes.
+    pub keyboard_pill: bool,
+}
+impl Status {
+    pub fn shows(&self, s: Symbol) -> bool {
+        !self.hidden.contains(&s)
+    }
+    pub fn show(&mut self, s: Symbol, on: bool) {
+        self.hidden.retain(|x| *x != s);
+        if !on {
+            self.hidden.push(s);
+        }
+    }
+    /// Is the language of the keyboard worth a place, with these layouts to choose from? One that writes in two ways is
+    /// enough.
+    pub fn names_keyboard(&self, layouts: &[isize]) -> bool {
+        match self.keyboard {
+            Shows::Auto => layouts.len() > 1 || layouts.iter().any(|l| crate::keyboard::writes_two_ways(*l)),
+            Shows::Always => true,
+            Shows::Never => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuickCfg {
@@ -811,6 +858,11 @@ impl Default for QuickCfg {
         Self { tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility], percent: false, all_screens: false, chime: false }
     }
 }
+impl Default for Status {
+    fn default() -> Self {
+        Self { seconds: false, date: DateShows::Day, two_lines: false, hidden: vec![], keyboard: Shows::Auto, keyboard_pill: true }
+    }
+}
 impl Default for Home {
     fn default() -> Self {
         Self { media: true, new_songs: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
@@ -891,6 +943,7 @@ impl Config {
             look: section(&t, "look"),
             bar: section(&t, "bar"),
             quick: section(&t, "quick"),
+            status: section(&t, "status"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
@@ -939,6 +992,15 @@ impl Config {
         let ours = toml::Table::try_from(Config::default()).ok()?;
         t.iter().any(|(k, v)| v.is_table() && ours.contains_key(k)).then(|| Config::parse(text.trim_start_matches('\u{feff}')))
     }
+    /// The same with one thing changed, written like `status.date="full"`.
+    pub fn with(&self, change: &str) -> Option<Config> {
+        let mut t = toml::Table::try_from(self).ok()?;
+        let new = change.parse::<toml::Table>().ok()?;
+        for (section, keys) in new {
+            t.get_mut(&section)?.as_table_mut()?.extend(keys.try_into::<toml::Table>().ok()?);
+        }
+        Some(Config::parse(&t.to_string()))
+    }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
         if t.parse::<toml::Table>().is_err() {
@@ -984,6 +1046,24 @@ mod tests {
         q.toggle(Focus);
         q.toggle(Cast);
         assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
+    }
+    #[test]
+    fn one_thing_is_changed_and_the_rest_stays() {
+        let c = Config::default().with("status.date = \"full\"").unwrap();
+        assert_eq!(c.status, Status { date: DateShows::Full, ..Default::default() });
+        assert_eq!((c.bar, c.general), Default::default());
+        assert!(Config::default().with("nothing.date = 1").is_none() && Config::default().with("full").is_none());
+    }
+    #[test]
+    fn symbols_stay_until_they_are_hidden() {
+        let mut c = Config::parse("[status]\nseconds = true");
+        assert!(Symbol::ALL.iter().all(|s| c.status.shows(*s)));
+        c.status.show(Symbol::Sound, false);
+        c.status.show(Symbol::Clock, false);
+        c.status.show(Symbol::Clock, true);
+        let c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!((c.status.hidden, c.status.seconds), (vec![Symbol::Sound], true));
+        assert_eq!(Config::parse("[status]\nhidden = [\"toaster\"]\nseconds = true").status, Status { seconds: true, ..Default::default() });
     }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
@@ -1354,6 +1434,16 @@ mod tests {
         b.put(Tray, Some(Zone::Left));
         b.toggle_tray_pin("app:mail:1");
         assert_eq!(b.zone(Tray), Some(Zone::Left), "moved away later, it stays there");
+    }
+    #[test]
+    fn the_language_of_the_keyboard_is_named_when_there_is_a_choice() {
+        let status = |s: &str| Config::parse(s).status;
+        let (pl, en, zh) = (0x0415_0415, 0x0409_0409, 0x0804_0804);
+        let auto = status("");
+        assert_eq!([auto.names_keyboard(&[pl]), auto.names_keyboard(&[pl, en]), auto.names_keyboard(&[zh])], [false, true, true]);
+        assert!(status("[status]\nkeyboard = \"always\"").names_keyboard(&[pl]));
+        let never = status("[status]\nkeyboard = \"never\"\nkeyboard_pill = 7");
+        assert!(!never.names_keyboard(&[pl, en]) && never.keyboard_pill);
     }
     #[test]
     fn languages_round_trip() {

@@ -187,6 +187,15 @@ pub fn thousand_points() -> bool {
     reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sThousand").is_some_and(|d| d == ".")
 }
 
+/// A date the way Windows writes it on its own taskbar, with the changes the user made to that.
+pub fn short_date(d: smooth_core::date::Date) -> String {
+    use windows::Win32::Globalization::{GetDateFormatEx, DATE_SHORTDATE};
+    let day = SYSTEMTIME { wYear: d.y as u16, wMonth: d.m as u16, wDay: d.d as u16, ..Default::default() };
+    let mut b = [0u16; 128];
+    unsafe { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(&day), PCWSTR::null(), Some(&mut b), PCWSTR::null()) };
+    text(&b)
+}
+
 /// Choices the user made in Windows that the shell follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SystemLook {

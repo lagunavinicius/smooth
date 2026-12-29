@@ -68,6 +68,9 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode, hotspot, VPN, battery
 saver and muting the microphones.
 
+**The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
+goes to the next.
+
 **Device batteries** (*Settings → Islands*, off at first) shows the level of every connected Bluetooth device that tells
 Windows, and names them in a list on a click. Windows does not know the battery of a mouse or headset with a receiver of its
 own. For those Smooth reads what [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) says, if you

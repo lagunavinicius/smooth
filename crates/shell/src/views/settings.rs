@@ -174,6 +174,8 @@ impl List<'_, '_, '_> {
         if !self.wanted(title, sub) {
             return None;
         }
+        // Away from its page a row says where it belongs. There is a network island and a symbol for the network.
+        let sub = self.find.as_ref().filter(|_| sub.is_empty()).map_or(sub, |f| f.section);
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -294,12 +296,12 @@ impl List<'_, '_, '_> {
             Row::Switch { title, sub, on, act, .. } => self.switch(&title, sub, on, act),
             Row::Head(s) => self.section(s),
             // Four of them side by side would not fit in every language.
-            Row::Pick { part: Part::Rest, sub, items } => {
-                let label = items.iter().find(|x| x.1).map_or("", |x| x.0);
-                let widest = items.iter().map(|x| self.ui.p.measure(x.0, 13.0, 600)).fold(0.0, f32::max);
-                self.select(island::part_name(Part::Rest), sub, label, widest, Menu::Part(i, Part::Rest));
+            Row::Pick { part: part @ (Part::Rest | Part::Date), sub, items } => {
+                let label = items.iter().find(|x| x.1).map_or("", |x| &x.0);
+                let widest = items.iter().map(|x| self.ui.p.measure(&x.0, 13.0, 600)).fold(0.0, f32::max);
+                self.select(island::part_name(part), sub, label, widest, Menu::Part(i, part));
             }
-            Row::Pick { part, sub, items } => self.choose(island::part_name(part), sub, &items.into_iter().map(|(l, on, act)| (l.to_string(), on, act)).collect::<Vec<_>>()),
+            Row::Pick { part, sub, items } => self.choose(island::part_name(part), sub, &items),
             Row::Slide { title, value, shown, slide } => self.amount(title, &shown, value, slide),
             Row::Do { title, sub, label, act, .. } => self.button(&title, sub, label, act),
             Row::Lead { page: to, sub } => {

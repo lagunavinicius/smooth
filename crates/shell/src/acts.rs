@@ -44,6 +44,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Set(_)
             | Act::Only(_)
             | Act::RestartExplorer
+            | Act::Keyboard(_)
     )
 }
 
@@ -120,6 +121,8 @@ impl App {
                 }
             }
             Act::Close => self.close(true),
+            // The menu has the keyboard at the moment.
+            Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),

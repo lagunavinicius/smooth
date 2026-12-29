@@ -54,6 +54,9 @@ pub mod topic {
     pub const STATS: u32 = CPU | MEMORY | DISKS | TRAFFIC;
     pub const PERIPHERALS: u32 = 1 << 30;
     pub const LYRICS: u32 = 1 << 31;
+    pub const KEYBOARD: u32 = 1 << 28;
+    /// Another second on the clock of the bar.
+    pub const SECOND: u32 = 1 << 29;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -82,6 +85,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Islands) => tr("The islands of the bar").into(),
         What::Menu(Menu::Island(i)) => format!("{}, {}", settings::island_name(*i), tr("Menu")),
         What::Menu(Menu::Part(i, p)) => format!("{}, {}", settings::island_name(*i), island::part_name(*p)),
+        What::Menu(Menu::Keyboard) => tr("Keyboard language").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Brief(i) | What::Line(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -92,8 +96,8 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD,
+        What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
@@ -110,6 +114,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Batteries) | What::Widget(I::Batteries) => PERIPHERALS,
         What::Widget(_) => VIEW,
         What::Island(I::Music) | What::Line(I::Music) => MEDIA | ICONS,
+        // A summary has no seconds.
+        What::Brief(I::Status) => CLOCK | WEATHER,
         What::Brief(i) => topics(&What::Island(*i)),
         What::Line(I::Pill) => PILL | MEDIA | NOTES | LISTS,
         // Nothing of it is painted, so what an island shows does not matter here.
@@ -127,6 +133,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
+        What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,

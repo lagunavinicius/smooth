@@ -3,7 +3,7 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{DiskShows, Island};
+use smooth_core::config::{DiskShows, Island, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::i18n::{span, tr};
 use smooth_core::stand;
@@ -39,7 +39,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => pill(f, st),
         Island::Music => song(f, st),
         Island::Status => {
-            if let Some(w) = &st.weather {
+            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
                 f.text(sky_glyph(w.sky, w.day), 12.0, 400, c.text);
                 f.gap(4.0);
                 f.text(&degrees(st, w.temp), 12.0, 600, c.text);
@@ -180,6 +180,11 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Volume => {
             glyph(f, volume_glyph(st), c.text);
             f.sized(&percent(if st.sound.muted { 0.0 } else { st.sound.volume }), "100%", 12.0, 600, c.text);
+        }
+        Pill::Keyboard => {
+            let Some(l) = st.keyboard.layout() else { return };
+            glyph(f, g::KEYBOARD, c.dim);
+            words(f, &l.name);
         }
         // These come out by themselves. This is only for the moment in which they go back.
         Pill::Toast => f.icon(g::BELL, 14.0, c.text),

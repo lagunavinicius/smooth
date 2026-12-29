@@ -2,7 +2,7 @@
 //! rest of the program does, typing stays immediate.
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -36,6 +36,8 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// Keys that may have changed the language of the keyboard, or how its input method writes.
+    Language,
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -49,6 +51,8 @@ pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Whether some island hides at the edge of the screen, where only a pointer finds it.
 pub static ISLANDS: AtomicBool = AtomicBool::new(false);
+/// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
+pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -335,6 +339,25 @@ impl Machine {
     }
 }
 
+/// Whether Windows may type differently after this key. `h` is from before it. Nobody has to be right here: whoever is told
+/// looks for themselves.
+fn may_change_language(vk: u16, down: bool, h: Held, modes: bool) -> bool {
+    let several = [h.win, h.alt, h.shift, h.ctrl].iter().filter(|x| **x).count() > 1;
+    match VIRTUAL_KEY(vk) {
+        // Win+Space changes it when Win is let go.
+        VK_LWIN | VK_RWIN => !down,
+        VK_LSHIFT | VK_RSHIFT | VK_SHIFT => !down && (several || modes),
+        VK_LMENU | VK_RMENU | VK_MENU | VK_LCONTROL | VK_RCONTROL | VK_CONTROL => !down && several,
+        VK_SPACE => !down && (h.win || modes && (h.ctrl || h.shift)),
+        // The key above Tab does it in Thailand.
+        VK_OEM_3 => !down,
+        VK_CAPITAL => !down && modes,
+        // Keys for input methods. Some of them are never let go, as far as Windows says.
+        VIRTUAL_KEY(0x15..=0x1A | 0x1C..=0x1F | 0xF0..=0xF6) => down && modes,
+        _ => false,
+    }
+}
+
 /// The shortcuts of Windows that the shell can carry out by itself.
 fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     if shift {
@@ -437,6 +460,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
                 let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
+                let language = LANGUAGE.load(Relaxed);
+                if language > 0 && may_change_language(vk, down, h, language > 1) {
+                    STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Language)));
+                }
                 let probe = STATE.with_borrow_mut(|(m, post)| {
                     m.agree(vk, h, k.time);
                     if on.switching && !m.alt && !h.alt {
@@ -542,6 +569,20 @@ mod tests {
         for keys in [&[VK_CONTROL][..], &[VK_V], &[VK_CONTROL, VK_MENU, VK_V], &[VK_CONTROL, VK_LWIN, VK_V]] {
             assert!(!held(keys));
         }
+    }
+    #[test]
+    fn only_some_keys_change_the_language() {
+        let none = Held { win: false, alt: false, shift: false, ctrl: false };
+        let shift = Held { shift: true, ..none };
+        let says = |v: VIRTUAL_KEY, down, h, modes| may_change_language(v.0, down, h, modes);
+        // Alt+Shift, Ctrl+Shift and Win+Space, when they are let go.
+        for (v, h) in [(VK_LSHIFT, Held { alt: true, ..shift }), (VK_LMENU, Held { alt: true, ..shift }), (VK_LCONTROL, Held { ctrl: true, ..shift }), (VK_LWIN, Held { win: true, ..none })] {
+            assert_eq!([says(v, true, h, false), says(v, false, h, false)], [false, true]);
+        }
+        // Capital letters are written all the time. Only an input method takes Shift for more.
+        assert_eq!([says(VK_LSHIFT, false, shift, false), says(VK_LSHIFT, false, shift, true)], [false, true]);
+        assert_eq!([says(VK_KANJI, true, none, false), says(VK_KANJI, true, none, true)], [false, true]);
+        assert!(!says(VK_ESCAPE, true, none, true) && !says(VK_A, false, shift, true) && !says(VK_SPACE, false, none, true));
     }
     #[test]
     fn windows_shortcuts_stay_with_windows() {

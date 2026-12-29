@@ -3,7 +3,7 @@ use crate::lyrics::{Id, Lyrics, Words};
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Bar, Config, Hide, Island};
+use smooth_core::config::{Agents, AppsOn, Bar, Config, DateShows, Hide, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
@@ -99,6 +99,8 @@ pub enum Menu {
     Language,
     /// The screens to change the settings for.
     Screens,
+    /// The layouts of the keyboard to choose from.
+    Keyboard,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -115,6 +117,12 @@ pub enum Part {
     Colour,
     /// What the island of the disks tells.
     Disk,
+    /// What the island with the clock shows.
+    Symbols,
+    /// How it writes the date.
+    Date,
+    /// The language of the keyboard, there and in the pill.
+    Keyboard,
     /// Which open apps the bar of each screen shows.
     OpenApps,
     /// The apps that were hidden from the bar.
@@ -320,6 +328,8 @@ pub enum Act {
     MuteApp(String, bool),
     /// Mute all microphones, or none.
     Quiet(bool),
+    /// Type with this layout.
+    Keyboard(isize),
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -462,6 +472,8 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    /// The language the keyboard has changed to.
+    Keyboard,
     Toast,
     /// Windows waits for a yes before something runs as administrator.
     Prompt,
@@ -536,6 +548,9 @@ pub struct State {
     pub night: Option<bool>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// What the keyboard types; without any layouts while nobody wants to know.
+    pub keyboard: os::keyboard::Now,
+    pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -697,6 +712,8 @@ impl State {
             night: None,
             plans: vec![],
             in_use: Default::default(),
+            keyboard: Default::default(),
+            keyboard_until: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -779,6 +796,24 @@ impl State {
     /// Whether dots stand for what is typed here.
     pub fn masked(&self, f: Field) -> bool {
         f == Field::WifiPassword && !self.wifi_show
+    }
+    /// The time at `secs` as the bar shows it.
+    pub fn bar_clock(&self, secs: i64) -> String {
+        if self.cfg.status.seconds {
+            smooth_core::date::clock_seconds(secs, self.h24())
+        } else {
+            self.clock(smooth_core::date::minutes(secs))
+        }
+    }
+    /// Today as the bar would show it.
+    pub fn bar_date(&self, how: DateShows) -> String {
+        let (day, d) = (self.today(), smooth_core::i18n::weekday_short(self.today().weekday()));
+        match how {
+            DateShows::Day => format!("{d} {}", day.d),
+            DateShows::Windows => os::util::short_date(day),
+            DateShows::Full => format!("{d} {}", os::util::short_date(day)),
+            DateShows::Off => String::new(),
+        }
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -917,6 +952,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.keyboard_until.is_some_and(|t| t > now) && self.keyboard.layout().is_some() {
+            Pill::Keyboard
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot

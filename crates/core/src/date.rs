@@ -103,11 +103,18 @@ pub fn stamp(secs: i64) -> String {
 }
 
 pub fn clock(minutes: i64, h24: bool) -> String {
+    time(minutes, h24, String::new())
+}
+/// The same down to the second.
+pub fn clock_seconds(secs: i64, h24: bool) -> String {
+    time(minutes(secs), h24, format!(":{:02}", secs.rem_euclid(60)))
+}
+fn time(minutes: i64, h24: bool, seconds: String) -> String {
     let (h, m) = (minutes / 60 % 24, minutes % 60);
     if h24 {
-        format!("{h}:{m:02}")
+        format!("{h}:{m:02}{seconds}")
     } else {
-        crate::i18n::half_day(h >= 12).replace("{}", &format!("{}:{m:02}", if h % 12 == 0 { 12 } else { h % 12 }))
+        crate::i18n::half_day(h >= 12).replace("{}", &format!("{}:{m:02}{seconds}", if h % 12 == 0 { 12 } else { h % 12 }))
     }
 }
 
@@ -180,6 +187,8 @@ mod tests {
     fn formats() {
         assert_eq!(stamp(Date::new(2026, 12, 25).at(14 * 60 + 3) + 7), "2026-12-25 140307");
         assert_eq!(clock(13 * 60 + 5, true), "13:05");
+        assert_eq!((clock_seconds(5 * 60 + 7, false), clock_seconds(5 * 60 + 7, true)), ("12:05:07 AM".into(), "0:05:07".into()));
+        assert_eq!(clock_seconds(Date::new(2026, 12, 25).at(12 * 60 + 32) + 5, false), "12:32:05 PM");
         assert_eq!(countdown(3723), "1:02:03");
         assert_eq!(span(4 * 3600 + 13 * 60), "4h 13m");
         assert_eq!((span(0), span(4), span(59), span(61), exact(90)), ("0m".into(), "4s".into(), "59s".into(), "1m".into(), "1m 30s".into()));
