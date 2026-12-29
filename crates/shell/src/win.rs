@@ -483,8 +483,10 @@ fn listen(host: isize) -> bool {
         let wc = WNDCLASSW { lpfnWndProc: Some(listener), hInstance: hi.into(), lpszClassName: name, ..Default::default() };
         RegisterClassW(&wc);
         let Ok(h) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
-        // See `host`.
-        let _ = ChangeWindowMessageFilterEx(h, ids[0], MSGFLT_ALLOW, None);
+        // See `host`. Without rights of an administrator Windows gets through anyway, and nobody below us has a reason to.
+        if as_administrator() {
+            hear(h, &ids[..1]);
+        }
         if RegisterShellHookWindow(h).as_bool() && ready.send(()).is_ok() {
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
