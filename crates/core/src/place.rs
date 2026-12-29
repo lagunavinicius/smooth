@@ -28,7 +28,7 @@ pub enum Anchor {
 }
 impl Anchor {
     /// In rows, from the top left.
-    const ALL: [Anchor; 9] = [Anchor::TopLeft, Anchor::Top, Anchor::TopRight, Anchor::Left, Anchor::Middle, Anchor::Right, Anchor::BottomLeft, Anchor::Bottom, Anchor::BottomRight];
+    pub const ALL: [Anchor; 9] = [Anchor::TopLeft, Anchor::Top, Anchor::TopRight, Anchor::Left, Anchor::Middle, Anchor::Right, Anchor::BottomLeft, Anchor::Bottom, Anchor::BottomRight];
     /// How far along the width and the height it is, 0–1.
     fn share(self) -> (f32, f32) {
         ((self as usize % 3) as f32 / 2.0, (self as usize / 3) as f32 / 2.0)
@@ -70,6 +70,15 @@ impl Place {
     }
 }
 
+impl Place {
+    /// The edge it is at, on every screen and in every size. The same as `edge` says of where it is laid, except where a screen is
+    /// so low that it reaches the edge without being meant to.
+    pub fn edge(self) -> Option<Edge> {
+        let row = self.anchor as usize / 3;
+        (row != 1 && self.y <= REACH).then_some(if row == 0 { Edge::Top } else { Edge::Bottom })
+    }
+}
+
 /// In one direction: which anchor, and how far from it. The third its middle is in decides, unless the island is
 /// exactly at one of the anchors: a very wide one can touch the left margin with its middle in the second third.
 fn anchored(at: f32, len: f32, span: f32) -> (usize, f32) {
@@ -98,6 +107,21 @@ pub fn panel(from: Rect, size: (f32, f32), area: Rect) -> Rect {
     let up = from.y - area.y > area.bottom() - from.bottom();
     let hold = Place::of(from, area).anchor.share().0;
     within(rect(from.x + (from.w - size.0) * hold, if up { from.bottom() - size.1 } else { from.y }, size.0, size.1), area)
+}
+
+/// Where something goes that belongs to an island but does not cover it, like its name or a menu: with its middle at `x`, above or
+/// below on the side with more room, where the panel would open too. If it is too high for that it goes beside the island, and over
+/// it only if there is no other place at all. Never off the screen.
+pub fn beside(of: Rect, x: f32, size: (f32, f32), area: Rect, gap: f32) -> Rect {
+    let (w, h) = size;
+    let up = of.y - area.y > area.bottom() - of.bottom();
+    let y = if up { of.y - gap - h } else { of.bottom() + gap };
+    if y >= area.y && y + h <= area.bottom() {
+        return within(rect(x - w / 2.0, y, w, h), area);
+    }
+    let across = if of.cx() < area.cx() { of.right() + gap } else { of.x - gap - w };
+    let fits = across >= area.x && across + w <= area.right();
+    within(rect(if fits { across } else { x - w / 2.0 }, of.cy() - h / 2.0, w, h), area)
 }
 
 /// Whether a dragged island is on its own. `was`: it is already. `want` is where the pointer wants it, and `row` all of the row.
@@ -130,6 +154,12 @@ pub fn snap(want: Rect, area: Rect, bar: f32, others: &[Rect]) -> Snap {
     let (x, v) = pull(want.x, want.w, across);
     let (y, h) = pull(want.y, want.h, down);
     Snap { to: rect(x, y, want.w, want.h), lines: (v, h) }
+}
+
+/// One of the row, held in the hand: along the bar it goes where that is, and only its middle is drawn to the line of the others.
+pub fn on_line(want: Rect, area: Rect, line: f32) -> Rect {
+    let want = within(want, area);
+    rect(want.x, pull(want.y, want.h, vec![(line, 0.5)]).0, want.w, want.h)
 }
 
 /// In one direction: where the nearest line takes it, and that line. Never off the screen, because the margin is always nearer than
@@ -287,6 +317,47 @@ mod tests {
                 let down = anchor as usize / 3 == 0 || anchor as usize / 3 == 1 && inwards == 0.0;
                 assert_eq!((r.y == from.y, r.bottom() == from.bottom()), (down, !down), "{anchor:?} {inwards}");
             }
+        }
+    }
+
+    #[test]
+    fn a_place_knows_its_edge_without_a_screen() {
+        for (area, size) in fitting() {
+            for r in spots(size, area) {
+                let p = Place::of(r, area);
+                // On a tall one the third decides about the anchor, although it may touch the edge.
+                if p.anchor as usize / 3 != 1 {
+                    assert_eq!(p.edge(), edge(r, area), "{p:?} {r:?} on {area:?}");
+                }
+            }
+        }
+        for anchor in Anchor::ALL {
+            let wanted = [Some(Edge::Top), None, Some(Edge::Bottom)][anchor as usize / 3];
+            assert_eq!([0.0, 12.0, 12.5, -5.0].map(|y| Place { anchor, x: 0.0, y }.edge()), [wanted, wanted, None, wanted], "{anchor:?}");
+        }
+    }
+    #[test]
+    fn what_belongs_to_an_island_is_beside_it_and_on_the_screen() {
+        let apart = |a: Rect, b: Rect| a.right() <= b.x + 0.01 || b.right() <= a.x + 0.01 || a.bottom() <= b.y + 0.01 || b.bottom() <= a.y + 0.01;
+        for (area, size) in fitting() {
+            for to in [(90.0, 30.0), (240.0, 180.0), (404.0, 284.0), (230.0, 700.0)] {
+                for of in spots(size, area) {
+                    for x in [of.x + 4.0, of.cx(), of.right() - 4.0] {
+                        let r = beside(of, x, to, area, 10.0);
+                        assert!(to.0 > area.w || r.x >= area.x && r.right() <= area.right() + 0.01, "{r:?} on {area:?}");
+                        assert!(to.1 > area.h || r.y >= area.y && r.bottom() <= area.bottom() + 0.01, "{r:?} on {area:?}");
+                        let room = (of.y - area.y).max(area.bottom() - of.bottom()) >= to.1 + 10.0 || (of.x - area.x).max(area.right() - of.right()) >= to.0 + 10.0;
+                        assert!(apart(r, of) || !room, "{r:?} over {of:?} on {area:?}");
+                    }
+                }
+            }
+        }
+        // At every anchor it goes to the same side as the panel.
+        let area = areas()[0];
+        for anchor in Anchor::ALL {
+            let of = Place { anchor, x: 0.0, y: 0.0 }.lay((230.0, 46.0), area);
+            let (small, large) = (beside(of, of.cx(), (90.0, 30.0), area, 10.0), panel(of, (456.0, 500.0), area));
+            assert_eq!(small.y < of.y, large.y < of.y, "{anchor:?}");
         }
     }
 
