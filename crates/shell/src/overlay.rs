@@ -704,7 +704,9 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
-        let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
+        // A panel belongs to its island as it is when it is out, also while less is left of it.
+        let out: Vec<_> = places.iter().map(|(i, r)| (*i, self.whole(st, *i, *r))).collect();
+        let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &out), ..p });
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
@@ -1053,14 +1055,23 @@ impl Overlay {
     }
     /// Where it is when it is out, so that what opens beside it does so in the right place.
     pub fn place(&self, st: &State, i: Island) -> Option<Rect> {
-        let r = self.island(i)?;
+        self.island(i).map(|r| self.whole(st, i, r))
+    }
+    /// The same for one that is at `r` now.
+    fn whole(&self, st: &State, i: Island, r: Rect) -> Rect {
         match self.row.iter().find(|p| p.kind == i) {
             Some(p) if self.stand(i) != Stand::Out && st.cfg.bar.shrinks(i) => {
                 let h = if i == Island::Pill { views::bar::pill_height(st) } else { views::bar::H };
-                Some(layout::stands_at(st, self.ctx, i, Stand::Out, p.x, (p.w, h)))
+                layout::stands_at(st, self.ctx, i, Stand::Out, p.x, (p.w, h))
             }
-            _ => Some(r),
+            _ => r,
         }
+    }
+    /// Where an island goes once no panel is open on the bar. That of the music moves for nobody.
+    pub fn resting_island(&self, st: &State, i: Island) -> Option<Rect> {
+        let mut ctx = self.ctx;
+        let row = layout::standing(st, &self.gfx.shared, &mut ctx, None, &self.looks);
+        row.places.into_iter().find(|(k, _)| *k == i).map(|(_, r)| r).or_else(|| self.island(i))
     }
 
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
@@ -1123,10 +1134,10 @@ impl Overlay {
                 // The furthest go first, the last one is where the pointer was.
                 let after = if i == Island::Music { Duration::ZERO } else { motion.wave((last - f) * 0.4) };
                 longest = longest.max(after);
-                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
+                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.sinking())
             };
         }
-        longest + motion.popover()
+        longest + motion.sinking()
     }
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.

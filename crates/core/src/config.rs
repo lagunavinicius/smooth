@@ -223,6 +223,8 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// Show a window whole while pointing at its preview.
+    pub peek: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -480,6 +482,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            peek: false,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],

@@ -284,6 +284,51 @@ impl App {
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
+        match peek_change(self.peeked, self.peek_target().map(|t| t.0), self.peek_panel_hovered()) {
+            Peek::Wait => self.after(Tick::Peek, 400),
+            Peek::Switch => self.peek_now(),
+            Peek::End => self.end_peek(),
+            // Between two previews the last one stays.
+            Peek::Gap if !self.waiting(Tick::Peek) => self.after(Tick::Peek, 120),
+            Peek::Gap => {}
+            Peek::Keep => self.cancel(Tick::Peek),
+        }
+    }
+
+    pub fn peek_panel_hovered(&self) -> bool {
+        self.st.cfg.bar.peek
+            && !self.run.hands_off
+            && self.shown.menu.is_none()
+            && matches!(self.grab, Grab::None)
+            && matches!(self.panel(), Some(What::Windows(_)))
+            && matches!(self.hover, Some((_, Slot::Pop, _)))
+    }
+
+    fn peek_target(&self) -> Option<(isize, isize)> {
+        if !self.peek_panel_hovered() {
+            return None;
+        }
+        let (input, Slot::Pop, Some(place)) = self.hover? else { return None };
+        let screen = &self.screens[self.index(input)?];
+        let (spot, _) = screen.spot(Slot::Pop, place)?;
+        let (Act::Window(h) | Act::CloseWindow(h)) = &spot.act else { return None };
+        self.st.wins.iter().any(|w| w.hwnd == *h).then_some((*h, screen.show))
+    }
+    pub fn peek_now(&mut self) {
+        self.cancel(Tick::Peek);
+        if let Some(target) = self.peek_target() {
+            if wins::exists(target.0) && wins::peek(Some(target)) {
+                self.peeked = Some(target.0);
+                return;
+            }
+        }
+        self.end_peek();
+    }
+    pub fn end_peek(&mut self) {
+        self.cancel(Tick::Peek);
+        if self.peeked.take().is_some() {
+            wins::peek(None);
+        }
     }
 
     /// What is left of an island becomes that island again while the pointer is there.
@@ -407,6 +452,7 @@ impl App {
         self.point(n, Some((x, y)));
         self.hide_tip();
         self.tray_hover.end();
+        self.end_peek();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
@@ -638,14 +684,13 @@ impl App {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
         let scale = self.screens[n].scale;
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
-            s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
-        });
-        // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
+        // Not over the Start button or another island.
+        let at = x.clamp(centres[0].1, centres[centres.len() - 1].1) - s.rect.x;
+        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.carry(&id, at, scale));
+        // The others make room.
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
         if to != from {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
@@ -1482,6 +1527,26 @@ impl App {
     }
 }
 
+/// What moving the pointer means for the window that is shown whole.
+#[derive(Debug, PartialEq)]
+enum Peek {
+    Wait,
+    Switch,
+    Keep,
+    Gap,
+    End,
+}
+
+fn peek_change(current: Option<isize>, target: Option<isize>, inside: bool) -> Peek {
+    match (current, target, inside) {
+        (None, Some(_), _) => Peek::Wait,
+        (Some(_), None, true) => Peek::Gap,
+        (Some(_), None, false) => Peek::End,
+        (Some(a), Some(b), _) if a != b => Peek::Switch,
+        _ => Peek::Keep,
+    }
+}
+
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
@@ -1617,6 +1682,16 @@ mod tests {
         assert!(rests_open(Stand::Out, false));
         // A window has come under it meanwhile, or Esc has just closed it.
         assert!(!rests_open(Stand::Detail, false) && !rests_open(Stand::Out, true) && !rests_open(Stand::Away, false));
+    }
+    #[test]
+    fn a_whole_window_shows_after_a_rest_and_changes_at_once() {
+        assert_eq!(peek_change(None, Some(1), true), Peek::Wait);
+        assert_eq!(peek_change(Some(1), Some(1), true), Peek::Keep);
+        assert_eq!(peek_change(Some(1), None, true), Peek::Gap);
+        assert_eq!(peek_change(Some(1), Some(2), true), Peek::Switch);
+        assert_eq!(peek_change(Some(2), None, false), Peek::End);
+        assert_eq!(peek_change(None, None, true), Peek::Keep);
+        assert_eq!(peek_change(None, None, false), Peek::Keep);
     }
 
     #[test]

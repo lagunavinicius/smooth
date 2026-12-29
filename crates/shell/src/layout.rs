@@ -269,6 +269,16 @@ fn inset(st: &State) -> f32 {
 pub fn room(st: &State, ctx: Ctx) -> f32 {
     ctx.h - if st.cfg.bar.floating_panels { inset(st) + MARGIN } else { 24.0 }
 }
+/// What a panel belongs to: opening one closes the one before, which can move its island.
+pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
+    let island = match what {
+        What::Weather => Island::Status,
+        // The rest of the apps opens at its button, not at the island.
+        What::Widget(i) if *i != Island::Apps => *i,
+        _ => return from,
+    };
+    places.iter().find(|p| p.0 == island).map_or(from, |p| p.1)
+}
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let inset = inset(st);
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
@@ -302,6 +312,10 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+}
+/// The same place on an island that slides back because the panel next to it closes.
+pub fn follow_island(x: f32, was: Rect, is: Rect) -> f32 {
+    is.x + (x - was.x).clamp(0.0, is.w)
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
@@ -785,6 +799,23 @@ mod tests {
         assert!(!more_apps(&st, &sh, ctx));
     }
     #[test]
+    fn panels_follow_their_island() {
+        let sh = shared();
+        let (mut ctx, st) = screen(1920.0, 1080.0);
+        let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640.0, 615.0))));
+        let rest = islands(&st, &sh, &mut ctx, None);
+        let at = |places: &[(Island, Rect)], i| places.iter().find(|p| p.0 == i).unwrap().1;
+        for (what, i) in [(What::Weather, Island::Status), (What::Widget(Island::Cpu), Island::Cpu)] {
+            let (old, new) = (at(&open, i), at(&rest, i));
+            assert_ne!(old, new, "an open panel moves its neighbours");
+            assert_eq!(anchored(&what, old, &rest), new);
+            assert_eq!(anchored(&what, old, &[]), old);
+        }
+        let button = rect(902.0, 1033.0, 36.0, 32.0);
+        assert_eq!(anchored(&What::Widget(Island::Apps), button, &rest), button);
+    }
+
+    #[test]
     fn panels_and_menus_stay_on_the_screen() {
         let (ctx, st) = screen(1366.0, 768.0);
         for x in [0.0, 700.0, 1366.0] {
@@ -825,5 +856,21 @@ mod tests {
         let before = row(99);
         assert_eq!(before.len(), 5);
         assert_eq!(row(100), before);
+    }
+    #[test]
+    fn menu_follows_an_island_when_a_panel_closes() {
+        let sh = shared();
+        for order in [vec![Island::Status, Island::Pill, Island::Apps], vec![Island::Apps, Island::Pill, Island::Status]] {
+            let (mut ctx, mut st) = screen(2560.0, 1440.0);
+            st.cfg.bar.order = order;
+            let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640.0, 615.0))));
+            let rest = islands(&st, &sh, &mut ctx, None);
+            let old = open.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
+            let new = rest.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
+            assert_ne!(old.x, new.x);
+            let click = old.x + 24.0;
+            assert_eq!(follow_island(click, old, new), new.x + 24.0);
+            assert_eq!(follow_island(new.x + 24.0, new, new), new.x + 24.0);
+        }
     }
 }

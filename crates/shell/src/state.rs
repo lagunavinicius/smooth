@@ -531,7 +531,8 @@ pub struct State {
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
-    pub wallpaper: Option<Rc<Bitmap>>,
+    /// A small picture of the desktop of each screen.
+    pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub engine: crate::engine::Engine,
     pub recent: Vec<(String, String)>,
@@ -634,7 +635,7 @@ impl State {
             found: Default::default(),
             github: vec![],
             update: Update::default(),
-            wallpaper: None,
+            desktops: Default::default(),
             wallpapers: vec![],
             engine: Default::default(),
             recent: vec![],
@@ -810,6 +811,14 @@ impl State {
     /// The newest files being made, unless somebody has called them off.
     pub fn at_work(&self) -> Option<&Making> {
         self.making.iter().rfind(|m| !m.stop.load(Relaxed))
+    }
+    /// Between two songs Windows reports a pause, or nothing at all, for a moment. Whether that is worth waiting for: the
+    /// pill would show something else in between. `open`: somebody is looking at the button, which must answer at once.
+    pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
+        let Some(now) = &self.track else { return false };
+        let Some(next) = next else { return true };
+        // On an island of its own nothing takes its place.
+        !open && !self.cfg.bar.music_apart() && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
@@ -1019,6 +1028,23 @@ pub mod tests {
         assert_eq!(st.note(2), Some(&note(2)));
         st.notes.clear();
         assert_eq!(st.note(1), None);
+    }
+    #[test]
+    fn the_pill_keeps_the_song_until_the_next_one() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        assert!(!st.between_songs(None, false));
+        let song = |app: &str, playing| os::media::Track { app: app.into(), ..song(playing) };
+        st.track = Some(song("a", true));
+        let (paused, other) = (song("a", false), song("b", false));
+        assert!(st.between_songs(None, false) && !st.between_songs(Some(&song("a", true)), false));
+        assert!(!st.between_songs(Some(&paused), false), "the song stays in the pill anyway");
+        st.now = Date::new(2026, 12, 24).at(14 * 60 + 30);
+        st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600 }];
+        st.cfg.bar.put(Island::Music, false);
+        assert!(st.between_songs(Some(&paused), false));
+        assert!(!st.between_songs(Some(&paused), true) && !st.between_songs(Some(&other), false));
+        st.cfg.bar.put(Island::Music, true);
+        assert!(!st.between_songs(Some(&paused), false) && st.between_songs(None, false));
     }
     #[test]
     fn a_holiday_lasts_all_day() {

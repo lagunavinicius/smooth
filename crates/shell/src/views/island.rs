@@ -172,6 +172,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             v.push(Row::Slide { title: tr("App icon size"), value, shown: format!("{} px", bar.icon_size as u32), slide: Slide::IconSize });
             v.push(switch(tr("Magnify icons"), "", bar.magnify, |c| c.bar.magnify ^= true));
             v.push(switch(tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true));
+            v.push(switch(tr("Peek at windows"), tr("Shows a window whole while pointing at its preview"), bar.peek, |c| c.bar.peek ^= true));
             v.extend(bar.hidden_apps.iter().map(|id| {
                 let gone = id.clone();
                 let act = set(move |c| c.bar.hidden_apps.retain(|x| *x != gone));
@@ -308,7 +309,7 @@ pub mod tests {
         let all: Vec<Row> = Island::ALL.iter().flat_map(|i| rows(&st, *i)).collect();
         let made = after(&st.cfg, acts(&all).into_iter());
         type Get = fn(&Bar) -> String;
-        let old: [(&str, Get); 12] = [
+        let old: [(&str, Get); 13] = [
             ("colour of the music", |b| format!("{:?}", b.music_color)),
             ("music at the top", |b| format!("{}", b.music_top)),
             ("lyrics", |b| format!("{}", b.lyrics)),
@@ -318,6 +319,7 @@ pub mod tests {
             ("magnify", |b| format!("{}", b.magnify)),
             ("names", |b| format!("{}", b.labels)),
             ("hidden apps", |b| format!("{:?}", b.hidden_apps)),
+            ("windows shown whole", |b| format!("{}", b.peek)),
             ("windows left out", |b| format!("{:?}", b.always_show)),
             ("rest", |b| format!("{:?}", b.rest)),
             ("islands", |b| format!("{:?}", b.order)),

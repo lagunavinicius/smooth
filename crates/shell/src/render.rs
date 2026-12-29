@@ -897,7 +897,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
     };
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
     let px = gfx.offscreen(pw, ph, scale, |p| {
-        match &st.wallpaper {
+        match st.desktops.get(&ctx.monitor) {
             Some(b) => p.image(b, p.area(), 0.0, 1.0),
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
         }
@@ -964,7 +964,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 p.blur(9);
             }
         }
-        st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
+        st.desktops.insert(1, Bitmap::new(p.w, p.h, p.bgra));
     }
     st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
     st.black = Palette::new(true, st.accent, st.cfg.look.tint);

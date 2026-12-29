@@ -345,6 +345,9 @@ With `Bar::lyrics`, off from the start, the open player shows the words of the s
 
 ## Moving windows
 
+Pointing at a preview can show the window whole, if that is switched on. Windows has no public call for it, only `dwmapi` number 113
+(`wins::peek`). It ends with whatever closes the previews, and the guard ends it for a program that is gone.
+
 A preview dragged out of the bar becomes a card of its own (`Overlay::haul`). It follows the pointer without a spring, on every
 screen it touches, so between two screens each shows its part. The outline is where the window will go; no outline means that
 letting go changes nothing: over the bar, over the place the preview came from, or on the same screen for a maximised window.

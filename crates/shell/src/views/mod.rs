@@ -28,7 +28,7 @@ pub mod topic {
     pub const SOUND: u32 = 1 << 2;
     pub const NET: u32 = 1 << 3;
     pub const POWER: u32 = 1 << 4;
-    pub const STATS: u32 = 1 << 5;
+    pub const CPU: u32 = 1 << 5;
     pub const APPS: u32 = 1 << 6;
     pub const ICONS: u32 = 1 << 7;
     pub const NOTES: u32 = 1 << 8;
@@ -48,8 +48,12 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
-    pub const PERIPHERALS: u32 = 1 << 25;
-    pub const LYRICS: u32 = 1 << 26;
+    pub const MEMORY: u32 = 1 << 25;
+    pub const DISKS: u32 = 1 << 26;
+    pub const TRAFFIC: u32 = 1 << 27;
+    pub const STATS: u32 = CPU | MEMORY | DISKS | TRAFFIC;
+    pub const PERIPHERALS: u32 = 1 << 30;
+    pub const LYRICS: u32 = 1 << 31;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -93,7 +97,10 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
-        What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
+        What::Island(I::Memory) => MEMORY,
+        What::Island(I::Cpu) => CPU,
+        What::Island(I::Disk) => DISKS,
+        What::Island(I::Network) => TRAFFIC,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,

@@ -94,8 +94,10 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
-    /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
-    Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
+    /// The desktop picture of every screen, the accent colour of the main one, and blurred pictures for the glass.
+    Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
+    /// The wallpaper may have changed.
+    DesktopChanged,
     Wallpapers(Vec<String>),
     /// About Wallpaper Engine, and during which opening of its panel that was asked.
     Engine(u64, crate::engine::News),
@@ -630,21 +632,33 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     plan
 }
 
-/// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
-pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
+static LOOK: AtomicU64 = AtomicU64::new(0);
+/// The longer side of the small picture of a desktop.
+const SMALL: f32 = 480.0;
+/// `screens`: all with a bar, the main one first, as id, x, y, width, height. `blur`: whether the glass needs pictures too.
+pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: bool) {
     let link = link.clone();
+    let turn = LOOK.fetch_add(1, SeqCst) + 1;
     thread("wallpaper", move || {
-        let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
-        let accent = smooth_core::color::accent(&small.rgba());
-        let blurred = screens
-            .into_iter()
-            .map(|(id, x, y, w, h)| {
-                let mut p = os::wallpaper::pixels(&os::wallpaper::current(x + w / 2, y + h / 2), (w / 8).max(1) as u32, (h / 8).max(1) as u32);
+        let (mut small, mut accent, mut blurred) = (vec![], None, vec![]);
+        for (id, x, y, w, h) in screens {
+            let now = os::wallpaper::current(x + w / 2, y + h / 2);
+            let k = SMALL / w.max(h).max(1) as f32;
+            let p = os::wallpaper::pixels(&now, ((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
+            if small.is_empty() {
+                accent = smooth_core::color::accent(&p.rgba());
+            }
+            small.push((id, p));
+            if blur {
+                let mut p = os::wallpaper::pixels(&now, (w / 8).max(1) as u32, (h / 8).max(1) as u32);
                 p.blur(9);
-                (id, p)
-            })
-            .collect();
-        link.send(Msg::Wallpaper(small, accent, blurred));
+                blurred.push((id, p));
+            }
+        }
+        // Drop the result if a newer check has started.
+        if LOOK.load(SeqCst) == turn {
+            link.send(Msg::Wallpaper(small, accent, blurred));
+        }
     });
 }
 
