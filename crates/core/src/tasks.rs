@@ -94,22 +94,33 @@ pub fn by_use(windows: &[isize], recent: &[isize]) -> Vec<isize> {
     out
 }
 
-/// How far the first press of Alt+Tab goes from the window that was used last. That one is in use, unless it is the `desktop`,
-/// as after “Show desktop”: then it is the one to go back to.
-pub fn first_step(desktop: bool, back: bool) -> isize {
-    match () {
-        _ if back => -1,
-        _ if desktop => 0,
-        _ => 1,
+/// Only the windows that are here, or all of them if none is: there would be nothing to choose from.
+pub fn nearby(mut windows: Vec<isize>, here: impl Fn(isize) -> bool) -> Vec<isize> {
+    if windows.iter().any(|w| here(*w)) {
+        windows.retain(|w| here(*w));
+    }
+    windows
+}
+
+/// Which of the windows of `by_use` Alt+Tab begins with: the one that was in use before this one. The last one itself
+/// if it is not what is in front, because it was minimized or something without a place in the list is there, such as
+/// the desktop.
+pub fn begin(windows: &[isize], recent: &[isize], minimized: bool, back: bool) -> usize {
+    let n = windows.len().max(1);
+    let away = minimized || windows.first() != recent.first();
+    match (back, away) {
+        (true, _) => n - 1,
+        (false, true) => 0,
+        (false, false) => 1 % n,
     }
 }
 
-/// Leave out of Alt+Tab what is not open any more. Returns which one is chosen now: the same as before, or the one after it if
-/// that is gone.
-pub fn still_open(list: &mut Vec<isize>, chosen: usize, open: impl Fn(isize) -> bool) -> usize {
-    let before = list.iter().take(chosen).filter(|w| open(**w)).count();
-    list.retain(|w| open(*w));
-    before.min(list.len().saturating_sub(1))
+/// Take window `gone` out of a list in which number `chosen` is selected. Returns the number that is selected now: the
+/// same window as before, or else the one that takes its place.
+pub fn leave(list: &mut Vec<isize>, chosen: usize, gone: isize) -> usize {
+    let before = list.iter().position(|w| *w == gone).is_some_and(|i| i < chosen);
+    list.retain(|w| *w != gone);
+    (chosen - before as usize).min(list.len().saturating_sub(1))
 }
 
 /// What stands for a window in the previews of the bar and in Alt+Tab.
@@ -343,6 +354,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn alt_tab_goes_back_to_a_window_that_is_out_of_sight() {
+        let windows = [1, 2, 3];
+        let first = |recent: &[isize], minimized| windows[begin(&windows, recent, minimized, false)];
+        assert_eq!(first(&[1, 2, 3], false), 2, "the one before");
+        assert_eq!(first(&[1, 2, 3], true), 1, "it was minimized, and nothing else is in front");
+        assert_eq!(first(&[9, 1, 2, 3], false), 1, "the desktop is in front");
+        assert_eq!(windows[begin(&windows, &[1], false, true)], 3, "backwards");
+        assert_eq!((begin(&[1], &[1], false, false), begin(&[], &[], false, false)), (0, 0));
+    }
+    #[test]
+    fn a_screen_without_windows_offers_those_of_the_others() {
+        assert_eq!(nearby(vec![3, 1, 2], |w| w < 3), [1, 2]);
+        assert_eq!(nearby(vec![3, 1, 2], |w| w > 3), [3, 1, 2]);
+    }
+    #[test]
+    fn closing_a_window_keeps_the_choice() {
+        let left = |chosen, gone| {
+            let mut v = vec![1, 2, 3, 4];
+            let n = leave(&mut v, chosen, gone);
+            v[n]
+        };
+        assert_eq!((left(2, 1), left(2, 4)), (3, 3), "another one: still the same window");
+        assert_eq!((left(1, 2), left(3, 4)), (3, 3), "itself: the next one, or at the end the one before");
+        assert_eq!(left(2, 9), 3, "one that is not there");
+        assert_eq!(leave(&mut vec![1], 0, 1), 0);
+    }
+    #[test]
     fn one_click_can_replace_an_app_menu_but_not_reopen_it() {
         let discord = Some("discord");
         let spotify = Some("spotify");
@@ -413,25 +451,6 @@ mod tests {
             used(&mut recent, h);
         }
         assert_eq!(recent, [1, 2]);
-    }
-    #[test]
-    fn from_the_desktop_alt_tab_goes_to_the_window_used_last() {
-        assert_eq!((first_step(false, false), first_step(true, false)), (1, 0));
-        assert_eq!((first_step(false, true), first_step(true, true)), (-1, -1), "backwards the last one is the first in any case");
-    }
-    #[test]
-    fn what_closes_during_alt_tab_leaves_no_empty_place() {
-        let after = |chosen, gone: &[isize]| {
-            let mut list = vec![1, 2, 3, 4];
-            let chosen = still_open(&mut list, chosen, |w| !gone.contains(&w));
-            (list.get(chosen).copied(), list.len())
-        };
-        assert_eq!(after(2, &[]), (Some(3), 4));
-        assert_eq!(after(2, &[1]), (Some(3), 3), "still the same one");
-        assert_eq!(after(2, &[4]), (Some(3), 3));
-        assert_eq!(after(2, &[3]), (Some(4), 3), "the next one has moved up");
-        assert_eq!(after(3, &[4]), (Some(3), 3));
-        assert_eq!(after(1, &[1, 2, 3, 4]), (None, 0));
     }
     #[test]
     fn a_window_without_a_picture_has_its_icon() {

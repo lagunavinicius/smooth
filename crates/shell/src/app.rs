@@ -14,7 +14,9 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Shows, StartButton, Symbol, TellOn, Theme, Tile};
+use smooth_core::config::{
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -93,6 +95,8 @@ pub enum Tick {
     /// What is being dragged hangs straight again.
     Level,
     Reveal,
+    /// A finger has rested long enough to mean the right button.
+    Hold,
     /// Is the window on the pointer still wanted there?
     Haul,
     /// Icons of what is being started hop again.
@@ -195,6 +199,7 @@ pub struct Services {
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
     pub keyboard: Option<Sender<keyboard::Ask>>,
+    pub desks: Option<os::desks::Watch>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub batteries: Sender<os::peripherals::Cmd>,
@@ -268,8 +273,20 @@ pub struct App {
     pub last: (i32, i32),
     /// Cursor position when the switcher opened; hover selection waits until it moves.
     pub switch_cursor: Option<(i32, i32)>,
+    /// Where and when a click opened the panel.
+    pub opened: Option<((i32, i32), Instant)>,
+    /// The screen the windows to choose from were gathered for.
+    pub switch_on: isize,
+    /// The finger on a touch screen.
+    pub finger: Option<crate::input::Touching>,
+    /// Where it was last, and when. The pointer stays behind while a finger is used.
+    pub touched: Option<((i32, i32), Instant)>,
+    /// The window for which the keyboard on the screen was called.
+    pub keyboard: Option<isize>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    /// The wheel where a whole swipe is one step.
+    pub steps: smooth_core::wheel::Steps,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     /// The page of the settings the keyboard has just left: it goes on at what leads back there.
@@ -417,6 +434,7 @@ impl App {
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             keyboard: None,
+            desks: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             batteries: os::peripherals::start(link.post(Msg::PeripheralBatteries)),
@@ -460,8 +478,14 @@ impl App {
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
+            opened: None,
+            switch_on: 0,
+            finger: None,
+            touched: None,
+            keyboard: None,
             key_used: false,
             turned: 0,
+            steps: Default::default(),
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus_page: None,
@@ -765,6 +789,11 @@ impl App {
         if mixing != std::mem::replace(&mut self.mixing, mixing) {
             let _ = self.to.audio.send(audio::Cmd::Watch(mixing));
         }
+        if self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops {
+            self.to.desks = None;
+        } else if self.to.desks.is_none() {
+            self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let card = self.music_card();
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -987,6 +1016,7 @@ impl App {
                     self.look_around();
                 }
             }
+            Tick::Hold => self.finger_held(),
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
@@ -1567,6 +1597,10 @@ impl App {
             // It may still be on its way when nobody wants to know any more.
             Msg::Keyboard(now) if self.to.keyboard.is_some() => self.typed_with(now),
             Msg::Keyboard(_) => {}
+            Msg::Desks(d) => {
+                self.st.desks = d;
+                self.dirty |= topic::APPS;
+            }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::NotSaved(p) => self.not_saved(&p),
@@ -2056,6 +2090,7 @@ impl App {
         keys::THEIR_START.store(self.st.cfg.search.windows_start, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
+        keys::SAME_APP.store(alt_tab && self.st.cfg.switcher.same_app, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
@@ -2154,7 +2189,8 @@ impl App {
 
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
-        let all = self.lister.list();
+        let (on_bar, in_switcher) = wins::all_desktops();
+        let all = self.lister.list(on_bar || in_switcher);
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
@@ -2184,7 +2220,8 @@ impl App {
         let list: Vec<wins::Win> = all.into_iter().filter(|(w, aside)| smooth_core::tasks::shown(&owner[&w.hwnd], *aside, &st.cfg.bar.always_show)).map(|w| w.0).collect();
         // From here on the others do not exist.
         owner.retain(|h, _| list.iter().any(|w| w.hwnd == *h));
-        let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
+        st.away = list.iter().map(|w| w.hwnd).filter(|h| !on_bar && wins::elsewhere(*h)).collect();
+        let pairs: Vec<(isize, String)> = list.iter().filter(|w| !st.away.contains(&w.hwnd)).map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
             // of one's own is in the settings.
@@ -2210,13 +2247,13 @@ impl App {
             st.prompt = prompt;
             self.dirty |= topic::PILL;
         }
-        if st.switch.iter().any(|h| !owner.contains_key(h)) {
-            st.selected = smooth_core::tasks::still_open(&mut st.switch, st.selected, |h| owner.contains_key(&h));
-            self.switch_all.retain(|h| owner.contains_key(h));
-            self.dirty |= topic::VIEW;
-        }
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.recent.retain(|h| wins::exists(*h));
+        for h in self.switch_all.clone() {
+            if !self.st.wins.iter().any(|w| w.hwnd == h) {
+                self.unlist(h);
+            }
+        }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -2436,12 +2473,12 @@ impl App {
         let told = st.tells(monitor) && (code || toast) || st.prompt.is_some();
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
-    /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
+    /// Where the pointer is on the desktop, or where a finger was a moment ago. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
-        if self.run.hands_off {
-            self.last
-        } else {
-            util::cursor()
+        match self.touched {
+            _ if self.run.hands_off => self.last,
+            Some((at, when)) if when.elapsed() < crate::input::RESTS => at,
+            _ => util::cursor(),
         }
     }
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
@@ -2540,6 +2577,7 @@ impl App {
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        self.cover();
         // Before the keyboard: a hidden window cannot have it.
         self.leave_to_game();
         self.passing = None;
@@ -2689,6 +2727,7 @@ impl App {
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.shut = p.what == What::Music && self.on_music().is_some();
+        self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),
             What::Start => self.theirs.closed(),
@@ -2714,6 +2753,14 @@ impl App {
         self.before = 0;
         self.leave_to_game();
     }
+    /// While the switcher is open a click anywhere is about it, on every screen. It has no focus to lose that would tell of
+    /// a click beside it.
+    fn cover(&mut self) {
+        let on = self.panel() == Some(&What::Switcher);
+        for s in &mut self.screens {
+            s.cover(&self.st, on);
+        }
+    }
     /// On the screen of a game nothing of ours takes clicks, unless it was called there. The bar on another screen
     /// still does: a click that went through it would hit whatever is behind, and take the game's screen for nothing.
     fn leave_to_game(&self) {
@@ -2727,7 +2774,7 @@ impl App {
         let mine = wins::foreground();
         if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
             // The window that was in front may be the one that was just closed.
-            let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
+            let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd) && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd));
             if let Some(w) = next {
                 wins::activate(w);
             }
@@ -3513,7 +3560,7 @@ pub fn start(run: Run) -> Result<()> {
 
 /// The windows that can cover something. `behind`: those the desktop was raised over.
 fn in_sight<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Item = &'a wins::Win> {
-    wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd))
+    wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd) && !wins::elsewhere(w.hwnd))
 }
 
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {

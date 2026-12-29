@@ -37,7 +37,7 @@ impl Rest {
 }
 /// These are nothing but buttons and icons, so there is nothing to sum up.
 pub fn has_summary(i: Island) -> bool {
-    !matches!(i, Island::Tray | Island::Wallpaper | Island::ShowDesktop)
+    !matches!(i, Island::Tray | Island::Wallpaper | Island::Desktops | Island::ShowDesktop)
 }
 
 /// Reads what is set for each island. A wrong entry, or one for an island this version does not have, loses only itself.
@@ -217,7 +217,7 @@ mod tests {
     fn what_cannot_be_summed_up_is_full() {
         for &i in Island::ALL {
             let of = |r| Rest::of(&BTreeMap::from([(i, r)]), i);
-            let button = [Island::Tray, Island::Wallpaper, Island::ShowDesktop].contains(&i);
+            let button = [Island::Tray, Island::Wallpaper, Island::Desktops, Island::ShowDesktop].contains(&i);
             assert_eq!(of(Rest::Summary), Some(if button { Rest::Full } else { Rest::Summary }), "{i:?}");
             assert_eq!((of(Rest::Full), of(Rest::Detail)), (Some(Rest::Full), Some(Rest::Detail)));
             assert_eq!(Rest::of(&BTreeMap::new(), i), None);

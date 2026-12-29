@@ -13,6 +13,7 @@ pub mod downloads;
 pub mod drops;
 pub mod edit;
 pub mod feeds;
+pub mod finger;
 pub mod flow;
 pub mod habits;
 pub mod hush;
@@ -42,6 +43,7 @@ pub mod toast;
 pub mod tray_menu;
 pub mod usage;
 pub mod wallpaper_engine;
+pub mod wheel;
 pub mod zip;
 
 pub use smooth_shapes::{color, geom, rect, Rect};

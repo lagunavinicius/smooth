@@ -161,6 +161,9 @@ not return within the time Windows allows, it would be removed without notice, s
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
 
+The key above Tab is known by its place, because what it types depends on the keyboard. With Alt it goes through the windows of the app in
+front, but only when that is switched on: Japanese input methods and some editors use this shortcut.
+
 Windows opens its own Start when Win is released and no other key came in between, so a key without a meaning is slipped in. While some games
 run, even minimised, Windows takes no keys from other programs. That is tried out when Win goes down in a game, and outside of one once Windows
 has refused a key, until it takes one again. Not at every press: other programs see that key too, and Telegram lost the next letter over it. If it
@@ -184,6 +187,18 @@ The keys for the brightness never reach a program at all, and by the time Window
 `platform/indicator.rs` keeps that window transparent for as long as the pill does the talking. When it opens and the brightness changes at the
 same moment, it is closed and the pill speaks (off until somebody wants it); otherwise it is about something else, such as flight mode, and can be seen 150 ms later. A
 brightness that changes by itself has no window, and nothing is said. The guard and `--restore` make the window visible again.
+
+## Fingers
+
+A finger arrives as pointer messages and never becomes a mouse: a mouse would stay where the finger was lifted, light things up and open
+previews there. What it wants is decided once, in `core/finger.rs`: a tap is a click, resting is the right button, sideways on the bar or on
+a slider drags, up and down scrolls. A list that was pushed goes on with a spring whose stiffness follows from its speed and from how far it may
+go, so it neither jerks when the finger lifts nor runs over the end. Pens still arrive as the mouse.
+
+What would leave with the pointer, such as a bar called from the edge, stays four seconds after a finger was there.
+
+Tapping a field calls the keyboard of Windows. Where it covers the bottom of a screen, that screen is that much lower until the field is left, so
+the bar and its panels move above it. In other programs Windows shows that keyboard by itself, and has no public way to ask for it there.
 
 ## The language of the keyboard
 
@@ -441,6 +456,13 @@ Windows keeps it on its screen otherwise. Everything is posted, never sent, so a
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
+## Virtual desktops
+
+The public interface of Windows (`IVirtualDesktopManager`) only tells on which desktop a window is. Those that can do more are private and
+change from version to version. So the island reads what Explorer writes into the registry (`platform/desks.rs`; the thread that waits for
+changes there exists only while the island or the wheel needs it), and presses Win+Ctrl+→ and the like to change something. A notch of the
+wheel is a step there, and so is a whole swipe on a touchpad (`core/wheel.rs`).
+
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
@@ -626,4 +648,4 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - An assistant to chat with: not before 1.0. It needs keys, a renderer for answers, and a good reason to be in a shell.
 - Updates that install themselves: a shell should not restart in the middle of something.
-- Replacing Win+Tab and virtual desktops: Windows has no public interface for them.
+- Replacing Win+Tab and virtual desktops: Windows has no public interface for them, so the island uses the shortcuts of Windows.

@@ -100,6 +100,15 @@ Not released yet. This is what is in so far; more is on its way.
 - A click on the clock can open a calendar of its own, with the whole month and the events of the day (Settings → Islands).
 - The weather shows seven days with the chance of rain, the hours of the day you click, the UV index and the next sunrise or sunset. Air
   quality can be switched on.
+- Windows in Alt+Tab have a button to close them: point at one and click the ×. Ctrl+W closes the chosen one, like Delete.
+- The bar and its panels work with a finger: tap, hold for the menu, push lists with momentum, and drag islands and apps along the bar. The
+  keyboard on the screen comes when you tap a field, and the panel makes room for it.
+- An island for your virtual desktops, as dots or numbers. Click one to go there, turn the wheel for the next, click the one you are on for
+  Task View, or right-click to add or close one. Off by default, under Settings → Islands.
+- The mouse wheel over the bar can switch virtual desktops instead of changing the volume, under Settings → Bar.
+- Alt+Tab can show only the windows of the screen you are on, choose windows only by click, and open at the bar instead of in the middle.
+  All off by default, under Settings → Apps and windows.
+- Alt and the key above Tab can go through the windows of the app in front. Off by default, under Settings → Shortcuts.
 
 ### Better
 
@@ -162,6 +171,9 @@ Not released yet. This is what is in so far; more is on its way.
 - When focus ends, Smooth says who wrote in the meantime.
 - A file can be taken off the recent ones with a right click. The file itself stays.
 - The settings say how to add holidays to the calendar.
+- A click beside Alt+Tab closes it without switching.
+- Alt+Tab opens a little faster.
+- Windows on all desktops are on the bar and in Alt+Tab when Windows is set that way.
 
 ### Fixed
 
@@ -222,6 +234,9 @@ Not released yet. This is what is in so far; more is on its way.
 - A date typed into the search is no longer taken for a sum.
 - Store games in full screen are on the bar, and Alt+Tab gets out of them.
 - File dialogs no longer leave an empty icon on the bar behind.
+- After minimising a window, Alt+Tab goes back to it first.
+- Win+← and Win+→ also move windows while a game keeps other shortcuts from working.
+- A second click on the button that opened Start or a panel closes it, also when the panel has grown over that button.
 
 ## 0.6.0
 

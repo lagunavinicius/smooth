@@ -381,7 +381,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Home
         }
-        "switcher" => What::Switcher,
+        "switcher" => {
+            st.pointed = st.switch.get(st.selected).copied();
+            What::Switcher
+        }
         "windows" => What::Windows("Notes".into()),
         // With some that Windows has no picture of.
         "switcher-missing" | "windows-missing" => {
@@ -516,6 +519,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-date" => What::Menu(Menu::Part(Island::Status, Part::Date)),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-idle" => What::Menu(Menu::Part(Island::Pill, Part::AtRest)),
+        "menu-desktops" => What::Menu(Menu::Desktops),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "note-over" => {
             st.toast = Some(over(st));
@@ -1393,6 +1397,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.keyboard.layouts = vec![layout(1, "en", "US", "English"), layout(2, "pl", "PL", "Polish")];
     smooth_core::keyboard::label(&mut st.keyboard.layouts);
     st.keyboard.id = 1;
+    st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| os::desks::Desk { id: n.to_string(), name: name.to_string() }).collect();
+    st.desks.shown = 1;
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     use smooth_core::battery::Peripheral;

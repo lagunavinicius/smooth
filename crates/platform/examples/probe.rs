@@ -24,11 +24,11 @@ fn main() {
             }
             "wins" => {
                 let l = wins::Lister::default();
-                for (w, aside) in l.list() {
+                for (w, aside) in l.list(false) {
                     println!("{} [{}] {} min={} full={:?} left out={aside:?}", w.title.chars().take(24).collect::<String>(), w.aumid, w.exe, w.minimized, wins::fullscreen(w.hwnd));
                 }
                 let t = Instant::now();
-                l.list();
+                l.list(false);
                 println!("second listing {:?}", t.elapsed());
             }
             "apps" => {

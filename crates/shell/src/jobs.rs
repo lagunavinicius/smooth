@@ -59,6 +59,7 @@ pub enum Msg {
     /// Windows is in Xbox mode, or no longer.
     Xbox(bool),
     Keyboard(os::keyboard::Now),
+    Desks(os::desks::Desks),
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),

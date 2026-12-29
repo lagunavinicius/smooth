@@ -7,7 +7,7 @@ use smooth_core::agents::Phase;
 use smooth_core::battery::{rings, Peripheral};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Count, Detail, DiskShows, Edge, Island, Percentage, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Count, Desks, Detail, DiskShows, Edge, Island, Percentage, StartButton, Status, Symbol};
 use smooth_core::date::{minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr};
@@ -133,6 +133,7 @@ pub fn main(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     whole(st, i, monitor).or_else(|| match i {
         Island::Status => Some((tr("Quick settings").into(), Act::Toggle(What::Quick(Quick::Main)))),
         Island::Apps => Some((tr("Start").into(), Act::Toggle(What::Start))),
+        Island::Desktops => Some((tr("Virtual desktops").into(), Act::TaskView)),
         Island::Tray => Some((tr("Tray icons").into(), Act::Open(What::Quick(Quick::Main)))),
         _ => None,
     })
@@ -212,7 +213,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
 
@@ -419,10 +420,43 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         f.add(36.0, |ui, r| {
             let q = r.center(36.0, 32.0);
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
+            ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Quick(Quick::Main)));
         });
     }
     f.gap(5.0);
+}
+
+/// What a virtual desktop is called.
+pub fn desk_name(st: &State, n: usize) -> String {
+    match st.desks.all.get(n).map_or("", |d| &d.name) {
+        "" => tr("Desktop {}").replace("{}", &(n + 1).to_string()),
+        name => format!("{} · {name}", n + 1),
+    }
+}
+fn desks(f: &mut Flow, st: &State) {
+    let c = f.c;
+    f.gap(8.0);
+    for (n, d) in st.desks.all.iter().enumerate() {
+        let on = n == st.desks.shown;
+        let w = if st.cfg.bar.desktops == Desks::Numbers || on { 26.0 } else { 18.0 };
+        f.add(w, |ui, r| {
+            let name = desk_name(st, n);
+            let s = ui.spot(r.center(w, 30.0), &name, 10.0, Act::Desktop(n));
+            s.alt = Act::Open(What::Menu(Menu::Desktops));
+            s.role = Role::Radio(on);
+            s.tip = Some(name);
+            if st.cfg.bar.desktops == Desks::Dots {
+                let (w, col) = if on { (20.0, c.accent) } else { (7.0, c.faint) };
+                // It keeps its identity, so it stretches when it becomes the one that is shown.
+                return ui.out.sprites.push(Sprite { key: format!("desk:{}", d.id), r: r.center(w, 7.0), draw: Drawn::Dot(col), magnify: false });
+            }
+            if on {
+                ui.p.fill(r.center(22.0, 22.0), 11.0, c.accent);
+            }
+            ui.center(&(n + 1).to_string(), r, 12.0, 600, if on { c.on_accent } else { c.dim });
+        });
+    }
+    f.gap(8.0);
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
@@ -433,6 +467,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Music => return media(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -1364,6 +1399,24 @@ mod tests {
             st.volume_until = None;
         }
     }
+    #[test]
+    fn the_island_of_the_desktops_stays_as_wide_whichever_is_shown() {
+        use super::*;
+        use smooth_platform::desks;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| desks::Desk { id: n.to_string(), name: name.to_string() }).collect();
+        for look in [Desks::Dots, Desks::Numbers] {
+            st.cfg.bar.desktops = look;
+            let w = [0, 1, 2].map(|n| {
+                st.desks.shown = n;
+                size(&st, &sh, Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 }, Island::Desktops).0
+            });
+            assert!(w[0] == w[1] && w[1] == w[2], "{w:?}");
+        }
+        assert_eq!((desk_name(&st, 0), desk_name(&st, 1)), ("Desktop 1".into(), "2 · Work".into()));
+    }
+
     #[test]
     fn a_limit_says_whether_it_is_used_or_left() {
         use super::*;

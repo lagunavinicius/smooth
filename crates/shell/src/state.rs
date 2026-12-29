@@ -119,6 +119,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// The virtual desktops.
+    Desktops,
 }
 
 /// A choice for an island that can be opened by itself.
@@ -132,6 +134,8 @@ pub enum Part {
     Colour,
     /// What the island of the disks tells.
     Disk,
+    /// How the virtual desktops look on theirs.
+    Desktops,
     /// What the island with the clock shows.
     Symbols,
     /// When the battery has a number there.
@@ -311,6 +315,11 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
+    Desktop(usize),
+    NewDesktop,
+    CloseDesktop,
+    TaskView,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -653,6 +662,8 @@ pub struct State {
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
+    /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
+    pub away: Vec<isize>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     /// Apps with windows that ask to be left out, and why. Those that are shown all the same are among them.
@@ -743,6 +754,8 @@ pub struct State {
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
+    /// The virtual desktops, known while the bar has something to do with them.
+    pub desks: os::desks::Desks,
     pub wallpapers: Vec<String>,
     pub engine: crate::engine::Engine,
     pub recent: Vec<(String, String)>,
@@ -783,6 +796,8 @@ pub struct State {
     /// The network that is forgotten if somebody says yes.
     pub wifi_forget: Option<String>,
     pub switch: Vec<isize>,
+    /// The window under the pointer in the switcher.
+    pub pointed: Option<isize>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
@@ -861,6 +876,7 @@ impl State {
             user_picture: None,
             apps: vec![],
             wins: vec![],
+            away: vec![],
             owner: Default::default(),
             left_out: vec![],
             names: Default::default(),
@@ -929,6 +945,7 @@ impl State {
             github: vec![],
             update: Update::default(),
             desktops: Default::default(),
+            desks: Default::default(),
             wallpapers: vec![],
             engine: Default::default(),
             recent: vec![],
@@ -956,6 +973,7 @@ impl State {
             wifi_open: None,
             wifi_forget: None,
             switch: vec![],
+            pointed: None,
             monitor: 0,
             main: 0,
             bars: vec![],
@@ -1139,7 +1157,7 @@ impl State {
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
-        let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
+        let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && !self.away.contains(&w.hwnd)).collect();
         let own: Vec<_> = all.iter().copied().filter(|w| self.belongs(w, monitor)).collect();
         if own.is_empty() || !self.own_only(monitor) {
             all

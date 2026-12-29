@@ -115,7 +115,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.text(&span(st.screen.total(Date::of(st.now))), 12.0, 600, c.text);
         }
         // These have none, and never ask for one.
-        Island::Tray | Island::Wallpaper | Island::ShowDesktop => {}
+        Island::Tray | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
     }
     f.gap(12.0);
 }

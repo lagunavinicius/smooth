@@ -38,6 +38,10 @@ choice!(
     Backing { Off, Filled, Always }
 );
 choice!(
+    /// Where Alt+Tab opens.
+    SwitcherAt { Middle, Bar }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -86,6 +90,14 @@ choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
     /// the bar until there is something to say.
     AtRest { Greeting, Date, Weather, Words, Dot, Nothing }
+);
+choice!(
+    /// How the virtual desktops look on their island.
+    Desks { Dots, Numbers }
+);
+choice!(
+    /// What the wheel does over the bar: change the volume, over the pill and the status, or go to another virtual desktop.
+    Scrolling { Volume, Desktops }
 );
 choice!(
     /// When the status island names the language of the keyboard. `Auto`: when there is something to choose from.
@@ -172,6 +184,7 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    Desktops,
     ShowDesktop,
     /// What is playing, at the top of the screen. It has no place in the row of the bar.
     Music,
@@ -192,6 +205,7 @@ impl Island {
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
+        Island::Desktops,
         Island::ShowDesktop,
         Island::Music,
     ];
@@ -263,6 +277,7 @@ pub struct Config {
     pub general: General,
     pub look: Look,
     pub bar: Bar,
+    pub switcher: Switcher,
     pub quick: QuickCfg,
     pub status: Status,
     pub pill: PillCfg,
@@ -368,6 +383,19 @@ pub struct General {
     pub updates: bool,
 }
 
+/// Alt+Tab, unless it is left to Windows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Switcher {
+    pub place: SwitcherAt,
+    /// Pointing at a window does not choose it.
+    pub by_click: bool,
+    /// Leave out the windows on other screens.
+    pub this_screen: bool,
+    /// Alt and the key above Tab goes through the windows of the app in front.
+    pub same_app: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
@@ -431,6 +459,8 @@ pub struct Bar {
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub disk: DiskShows,
+    pub desktops: Desks,
+    pub scrolling: Scrolling,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -1028,6 +1058,8 @@ impl Default for Bar {
             jumps: true,
             peek: false,
             disk: DiskShows::Free,
+            desktops: Desks::Dots,
+            scrolling: Scrolling::Volume,
             pins: None,
             hidden_apps: vec![],
             always_show: vec![],
@@ -1188,6 +1220,7 @@ impl Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
+            switcher: section(&t, "switcher"),
             quick: section(&t, "quick"),
             status: section(&t, "status"),
             pill: section(&t, "pill"),

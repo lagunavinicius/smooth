@@ -7,6 +7,7 @@ pub mod apps;
 pub mod audio;
 pub mod clipboard;
 pub mod convert;
+pub mod desks;
 pub mod downloads;
 pub mod files;
 mod headset;

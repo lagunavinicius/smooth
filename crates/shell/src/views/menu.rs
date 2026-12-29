@@ -314,6 +314,17 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend([None, i(g::SETTINGS, tr("Language settings"), Act::Url("ms-settings:regionlanguage".into()))]);
             v
         }
+        Menu::Desktops => {
+            let desks = &st.desks;
+            let mut v: Vec<_> = (0..desks.all.len()).map(|n| i(if n == desks.shown { g::CHECK } else { NONE }, &super::bar::desk_name(st, n), Act::Desktop(n))).collect();
+            v.extend([None, i(g::ADD, tr("New desktop"), Act::NewDesktop)]);
+            if desks.all.len() > 1 {
+                v.push(i(g::CLOSE, tr("Close desktop"), Act::CloseDesktop));
+            }
+            v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None]);
+            v.extend(own(st, Island::Desktops));
+            v
+        }
         Menu::Power => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {

@@ -2,7 +2,7 @@
 //! right-click, so the two cannot offer different things.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::config::{AppsOn, AtRest, Bar, Config, DateShows, DiskShows, Edge, Island, MusicColor, Percentage, Shows, StartButton, Status, Symbol, Zone};
+use smooth_core::config::{AppsOn, AtRest, Bar, Config, DateShows, Desks, DiskShows, Edge, Island, MusicColor, Percentage, Shows, StartButton, Status, Symbol, Zone};
 use smooth_core::i18n::tr;
 use smooth_core::stand::{has_summary, Rest};
 use smooth_core::tasks::Aside;
@@ -79,6 +79,7 @@ pub fn glyph(i: Island) -> char {
         Island::ScreenTime => g::TIMER,
         Island::Wallpaper => g::PICTURE,
         Island::Tray => g::PIN,
+        Island::Desktops => g::TASK_VIEW,
         Island::ShowDesktop => g::SCREEN,
         Island::Music => g::MUSIC,
     }
@@ -322,6 +323,11 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             let sub = if bar.tray_pins.is_empty() { tr("There is nothing to see of this island until an icon is pinned") } else { "" };
             v.push(Row::Do { part: None, title: tr("Pin icons").into(), sub, label: tr("Choose"), act: Act::Open(What::Quick(Quick::Tray)) });
         }
+        Island::Desktops if bar.has(i) => {
+            let items = [(tr("Dots"), Desks::Dots), (tr("Numbers"), Desks::Numbers)];
+            let items = items.map(|(label, on)| (label.to_string(), bar.desktops == on, set(move |c| c.bar.desktops = on)));
+            v.push(Row::Pick { part: Part::Desktops, sub: String::new(), items: items.into() });
+        }
         Island::Ai => v.push(Row::Lead { page: Page::Ai, sub: tr("How much to show") }),
         Island::Github => v.push(Row::Lead { page: Page::Feeds, sub: "GitHub" }),
         Island::Music => {
@@ -338,7 +344,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             }
             v.push(Row::Lead { page: Page::Look, sub: tr("Colour from the album cover") });
         }
-        Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::ShowDesktop => {}
+        Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
     }
     v
 }
@@ -373,6 +379,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Music => tr("Music"),
         Part::Players => tr("Music players"),
         Part::Disk => tr("On the disk island"),
+        Part::Desktops => tr("On the desktops island"),
         Part::OpenApps => tr("Open apps"),
         Part::Hidden => tr("Hidden from the bar"),
         Part::Always => tr("Always show"),
@@ -472,7 +479,7 @@ pub mod tests {
         let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
         let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 35] = [
+        let old: [(&str, Get); 36] = [
             ("start button", |c| format!("{:?}", c.bar.start_button)),
             ("menus of the apps", |c| format!("{}", c.bar.jumps)),
             ("new songs", |c| format!("{}", c.home.new_songs)),
@@ -481,6 +488,7 @@ pub mod tests {
             ("lyrics", |c| format!("{}", c.bar.lyrics)),
             ("open apps", |c| format!("{:?}", c.bar.apps_on)),
             ("disk", |c| format!("{:?}", c.bar.disk)),
+            ("desktops", |c| format!("{:?}", c.bar.desktops)),
             ("middle-click", |c| format!("{}", c.bar.middle_click_closes)),
             ("magnify", |c| format!("{}", c.bar.magnify)),
             ("names", |c| format!("{}", c.bar.labels)),

@@ -10,7 +10,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Solid, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Bar, Corner, Edge, Island, StartAt};
+use smooth_core::config::{Backing, Bar, Corner, Edge, Island, StartAt, SwitcherAt};
 use smooth_core::layout::Placed;
 use smooth_core::stand::{self, Follows, Rest, Run, Stand};
 use smooth_core::{rect, Rect};
@@ -307,6 +307,8 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// Every click on this screen ends up with us.
+    covers: bool,
     /// Pixels at the right end of that edge which are left to the buttons of a window.
     spared: i32,
     /// What a tray icon has opened, while this is to stay below it.
@@ -402,6 +404,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: covered,
+            covers: false,
             spared: 0,
             guest: 0,
             hide_at: None,
@@ -428,6 +431,12 @@ impl Overlay {
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
+    }
+    /// The keyboard on the screen covers this part of the desktop: everything moves above it.
+    pub fn make_room(&mut self, keyboard: Option<(i32, i32, i32, i32)>) {
+        let m = &self.m;
+        let free = keyboard.map_or(m.h, |r| smooth_core::layout::above_keyboard((m.x, m.y, m.x + m.w, m.y + m.h), r));
+        self.ctx.h = free as f32 / self.scale;
     }
     /// Pixels of the desktop as units of the interface on this screen.
     pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
@@ -873,11 +882,14 @@ impl Overlay {
         // A panel belongs to its island as it is when it is out, also while less is left of it.
         let out: Vec<_> = places.iter().map(|(i, r)| (*i, self.whole(st, *i, *r))).collect();
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &out), ..p });
+        let edge = foot(st.cfg.bar.edge);
+        let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
         let is_centred = |w: &What| *w == What::Start && st.cfg.search.start_at == StartAt::Middle;
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Settings(_) => layout::aside(cx.ctx, s, st.settings_at).0,
+                What::Switcher if at_bar => layout::above(st, cx.ctx, rect(cx.ctx.w / 2.0, if edge.1 == 1.0 { cx.ctx.h } else { 0.0 }, 0.0, 0.0), s, 10.0),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 w if is_centred(w) => views::start::middle(st, cx.ctx, s),
                 What::StartFolder(_) => p.from.center(s.0, s.1),
@@ -888,7 +900,6 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let edge = foot(st.cfg.bar.edge);
         let tip_foot = tip.as_ref().map_or(edge, |p| foot(layout::edge_at(st, self.m.id, p.from.y)));
         // Start itself stays in the bar or the popover. Its folder gets the sheet above it.
         let mut sheet = floating(&panel, true);
@@ -907,7 +918,13 @@ impl Overlay {
         }
         let popover = floating(&panel, false);
         let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) { (0.5, 0.5) } else { edge };
-        let slots = [(&mut self.pop, popover, grows), (&mut self.sheet, sheet, (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.note, card, (0.5, 0.5)), (&mut self.tip, tip, tip_foot)];
+        let slots = [
+            (&mut self.pop, popover, grows),
+            (&mut self.sheet, sheet, if at_bar { edge } else { (0.5, 0.5) }),
+            (&mut self.menu, menu, (0.0, 0.0)),
+            (&mut self.note, card, (0.5, 0.5)),
+            (&mut self.tip, tip, tip_foot),
+        ];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -961,9 +978,11 @@ impl Overlay {
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
+                        What::Switcher => (r.cx(), if anchor.1 == 1.0 { r.bottom() } else { r.y }),
                         _ => (p.from.cx(), if anchor.1 == 1.0 { r.bottom() } else { r.y }),
                     };
-                    let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
+                    // Alt+Tab has waited already, and somebody is waiting for it.
+                    let time = if p.what == What::Switcher { motion.popover().mul_f32(0.4) } else { motion.popover() };
                     note(s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time));
                     *slot = Some(s);
                 }
@@ -1157,6 +1176,9 @@ impl Overlay {
     fn mask(&mut self, st: &State) {
         let k = self.scale;
         let mut v: Vec<(Option<Island>, Patch)> = vec![];
+        if self.covers {
+            v.push((None, (0, 0, self.m.w, self.m.h, 0)));
+        }
         if self.side != Side::Here && !self.kept_off && st.bar_on(self.m.id).leaves() {
             // A thread at the edge brings the bar back.
             let strip = self.strip();
@@ -1439,6 +1461,16 @@ impl Overlay {
             self.mask(st);
         }
         news
+    }
+    /// Take the clicks of the whole screen, or only those on what is there. At once, and not with the next picture: what
+    /// lies below must never be out of reach for longer than there is something to close.
+    pub fn cover(&mut self, st: &State, on: bool) {
+        if std::mem::replace(&mut self.covers, on) != on {
+            if on {
+                self.lift_up(self.input);
+            }
+            self.mask(st);
+        }
     }
     /// The part of the strip at the top that lies over the buttons of a window in the right corner.
     pub fn corner(&self) -> (i32, i32, i32, i32) {

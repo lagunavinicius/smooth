@@ -14,7 +14,7 @@ use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{feeds, quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -78,6 +78,21 @@ impl App {
         self.close(false);
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
+        }
+    }
+    /// Does something with the virtual desktops, or says that Windows did not take it.
+    fn at_desks(&mut self, done: impl FnOnce() -> bool) {
+        self.close(false);
+        if !self.run.hands_off && !done() {
+            self.say(tr("Virtual desktops"), tr("That did not work"));
+        }
+    }
+    /// So many desktops further, but not past the last or the first one.
+    pub fn next_desk(&mut self, by: isize) {
+        let now = self.st.desks.shown as isize;
+        let to = (now + by).clamp(0, self.st.desks.all.len() as isize - 1);
+        if to != now {
+            self.at_desks(|| desks::go(to - now));
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
@@ -241,20 +256,12 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
-            Act::CloseWindow(h) => {
-                wins::close(h);
-                if matches!(self.panel(), Some(What::Windows(_))) {
-                    // It may ask whether to save first, so its picture stays until it is really gone.
-                    self.after(Tick::Windows, 200);
-                    return;
-                }
-                self.st.wins.retain(|x| x.hwnd != h);
-                self.st.switch.retain(|x| *x != h);
-                self.switch_all.retain(|x| *x != h);
-                self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
-                self.dirty |= topic::ALL;
-                self.after(Tick::Windows, 200);
-            }
+            Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
+            Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
+            Act::NewDesktop => self.at_desks(desks::add),
+            Act::CloseDesktop => self.at_desks(desks::close),
+            Act::TaskView => self.at_desks(desks::task_view),
+            Act::CloseWindow(h) => self.close_window(h),
 
             Act::Media(c) => {
                 if let (media::Cmd::Toggle, Some(k)) = (c, &mut self.st.keys) {

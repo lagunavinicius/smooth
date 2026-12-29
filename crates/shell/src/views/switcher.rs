@@ -59,6 +59,7 @@ pub fn draw(ui: &mut Ui) {
     }
     let (cols, w, h) = grid(st.switch.len(), ui.ctx);
     let left = a.cx() - cols as f32 * w / 2.0;
+    let mut close = None;
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
@@ -70,11 +71,14 @@ pub fn draw(ui: &mut Ui) {
         }
         let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
         s.role = Role::Radio(on);
-        s.glow = None;
+        // Where pointing does not choose, it still has to show what a click would hit.
+        s.glow = st.cfg.switcher.by_click.then_some(16.0);
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
-        if i < 9 {
+        if st.pointed == Some(*hwnd) {
+            close = Some((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
+        } else if i < 9 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
@@ -86,6 +90,10 @@ pub fn draw(ui: &mut Ui) {
         // All of them: the list may not depend on the answer, or Windows would be asked again.
         ui.out.thumbs.push((*hwnd, shot));
     }
+    // Behind all the others, which keep their numbers while the pointer goes from one to the next.
+    if let Some((r, label, hwnd)) = close {
+        ui.icon_button(r, g::CLOSE, &label, Act::CloseWindow(hwnd));
+    }
 }
 
 #[cfg(test)]
@@ -94,6 +102,11 @@ mod tests {
     /// Draw the windows given as (window, app, minimized), and say which have a live picture and
     /// whether anything is painted in the middle of it.
     fn drawn(st: &mut State, windows: &[(isize, &str, bool)]) -> Vec<(isize, bool)> {
+        let (out, px, w) = painted(st, windows);
+        out.thumbs.iter().map(|(hwnd, r)| (*hwnd, px[(r.cy() as usize * w + r.cx() as usize) * 4 + 3] > 0)).collect()
+    }
+    /// The same as it is painted: with its pixels, and how many there are in a row.
+    fn painted(st: &mut State, windows: &[(isize, &str, bool)]) -> (Out, Vec<u8>, usize) {
         use windows::Win32::System::WinRT::*;
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
@@ -106,18 +119,18 @@ mod tests {
         let st = &*st;
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let (w, h) = size(st, ctx);
-        let mut shown = vec![];
+        let mut out = Out::default();
         let gfx = smooth_compose::Gfx::new().unwrap();
         let px = gfx
             .offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
                 p.inner(rect(0.0, 0.0, w, h), |p| {
                     let mut ui = Ui::new(p, st, ctx);
                     draw(&mut ui);
-                    shown = ui.out.thumbs.clone();
+                    out = ui.out;
                 })
             })
             .unwrap();
-        shown.iter().map(|(hwnd, r)| (*hwnd, px[(r.cy() as usize * w.ceil() as usize + r.cx() as usize) * 4 + 3] > 0)).collect()
+        (out, px, w.ceil() as usize)
     }
     fn state() -> State {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
@@ -131,6 +144,13 @@ mod tests {
         let mut st = state();
         st.refused.insert(2);
         assert_eq!(drawn(&mut st, &both), [(1, false), (2, true)]);
+    }
+    #[test]
+    fn the_window_under_the_pointer_can_be_closed() {
+        let mut st = state();
+        st.pointed = Some(1);
+        let is = painted(&mut st, &[(1, "", false), (2, "", false)]).0.spots.into_iter().map(|s| s.act).collect::<Vec<_>>();
+        assert!(matches!(is[..], [Act::Window(1), Act::Window(2), Act::CloseWindow(1)]), "the windows keep their places");
     }
     #[test]
     fn a_chosen_icon_is_shown_here_too() {
