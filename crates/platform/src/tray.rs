@@ -492,6 +492,7 @@ fn set_appbar_at(bar: HWND, d: &APPBARDATA) -> bool {
     let msg = AppBarMsg { data, message: ABM_SETPOS, _pad0: 0, shared: 0, source_pid: 0, _pad1: 0 };
     ask_explorer(bar, WPARAM(d.hWnd.0 as usize), msg, &mut data).is_some()
 }
+
 /// Programs look on the first taskbar for the window that keeps the list of tasks. Without it `ITaskbarList` refuses to
 /// work at all, which some programs do not survive.
 const TASKS: PCWSTR = w!("TaskbandHWND");

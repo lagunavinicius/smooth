@@ -47,7 +47,7 @@ impl Block {
             return None;
         }
         let p = unsafe { (api()?.lock)(number as _, pid) };
-        // Not 	hen_some: a block that is not there may not be given back either.
+        // Not `then_some`: a block that is not there may not be given back either.
         (!p.is_null()).then(|| Block(p))
     }
     /// How much of it can be there at most.
