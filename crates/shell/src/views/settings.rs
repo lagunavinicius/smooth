@@ -296,7 +296,7 @@ impl List<'_, '_, '_> {
             Row::Switch { title, sub, on, act, .. } => self.switch(&title, sub, on, act),
             Row::Head(s) => self.section(s),
             // Four of them side by side would not fit in every language.
-            Row::Pick { part: part @ (Part::Rest | Part::Date), sub, items } => {
+            Row::Pick { part: part @ (Part::Rest | Part::Date | Part::AtRest), sub, items } => {
                 let label = items.iter().find(|x| x.1).map_or("", |x| &x.0);
                 let widest = items.iter().map(|x| self.ui.p.measure(&x.0, 13.0, 600)).fold(0.0, f32::max);
                 self.select(island::part_name(part), &sub, label, widest, Menu::Part(i, part));
@@ -308,6 +308,7 @@ impl List<'_, '_, '_> {
                 let (glyph, title) = page(to);
                 self.lead(Some(glyph), title, sub, Act::Open(What::Settings(to)));
             }
+            Row::Write { title, sub, field, hint } => self.field(title, sub, field, &hint),
             Row::Note(s) => self.note(s),
         }
     }
@@ -413,6 +414,18 @@ fn general(l: &mut List) {
     l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
     l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
     l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+    stand_ins(l);
+}
+
+/// The three programs of Windows another one can take the place of.
+fn stand_ins(l: &mut List) {
+    l.section(tr("Programs"));
+    for (t, title) in [(Tool::TaskManager, tr("Task Manager")), (Tool::Files, tr("File manager")), (Tool::Settings, tr("Windows settings"))] {
+        match l.ui.st.cfg.tools.chosen(t) {
+            Some(p) => l.button(title, p, tr("Reset"), Act::Set(Rc::new(move |c| c.tools.slot(t).clear()))),
+            None => l.button(title, tr("The one that comes with Windows"), tr("Choose"), Act::ChooseTool(t)),
+        }
+    }
 }
 
 fn look(l: &mut List) {
@@ -556,7 +569,6 @@ fn islands(l: &mut List) {
     }
 }
 
-/// What can be chosen for one island. Its menu is made of the same rows.
 fn one(l: &mut List, i: Island) {
     // Whoever looks for an island finds all of this, and the page has its name at the top.
     if let Some(f) = &mut l.find {

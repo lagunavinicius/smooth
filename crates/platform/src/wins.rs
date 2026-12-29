@@ -623,7 +623,7 @@ pub fn listed_game(exe: &str) -> bool {
 }
 
 /// What Explorer puts its own surfaces in: the bubbles for volume and brightness, but also Alt+Tab and Task View.
-const ISLAND: &str = "XamlExplorerHostIslandWindow";
+pub(crate) const ISLAND: &str = "XamlExplorerHostIslandWindow";
 /// Small enough for a bubble. The others cover the screen, or most of it.
 fn bubble_size(r: RECT, screen: RECT) -> bool {
     let size = |r: RECT| (r.right - r.left, r.bottom - r.top);

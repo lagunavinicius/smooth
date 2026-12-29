@@ -752,6 +752,8 @@ impl App {
                 }
             }
         }
+        let light = self.tells_brightness();
+        smooth_platform::indicator::replace(light, || self.link.post(Msg::Brightness));
         // When does what the pill shows run out?
         let now = Instant::now();
         self.told.retain(|t| t.2 > now);
@@ -759,9 +761,11 @@ impl App {
             self.st.volume_until,
             self.st.keyboard_until,
             self.st.song_until,
+            self.st.light.map(|l| l.1),
             self.st.toast.as_ref().map(|t| t.until),
             self.st.code.as_ref().map(|c| c.until),
             self.st.shot.map(|s| s.until),
+            self.st.gives_way(),
             self.told.iter().map(|t| t.2).min(),
         ];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
@@ -1141,7 +1145,19 @@ impl App {
             Ev::Plan => {
                 let _ = self.to.power.send(power::Pick::Refresh);
             }
+            Ev::Brightness(v) => {
+                let was = self.st.bright.replace(v);
+                smooth_platform::indicator::told(v, was.is_some_and(|b| b != v));
+                // The slider in the panel follows.
+                if matches!(self.panel(), Some(What::Quick(_))) && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                    let _ = self.to.light.send(power::Cmd::Refresh);
+                }
+                if was.is_none() {
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Ev::Explorer => {
+                smooth_platform::indicator::wake();
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
                     taskbar::cover_again();
@@ -1253,8 +1269,9 @@ impl App {
         let now = &self.st.keyboard;
         // Another window may well have another language. That is no news, only a change is.
         if self.st.cfg.status.keyboard_pill && was.id != 0 && was.id != now.id && was.window == now.window {
-            self.st.keyboard_until = Some(Instant::now() + Duration::from_millis(1500));
             let name = now.layout().map_or(String::new(), |l| l.name.clone());
+            self.st.hush();
+            self.st.keyboard_until = Some(Instant::now() + Duration::from_millis(1500));
             crate::uia::announce(self, &name);
         }
         if self.st.keyboard.refused {
@@ -1358,6 +1375,7 @@ impl App {
                 s.land(Island::Pill, self.motion);
             }
         }
+        st.silent = t.as_ref().filter(|t| !t.playing).map(|_| st.silent.unwrap_or_else(Instant::now));
         st.track = t;
         self.dirty |= topic::MEDIA;
         let has = st.music_words();
@@ -1418,11 +1436,17 @@ impl App {
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
+                    smooth_platform::indicator::volume_ends(s.volume <= 0.0 || s.volume >= 1.0);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
+                }
+            }
+            Msg::Brightness(v) => {
+                if self.tells_brightness() {
+                    self.brightness_shown(v);
                 }
             }
             Msg::Net(mut n) => {
@@ -1680,11 +1704,16 @@ impl App {
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
+            Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
             Msg::Kept(Ok(())) => self.say(tr("The settings are saved"), ""),
             Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Loaded(None) => self.say(tr("That did not work"), tr("This file does not hold settings of Smooth")),
             Msg::Loaded(Some(new)) => {
-                self.set(|c| *c = Config { general: smooth_core::config::General { welcomed: c.general.welcomed, ..new.general.clone() }, ..*new });
+                // Which programs start is not for a file to say that may come from somebody else.
+                self.set(|c| {
+                    let general = smooth_core::config::General { welcomed: c.general.welcomed, ..new.general.clone() };
+                    *c = Config { general, tools: std::mem::take(&mut c.tools), ..*new };
+                });
                 self.say(tr("The settings are loaded"), "");
             }
             Msg::Picked(p) => self.picked(p),
@@ -1844,6 +1873,10 @@ impl App {
         self.look_around();
     }
 
+    /// Whether the pill shows the brightness, and not Windows. That needs a bar that can be seen: on the lock screen there is none.
+    fn tells_brightness(&self) -> bool {
+        self.st.cfg.pill.brightness && self.st.bright.is_some() && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
+    }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
@@ -2217,7 +2250,7 @@ impl App {
         let now = Instant::now();
         !full && self.told.iter().any(|t| t.0 == i && t.2 > now && here(t.1))
     }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
+    /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
@@ -2226,7 +2259,8 @@ impl App {
         let shot = st.shot.is_some_and(|s| s.until > now);
         let song = st.track.is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || song || typing || st.toast.as_ref().is_some_and(|t| t.until > now) || code || st.prompt.is_some())
+        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+        level || !full && (shot || song || typing || st.toast.as_ref().is_some_and(|t| t.until > now) || code || st.prompt.is_some())
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2313,11 +2347,11 @@ impl App {
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
             if !crate::overlay::floats(&self.st, &what) {
-                return s.place(&self.st, island).or_else(|| s.place(&self.st, Island::Pill));
+                return Some(s.place(&self.st, island).or_else(|| s.place(&self.st, Island::Pill)).unwrap_or_else(|| s.anchor(&self.st)));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
-            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+            let Some(bar) = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill))) else { return Some(s.anchor(&self.st)) };
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             // While only a detail is left of the island, its buttons are not there.
             Some(button.filter(|_| matches!(bar.what, What::Island(_))).map_or_else(|| s.place(&self.st, island).unwrap_or(bar.rect), |b| b.r.offset(bar.rect.x, bar.rect.y)))
@@ -2443,7 +2477,7 @@ impl App {
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -3080,6 +3114,7 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        smooth_platform::indicator::stop();
         self.tray_hover.end();
         self.screens.clear();
         if !self.run.trial {

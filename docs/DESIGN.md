@@ -170,7 +170,12 @@ ours was open already, the key was meant to close it, and it stays closed. Win+E
 
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
-somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
+somebody else's business, such as a program that sets the volume by itself.
+
+The keys for the brightness never reach a program at all, and by the time Windows tells of a change its bubble has been seen. So
+`platform/indicator.rs` keeps that window transparent for as long as the pill does the talking. When it opens and the brightness changes at the
+same moment, it is closed and the pill speaks (off until somebody wants it); otherwise it is about something else, such as flight mode, and can be seen 150 ms later. A
+brightness that changes by itself has no window, and nothing is said. The guard and `--restore` make the window visible again.
 
 ## The language of the keyboard
 
@@ -270,6 +275,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 
 - A pill that comes out alone takes the middle of the screen itself, or the end of the bar it is at, and slides to its place in the row if the
   rest of the bar follows.
+- Told to show nothing at rest, the pill is not in the row at all (`State::pill_away`). It comes over the edge like one that comes out alone,
+  once its neighbours have begun to make room, and a panel that grows out of it brings it back for as long as it is open.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
   The thin line that can be left in its place keeps the window there, though never next to something full screen,
   nor while the pill is there or its mark, which stand in the same place.
@@ -541,7 +548,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [top] [detail] [capsule] [music-bar] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `menu-system`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
-  `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `update`, `updating`,
+  `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `pill-weather`, `bar-quiet`, `menu-idle`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…
   `-over` is with windows beneath, `-out` with an island called. `detail` lets one island hide, `capsule` and `music-bar` are the choices for a detail and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the

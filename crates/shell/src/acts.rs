@@ -6,6 +6,7 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
+use smooth_core::config::{Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -24,6 +25,18 @@ pub struct At {
     pub from: Rect,
     pub x: f32,
     pub y: f32,
+}
+
+/// Open an address, a file or a program, or what stands in for it. Takes a while, so call it on its own thread.
+pub fn launch(tools: &Tools, target: &str) {
+    if let Some((t, words)) = Tool::of(target, std::path::Path::new(target).is_dir()) {
+        // One that is gone leaves the work to Windows again.
+        if let Some(p) = tools.chosen(t).filter(|p| std::path::Path::new(p).is_file()) {
+            util::run(p, &words, false);
+            return;
+        }
+    }
+    util::open(target);
 }
 
 /// Whether an entry of a menu is done at once, without a window or a panel that would want the keyboard.
@@ -512,18 +525,24 @@ impl App {
                 self.expect();
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");
+                let tools = self.st.cfg.tools.clone();
                 util::thread("open", move || {
                     if shot {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
-                    util::open(&u);
+                    launch(&tools, &u);
                 });
             }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
-                util::thread("open", move || util::reveal(&p));
+                let tools = self.st.cfg.tools.clone();
+                // How to select a file is different in every program, so another one shows the folder.
+                util::thread("open", move || match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
+                    Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
+                    _ => util::reveal(&p),
+                });
             }
             Act::Copy(t) => {
                 if self.copy(&t) {
@@ -548,6 +567,10 @@ impl App {
                 if let Err(e) = crate::install::begin() {
                     self.say(tr("That did not work"), &e.message());
                 }
+            }
+            Act::ChooseTool(t) => {
+                self.close(false);
+                jobs::choose_tool(&self.link, t);
             }
             Act::KeepSettings => {
                 self.close(false);
@@ -800,7 +823,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Font | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -809,6 +832,7 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::Words => self.set(|c| c.pill.words = t),
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();

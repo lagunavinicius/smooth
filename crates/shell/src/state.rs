@@ -3,7 +3,7 @@ use crate::lyrics::{Id, Lyrics, Words};
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Bar, Config, DateShows, Hide, Island};
+use smooth_core::config::{Agents, AppsOn, AtRest, Bar, Config, DateShows, Hide, Island, Tool};
 use smooth_core::date::{minutes, Date};
 use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
@@ -125,6 +125,8 @@ pub enum Part {
     Date,
     /// The language of the keyboard, there and in the pill.
     Keyboard,
+    /// What the pill shows while nothing is going on.
+    AtRest,
     /// Which open apps the bar of each screen shows.
     OpenApps,
     /// The apps that were hidden from the bar.
@@ -196,6 +198,8 @@ pub enum Field {
     /// A file or address with limits.
     Limits,
     Name,
+    /// What the pill says at rest.
+    Words,
     Font,
     Filter,
     /// The search in what was copied.
@@ -350,6 +354,7 @@ pub enum Act {
     /// Copy this program to the user's programs and go on from there.
     Install,
     /// Write the settings into a file of the user's choice, or take them from one.
+    ChooseTool(Tool),
     KeepSettings,
     LoadSettings,
     Claude(Claude),
@@ -467,6 +472,8 @@ pub struct Making {
     /// Set to call it off.
     pub stop: Arc<AtomicBool>,
 }
+/// How long paused music stays in the pill, where one can go on with it.
+const SILENCE: Duration = Duration::from_secs(300);
 
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
@@ -476,6 +483,7 @@ pub enum Pill {
     Volume,
     /// The language the keyboard has changed to.
     Keyboard,
+    Light,
     Toast,
     /// Windows waits for a yes before something runs as administrator.
     Prompt,
@@ -532,6 +540,8 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    /// Since when it has been silent.
+    pub silent: Option<Instant>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
@@ -572,6 +582,12 @@ pub struct State {
     pub prompt: Option<isize>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
+    /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
+    pub light: Option<(f32, Instant)>,
+    /// Something from another program is held over the bar.
+    pub carrying: bool,
+    /// How bright the panel is in percent, if Windows tells.
+    pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -698,6 +714,7 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            silent: None,
             players: vec![],
             cover: None,
             levels: Default::default(),
@@ -729,6 +746,9 @@ impl State {
             volume_until: None,
             prompt: None,
             song_until: None,
+            light: None,
+            carrying: false,
+            bright: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -947,6 +967,10 @@ impl State {
     pub fn song_runs(&self) -> bool {
         self.track.as_ref().is_some_and(|t| t.playing && t.duration > 0.0)
     }
+    /// Of the small things that change the pill says only the last one.
+    pub fn hush(&mut self) {
+        (self.volume_until, self.light, self.keyboard_until) = (None, None, None);
+    }
     pub fn pill(&self) -> Pill {
         let track = self.track.as_ref().filter(|_| !self.cfg.bar.music_apart());
         let now = Instant::now();
@@ -954,6 +978,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.light.is_some_and(|l| l.1 > now) {
+            Pill::Light
         } else if self.keyboard_until.is_some_and(|t| t > now) && self.keyboard.layout().is_some() {
             Pill::Keyboard
         } else if shot.is_some() && shot > toast {
@@ -977,7 +1003,7 @@ impl State {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if track.is_some() {
+        } else if track.is_some() && self.gives_way().is_none_or(|t| t > now) {
             Pill::Media
         } else {
             Pill::Idle
@@ -1003,6 +1029,14 @@ impl State {
         } else {
             (was.playing != is.playing).then_some(Duration::from_millis(1500))
         }
+    }
+    /// When silent music leaves the pill to what the user has chosen to see there. The greeting has always waited for its end.
+    pub fn gives_way(&self) -> Option<Instant> {
+        self.silent.filter(|_| self.cfg.pill.at_rest != AtRest::Greeting).map(|t| t + SILENCE)
+    }
+    /// Whether the pill stays off the bar, as it has nothing to say.
+    pub fn pill_away(&self) -> bool {
+        self.cfg.pill.at_rest == AtRest::Nothing && self.pill() == Pill::Idle && !self.carrying
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
@@ -1292,6 +1326,26 @@ pub mod tests {
         assert!(st.pill() == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill() == Pill::Media);
+    }
+    #[test]
+    fn silent_music_gives_way_to_what_was_chosen() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.bar.music_top = false;
+        st.track = Some(track("player", false));
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        st.silent = ago(400);
+        assert_eq!(st.pill(), Pill::Media);
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        assert!(st.pill_away());
+        st.silent = ago(20);
+        assert_eq!((st.pill(), st.pill_away()), (Pill::Media, false));
+        st.track = None;
+        assert!(st.pill_away());
+        st.volume_until = Some(Instant::now() + Duration::from_secs(60));
+        assert!(!st.pill_away());
+        st.volume_until = None;
+        st.carrying = true;
+        assert!(!st.pill_away(), "files can be let go on it");
     }
     #[test]
     fn a_holiday_lasts_all_day() {

@@ -7,7 +7,7 @@ use smooth_core::agents::Phase;
 use smooth_core::battery::{rings, Peripheral};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island, Percentage, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Count, Detail, DiskShows, Edge, Island, Percentage, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr};
@@ -34,6 +34,8 @@ const START: &str = "start:";
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
+/// The most room for words of one's own.
+const WORDS_W: f32 = 320.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
@@ -101,6 +103,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai | Island::Batteries if !s.detail.is_empty() => Some(s.detail.clone()),
             Island::Batteries | Island::ShowDesktop => Some(s.label.clone()),
+            Island::Pill if st.cfg.pill.at_rest == AtRest::Dot && st.pill() == Pill::Idle => Some(s.label.clone()),
             _ => None,
         };
     }
@@ -154,6 +157,10 @@ fn detail(st: &State, i: Island) -> String {
             all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Pill if st.pill() == Pill::Idle => match &st.weather {
+            Some(w) if st.cfg.pill.at_rest == AtRest::Weather => format!("{}, {}", degrees(st, w.temp), super::widgets::sky_name(w.sky)),
+            _ => resting(st),
+        },
         _ => String::new(),
     }
 }
@@ -775,6 +782,14 @@ pub fn greeting(st: &State) -> String {
         format!("{hello}, {name}")
     }
 }
+/// What the pill says while nothing is going on.
+pub fn resting(st: &State) -> String {
+    match st.cfg.pill.at_rest {
+        AtRest::Date | AtRest::Weather => smooth_core::i18n::capital(&smooth_core::i18n::long_date(Date::of(st.now))),
+        AtRest::Words if !st.cfg.pill.words.trim().is_empty() => st.cfg.pill.words.trim().into(),
+        _ => greeting(st),
+    }
+}
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State, c: &Palette) -> Color {
     st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(c.accent)
@@ -845,13 +860,28 @@ fn media(f: &mut Flow, st: &State, room: &Room) {
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
-        Pill::Idle => {
-            f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-            f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
-        }
+        Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
+            // As round as it gets.
+            (AtRest::Dot, _) => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+            (AtRest::Weather, Some(w)) => {
+                f.gap(16.0);
+                f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
+                f.gap(8.0);
+                f.text(&degrees(st, w.temp), 13.5, 600, c.text);
+                f.gap(8.0);
+                f.text(super::widgets::sky_name(w.sky), 12.5, 400, c.dim);
+                f.gap(18.0);
+            }
+            _ => {
+                let words = resting(st);
+                let w = f.sh.measure(&words, 13.5, 600, None).0.ceil() + 1.0;
+                f.gap(18.0);
+                f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+                f.gap(9.0);
+                f.add(w.min(WORDS_W), |ui, r| ui.text(&words, r, 13.5, 600, c.text));
+                f.gap(20.0);
+            }
+        },
         Pill::Agents => {
             let list = st.busy_agents();
             let Some(a) = list.first() else { return };
@@ -1000,14 +1030,14 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(16.0);
             f.icon(volume_glyph(st), 16.0, c.text);
             f.gap(12.0);
-            f.add(130.0, |ui, r| {
-                let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-                ui.p.fill(b, 3.0, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
-            });
-            f.gap(12.0);
-            f.sized(&percent(v), "100%", 13.0, 600, c.text);
+            level(f, v);
+        }
+        Pill::Light => {
+            let Some((v, _)) = st.light else { return };
             f.gap(16.0);
+            f.icon(g::SUN, 16.0, c.text);
+            f.gap(12.0);
+            level(f, v);
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
@@ -1030,6 +1060,19 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
     }
+}
+
+/// A line that shows how much, and the number.
+fn level(f: &mut Flow, v: f32) {
+    let c = f.c;
+    f.add(130.0, |ui, r| {
+        let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+        ui.p.fill(b, 3.0, c.track);
+        ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+    });
+    f.gap(12.0);
+    f.sized(&percent(v), "100%", 13.0, 600, c.text);
+    f.gap(16.0);
 }
 
 /// `482913` → `482 913`.

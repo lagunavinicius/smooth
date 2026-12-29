@@ -80,6 +80,8 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// A click this soon after the player has opened by itself was meant for the island that was there.
 const MEANT: Duration = Duration::from_millis(400);
+/// How long the pill shows the volume or the brightness.
+const LEVEL: Duration = Duration::from_millis(1500);
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -934,8 +936,14 @@ impl App {
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
-        self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
+        self.st.hush();
+        self.st.volume_until = Some(Instant::now() + LEVEL);
         self.dirty |= topic::SOUND | topic::PILL;
+    }
+    pub fn brightness_shown(&mut self, percent: u8) {
+        self.st.hush();
+        self.st.light = Some((percent as f32 / 100.0, Instant::now() + LEVEL));
+        self.dirty |= topic::PILL;
     }
 
     // Text.
@@ -1215,7 +1223,7 @@ impl App {
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
-        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill)).unwrap_or_default();
+        let r = self.screens.iter().find(|s| s.m.id == monitor).map(|s| s.anchor(&self.st)).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
@@ -1491,9 +1499,8 @@ impl App {
             _ => return,
         };
         self.close(false);
-        util::thread("open", move || {
-            util::run(&program, "", false);
-        });
+        let tools = self.st.cfg.tools.clone();
+        util::thread("open", move || crate::acts::launch(&tools, &program));
     }
     fn choose(&mut self, by: isize) {
         let n = self.st.switch.len();
@@ -1606,6 +1613,11 @@ impl App {
     // Dragging from other programs.
 
     pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
+        // They can be let go on the pill, so it is there for them.
+        if self.st.carrying != at.is_some() {
+            self.st.carrying = at.is_some();
+            self.dirty |= topic::PILL;
+        }
         let Some(n) = self.index(h) else { return };
         match at {
             Some((sx, sy)) => {

@@ -1,7 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
-use smooth_core::config::Config;
+use smooth_core::config::{Config, Tool};
 use smooth_core::date::{self, Date};
 use smooth_core::drops::Offer;
 use smooth_core::feeds::{self, Town, Weather};
@@ -47,6 +47,8 @@ pub enum Msg {
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
+    /// A key has changed the brightness, or could do no more.
+    Brightness(u8),
     Net(os::net::Net),
     PeripheralBatteries(Vec<smooth_core::battery::Peripheral>),
     Screens(Vec<os::power::Screen>),
@@ -103,6 +105,7 @@ pub enum Msg {
     /// About Wallpaper Engine, and during which opening of its panel that was asked.
     Engine(u64, crate::engine::News),
     ChosenIcon(String, String),
+    ChosenTool(Tool, String),
     /// The settings are in the file the user chose, or what went wrong.
     Kept(Result<(), String>),
     /// Settings from such a file; `None` if there are none in it.
@@ -669,6 +672,16 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::picture() {
             link.send(os::image::load(&p, 16).map_or_else(|e| Msg::Kept(Err(e.message())), |_| Msg::ChosenIcon(id, p)));
+        }
+    });
+}
+
+/// Let the user choose a program that stands in for one of Windows.
+pub fn choose_tool(link: &Link, t: Tool) {
+    let link = link.clone();
+    thread("tool", move || {
+        if let Some(p) = crate::pick::program() {
+            link.send(Msg::ChosenTool(t, p));
         }
     });
 }

@@ -80,6 +80,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         Part::Battery => Some(g::BATTERY[8]),
         Part::Date => Some(g::CALENDAR),
         Part::Keyboard => Some(g::KEYBOARD),
+        Part::AtRest => Some(g::HOME),
         _ => None,
     };
     for row in island::rows(st, i) {
@@ -107,7 +108,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
             },
             Row::Slide { title, value, slide, .. } => vec![Item { slide: Some(value), ..Item::new(g::SHRINK, title, Act::Slide(slide)) }],
             Row::Do { title, act, .. } => vec![Item::new(g::PIN, &title, act)],
-            Row::Lead { .. } | Row::Note(_) | Row::Head(_) => vec![],
+            Row::Lead { .. } | Row::Write { .. } | Row::Note(_) | Row::Head(_) => vec![],
         };
         add(new, list);
     }

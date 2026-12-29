@@ -11,6 +11,7 @@ pub mod files;
 mod headset;
 pub mod hotspot;
 pub mod image;
+pub mod indicator;
 pub mod keyboard;
 pub mod keys;
 pub mod media;

@@ -2,7 +2,7 @@
 //! right-click, so the two cannot offer different things.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::config::{AppsOn, Bar, Config, DateShows, DiskShows, Edge, Island, MusicColor, Percentage, Shows, Status, Symbol, Zone};
+use smooth_core::config::{AppsOn, AtRest, Bar, Config, DateShows, DiskShows, Edge, Island, MusicColor, Percentage, Shows, Status, Symbol, Zone};
 use smooth_core::i18n::tr;
 use smooth_core::stand::{has_summary, Rest};
 use smooth_core::tasks::Aside;
@@ -51,6 +51,13 @@ pub enum Row {
     Lead {
         page: Page,
         sub: &'static str,
+    },
+    /// Words of one's own. A menu has no room for these.
+    Write {
+        title: &'static str,
+        sub: &'static str,
+        field: Field,
+        hint: String,
     },
     Note(&'static str),
     /// What the rows below it are about.
@@ -178,6 +185,33 @@ fn status(st: &State) -> Vec<Row> {
     v
 }
 
+/// What the pill shows.
+fn pill(st: &State) -> Vec<Row> {
+    let cfg = &st.cfg.pill;
+    let all = [
+        (tr("Greeting"), AtRest::Greeting),
+        (tr("Date"), AtRest::Date),
+        (tr("Weather"), AtRest::Weather),
+        (tr("Your own words"), AtRest::Words),
+        (tr("Only a dot"), AtRest::Dot),
+        (tr("Nothing"), AtRest::Nothing),
+    ];
+    let sub = if cfg.at_rest == AtRest::Nothing { tr("It comes back for music, timers and notifications") } else { tr("What it shows while nothing is going on") };
+    let items = all.map(|(label, how)| (label.to_string(), cfg.at_rest == how, set(move |c| c.pill.at_rest = how)));
+    let mut v = vec![Row::Pick { part: Part::AtRest, sub: sub.into(), items: items.into() }];
+    match cfg.at_rest {
+        AtRest::Words => v.push(Row::Write { title: tr("Your own words"), sub: tr("Without any, it greets you"), field: Field::Words, hint: super::bar::greeting(st) }),
+        AtRest::Weather if st.cfg.weather.town.is_none() => v.push(Row::Lead { page: Page::Feeds, sub: tr("Weather comes from Open-Meteo once you choose one") }),
+        _ => {}
+    }
+    v.push(switch(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), st.cfg.home.new_songs, |c| c.home.new_songs ^= true));
+    if st.bright.is_some() {
+        v.push(switch(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.brightness, |c| c.pill.brightness ^= true));
+    }
+    v.extend([Row::Lead { page: Page::Home, sub: tr("What the pill opens") }, Row::Lead { page: Page::Alerts, sub: tr("Show in the pill") }]);
+    v
+}
+
 /// A way to show the date is called what it looks like today.
 fn date_name(st: &State, d: DateShows) -> String {
     if d == DateShows::Off {
@@ -226,11 +260,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             v.extend(status(st));
             v.extend([Row::Lead { page: Page::Feeds, sub: tr("Weather") }, Row::Lead { page: Page::General, sub: tr("Clock") }]);
         }
-        Island::Pill => v.extend([
-            switch(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), st.cfg.home.new_songs, |c| c.home.new_songs ^= true),
-            Row::Lead { page: Page::Home, sub: tr("What the pill opens") },
-            Row::Lead { page: Page::Alerts, sub: tr("Show in the pill") },
-        ]),
+        Island::Pill => v.extend(pill(st)),
         Island::Apps => {
             if bar.all_screens {
                 let items = [(tr("All"), AppsOn::Everywhere), (tr("All on main"), AppsOn::MainAndOwn), (tr("Only its own"), AppsOn::Own)];
@@ -290,6 +320,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Battery => tr("Battery percentage"),
         Part::Date => tr("Date"),
         Part::Keyboard => tr("Keyboard language"),
+        Part::AtRest => tr("The pill at rest"),
         Part::Disk => tr("On the disk island"),
         Part::OpenApps => tr("Open apps"),
         Part::Hidden => tr("Hidden from the bar"),
@@ -316,6 +347,7 @@ pub mod tests {
             st.cfg.weather.town = Some(smooth_core::feeds::Town { name: "Lisbon".into(), region: String::new(), lat: 38.7, lon: -9.1 });
             st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
             st.net.bluetooth = Some(true);
+            st.bright = Some(70);
             v.push(st);
         }
         v
@@ -334,7 +366,7 @@ pub mod tests {
         let of = |r: &'a Row| match r {
             Row::There { act, .. } | Row::Switch { act, .. } | Row::Do { act, .. } => vec![act],
             Row::Pick { items, .. } => items.iter().map(|i| &i.2).collect(),
-            Row::Slide { .. } | Row::Lead { .. } | Row::Note(_) | Row::Head(_) => vec![],
+            Row::Slide { .. } | Row::Lead { .. } | Row::Write { .. } | Row::Note(_) | Row::Head(_) => vec![],
         };
         rows.iter().flat_map(of).collect()
     }
@@ -388,7 +420,7 @@ pub mod tests {
         let made = after(&st.cfg, acts(&all).into_iter());
         assert!(made.iter().any(|c| c.home.new_songs != st.cfg.home.new_songs));
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 22] = [
+        let old: [(&str, Get); 24] = [
             ("colour of the music", |c| format!("{:?}", c.bar.music_color)),
             ("music at the top", |c| format!("{}", c.bar.music_top)),
             ("lyrics", |c| format!("{}", c.bar.lyrics)),
@@ -410,6 +442,8 @@ pub mod tests {
             ("date", |c| format!("{:?}", c.status.date)),
             ("two lines", |c| format!("{}", c.status.two_lines)),
             ("keyboard", |c| format!("{:?}", c.status.keyboard)),
+            ("the pill at rest", |c| format!("{:?}", c.pill.at_rest)),
+            ("brightness", |c| format!("{}", c.pill.brightness)),
             ("keyboard in the pill", |c| format!("{}", c.status.keyboard_pill)),
         ];
         for (name, get) in old {

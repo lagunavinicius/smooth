@@ -3,7 +3,7 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{DiskShows, Island, Symbol};
+use smooth_core::config::{AtRest, DiskShows, Island, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::i18n::{span, tr};
 use smooth_core::stand;
@@ -154,7 +154,16 @@ fn song(f: &mut Flow, st: &State) {
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
-        Pill::Idle => f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+        Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
+            (AtRest::Weather, Some(w)) => {
+                f.text(sky_glyph(w.sky, w.day), 13.0, 400, c.text);
+                f.gap(5.0);
+                f.text(&degrees(st, w.temp), 12.0, 600, c.text);
+            }
+            (AtRest::Date | AtRest::Weather, _) => words(f, &resting(st)),
+            (AtRest::Words, _) if !st.cfg.pill.words.trim().is_empty() => words(f, &resting(st)),
+            _ => f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+        },
         Pill::Media => song(f, st),
         Pill::Agents => {
             let list = st.busy_agents();
@@ -180,6 +189,11 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Volume => {
             glyph(f, volume_glyph(st), c.text);
             f.sized(&percent(if st.sound.muted { 0.0 } else { st.sound.volume }), "100%", 12.0, 600, c.text);
+        }
+        Pill::Light => {
+            let Some((v, _)) = st.light else { return };
+            glyph(f, g::SUN, c.text);
+            f.sized(&percent(v), "100%", 12.0, 600, c.text);
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };

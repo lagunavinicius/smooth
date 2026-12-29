@@ -764,7 +764,7 @@ impl Overlay {
         // one.
         let (mut old, turned): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bar).into_iter().partition(|b| self.joints.contains(&(b.0, layout::joint(st, b.0))));
         for (i, s) in turned {
-            note(part(&mut self.carriers, &mut self.leaving, motion, i, s));
+            note(part(&mut self.carriers, &mut self.leaving, motion, i, s, None));
         }
         for (((i, r), shared), (_, joint)) in places.iter().zip(shared).zip(&joints) {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or_else(|| self.looks.what(st, *i));
@@ -804,6 +804,8 @@ impl Overlay {
                 None => {
                     let style = style_at(&self.style, st, *i);
                     let top = st.cfg.bar.edge_of(*i) == Edge::Top;
+                    // Over the edge, as when it comes alone, once the others have begun to make room.
+                    let slides = *i == Island::Pill && what == What::Island(*i);
                     let make = || -> Result<(Surface, Carrier)> {
                         let s = Surface::new(&cx, &style, size, &what, *r, foot(st.cfg.bar.edge_of(*i)))?;
                         let up = if top { 1.0 } else { -1.0 };
@@ -818,18 +820,26 @@ impl Overlay {
                         self.bars.Children()?.InsertAtTop(&c.visual)?;
                         Ok((s, c))
                     };
+                    let enter = |s: &Surface, c: &Carrier| -> Result<()> {
+                        if first || slides || !self.shows(*i) {
+                            c.stow()?;
+                            s.glass.show()?;
+                            if !first && self.shows(*i) {
+                                c.enter(Away { x: 0.0, y: self.below(st), scale: 0.5 }, motion.emerge(0.4), motion.content_out(), motion.content_out())?;
+                            }
+                            return Ok(());
+                        }
+                        // A panel that brings the pill back comes from the edge, and so does what hangs there.
+                        let from = match (*i == Island::Pill || layout::lift(st, self.ctx, *i, *r) == 0.0, top) {
+                            (true, true) => (r.cx(), r.y),
+                            (true, false) => (r.cx(), r.bottom()),
+                            _ => r.center_point(),
+                        };
+                        s.glass.pop_in((from.0 * self.scale, from.1 * self.scale), motion.popover())
+                    };
                     match make() {
                         Ok((s, c)) => {
-                            note(if first || !self.shows(*i) {
-                                c.stow().and_then(|_| s.glass.show())
-                            } else {
-                                let from = match (layout::lift(st, self.ctx, *i, *r) == 0.0, top) {
-                                    (true, true) => (r.cx(), r.y),
-                                    (true, false) => (r.cx(), r.bottom()),
-                                    _ => r.center_point(),
-                                };
-                                s.glass.pop_in((from.0 * self.scale, from.1 * self.scale), motion.popover())
-                            });
+                            note(enter(&s, &c));
                             self.carriers.push((*i, c));
                             self.bar.push((*i, s));
                         }
@@ -842,7 +852,8 @@ impl Overlay {
             self.freshen();
         }
         for (i, s) in old {
-            note(part(&mut self.carriers, &mut self.leaving, motion, i, s));
+            let over = (i == Island::Pill).then(|| Away { x: 0.0, y: self.below(st), scale: 0.72 });
+            note(part(&mut self.carriers, &mut self.leaving, motion, i, s, over));
         }
         self.joints = joints;
 
@@ -1236,6 +1247,12 @@ impl Overlay {
         row.places.into_iter().find(|(k, _)| *k == i).map(|(_, r)| r).or_else(|| self.island(i))
     }
 
+    /// The pill as it is when it is out, or its place at the edge while it is not on the bar.
+    pub fn anchor(&self, st: &State) -> Rect {
+        let y = if st.cfg.bar.edge == Edge::Bottom { self.ctx.h - st.cfg.bar.distance } else { st.cfg.bar.distance };
+        self.place(st, Island::Pill).unwrap_or(rect(layout::alone(st, self.ctx, 0.0), y, 0.0, 0.0))
+    }
+
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
         let _ = match x {
@@ -1266,12 +1283,21 @@ impl Overlay {
         self.surface(Slot::Bar(Island::Music)).is_some_and(|s| s.page.out.follow.is_some())
     }
 
+    /// How far an island goes to be over the edge of the screen.
+    fn below(&self, st: &State) -> f32 {
+        let far = (68.0 + st.cfg.bar.distance) * self.scale;
+        if st.cfg.bar.edge == Edge::Bottom {
+            far
+        } else {
+            -far
+        }
+    }
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
-        let gone = (68.0 + st.cfg.bar.distance) * self.scale;
+        let gone = self.below(st).abs();
         // The pill alone comes out from below itself, and the music has nobody beside it.
         let single = |i: Island| self.alone || i == Island::Music;
         // What hangs on the edge does not slide along it.
@@ -1594,9 +1620,12 @@ fn alone(bar: &Bar, stands: &BTreeMap<Island, Stand>) -> bool {
     bar.rest_of(Island::Pill).is_none() && stands.iter().all(|(i, s)| matches!(i, Island::Pill | Island::Music) || *s == Stand::Away)
 }
 /// An island has no place here any more, or gets another glass: it fades with whatever carries it.
-fn part(carriers: &mut Vec<(Island, Carrier)>, leaving: &mut Vec<(Surface, Option<Carrier>)>, motion: Motion, i: Island, s: Surface) -> Result<()> {
-    let gone = s.glass.pop_out(motion.popover());
+fn part(carriers: &mut Vec<(Island, Carrier)>, leaving: &mut Vec<(Surface, Option<Carrier>)>, motion: Motion, i: Island, s: Surface, over: Option<Away>) -> Result<()> {
+    let mut gone = s.glass.pop_out(motion.popover());
     let c = carriers.iter().position(|c| c.0 == i).map(|k| carriers.remove(k).1);
+    if let (Some(to), Some(c)) = (over, &c) {
+        gone = gone.and(c.leave(to, motion.sink(), Duration::ZERO, motion.popover()));
+    }
     leaving.push((s, c));
     gone
 }

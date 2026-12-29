@@ -136,6 +136,10 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // A panel that grows out of the pill brings it back while it is open.
+    if st.pill_away() && grown.is_none_or(|g| g.0 != Island::Pill) {
+        items.retain(|i| i.kind != Island::Pill);
+    }
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     let owner = grown.map(|(i, _)| i);
@@ -668,6 +672,36 @@ mod tests {
                 assert_eq!(open(&st, &mut ctx), usual);
             }
         }
+    }
+    #[test]
+    fn the_pill_can_rest_in_other_ways() {
+        use smooth_core::config::AtRest;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let width = |st: &State| bar::size(st, &sh, ctx, Island::Pill).0;
+        let greeting = width(&st);
+        // Without words of one's own it still greets, and long ones end somewhere.
+        st.cfg.pill.at_rest = AtRest::Words;
+        assert_eq!(width(&st), greeting);
+        st.cfg.pill.words = "Hi".into();
+        assert!(width(&st) < greeting);
+        st.cfg.pill.words = "word ".repeat(200);
+        assert!(width(&st) < 400.0);
+        // Until there is a forecast, the date.
+        st.cfg.pill.at_rest = AtRest::Date;
+        let date = width(&st);
+        st.cfg.pill.at_rest = AtRest::Weather;
+        assert_eq!(width(&st), date);
+        st.cfg.pill.at_rest = AtRest::Dot;
+        assert_eq!(width(&st), bar::PILL_H);
+
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        let mut shown = |st: &State, grown| islands(st, &sh, &mut ctx, grown).iter().any(|i| i.0 == Island::Pill);
+        assert!(!shown(&st, None));
+        assert!(!shown(&st, Some((Island::Status, (384.0, 500.0)))));
+        assert!(shown(&st, Some((Island::Pill, (456.0, 700.0)))));
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert!(shown(&st, None));
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
