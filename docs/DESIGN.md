@@ -416,7 +416,11 @@ that screen go right below it. A window the taskbar would show does not have tha
 
 ## Batteries of devices
 
-`platform/peripherals.rs` listens only while its island shows something. Windows tells when a paired Bluetooth device connects or
+Windows keeps the battery of a headset, and of anything with the battery service of Bluetooth, as a property of a device that its driver has made.
+Reading it asks nothing of the device itself. `core/bluetooth.rs` finds out which device that belongs to: both carry the same container number, and only
+without one the names decide. Quick settings, the island and the rings beside the clock all read it with `net::paired`, the first when they open.
+
+For the other two `platform/peripherals.rs` listens, only while one of them can be seen. Windows tells when a paired Bluetooth device connects or
 its level changes (`net::watch_devices`), and only then the levels are read again. Some drivers may change a level without saying so,
 so while there is one, it is also read every ten minutes. With no device and no BatteryHub there is no timer at all.
 

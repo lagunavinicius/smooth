@@ -644,6 +644,8 @@ pub struct Status {
     pub two_lines: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
+    /// A ring for the battery of each Bluetooth device that is connected.
+    pub devices: bool,
     pub keyboard: Shows,
     /// The pill names the new language when it changes.
     pub keyboard_pill: bool,
@@ -867,7 +869,7 @@ impl Default for QuickCfg {
 }
 impl Default for Status {
     fn default() -> Self {
-        Self { seconds: false, date: DateShows::Day, two_lines: false, hidden: vec![], battery_percent: Percentage::Always, keyboard: Shows::Auto, keyboard_pill: true }
+        Self { seconds: false, date: DateShows::Day, two_lines: false, hidden: vec![], battery_percent: Percentage::Always, devices: false, keyboard: Shows::Auto, keyboard_pill: true }
     }
 }
 impl Default for Home {

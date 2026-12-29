@@ -603,8 +603,8 @@ fn battery_rows(ui: &mut Ui, mut a: Rect) {
     let c = ui.c;
     for d in ui.st.device_batteries() {
         let mut r = a.cut_top(BATTERY_ROW).inset(4.0, 2.0);
-        let col = device_color(d, c);
-        ui.p.icon(device_glyph(d), r.cut_left(20.0), 17.0, col);
+        let col = peripheral_color(d, &c);
+        ui.p.icon(peripheral_glyph(d), r.cut_left(20.0), 17.0, col);
         r.cut_left(12.0);
         if let Some(level) = d.level_label() {
             let width = (ui.p.measure(&level, 12.5, 600) + 10.0).min(r.w / 3.0);

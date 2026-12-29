@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_color, battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Theme, Tile};
@@ -299,10 +299,13 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
         }
         Tile::Bluetooth => {
             let on = n.bluetooth.unwrap_or(false);
-            let sub = match n.devices.iter().find(|d| d.connected) {
+            // Of several the one that needs charging first.
+            let device = n.devices.iter().filter(|d| d.connected).min_by_key(|d| d.battery.unwrap_or(u8::MAX));
+            let device = device.map(|d| d.battery.map_or(d.name.clone(), |v| format!("{} · {}", smooth_core::i18n::percent(v), d.name)));
+            let sub = match &device {
                 _ if n.bluetooth.is_none() => tr("Not available"),
                 _ if !on => tr("Off"),
-                Some(d) => &d.name,
+                Some(d) => d,
                 None => tr("On"),
             };
             wide(ui, r, t, g::BLUETOOTH, "Bluetooth", sub, on, Act::Bluetooth(!on), n.bluetooth.map(|_| open(Quick::Bluetooth)));
@@ -511,7 +514,7 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
 fn device(st: &State, d: &Bluetooth) -> Option<Act> {
     match st.net.asked(d) {
         Some(a) if !a.failed => None,
-        _ if d.audio => Some(Act::Device(d.id, !d.connected)),
+        _ if d.audio => Some(Act::Device(d.container, !d.connected)),
         _ => Some(Act::Url(DEVICES.into())),
     }
 }
@@ -683,7 +686,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     Some(a) => (if a.connect { tr("Could not connect") } else { tr("That did not work") }, c.warn),
                     None => (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim),
                 };
-                line(ui, r, Tile::Bluetooth, &d.name, (sub, col), d.connected, d.battery, device(st, d));
+                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery, device(st, d));
             }
         }
         Quick::Vpn => {
@@ -693,7 +696,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     Some((name, connect)) if *name == v.name => (under_way(*connect), None),
                     _ => (if v.connected { tr("Connected") } else { tr("Not connected") }, Some(Act::Vpn(v.name.clone(), !v.connected))),
                 };
-                line(ui, r, Tile::Vpn, &v.name, (sub, c.dim), v.connected, None, act);
+                line(ui, r, (Tile::Vpn, g::VPN), &v.name, (sub, c.dim), v.connected, None, act);
             }
         }
         Quick::Sound => {
@@ -736,10 +739,10 @@ fn under_way(connect: bool) -> &'static str {
 }
 /// Something that can be connected, and how things stand. Without anything to do it is left alone.
 #[allow(clippy::too_many_arguments)]
-fn line(ui: &mut Ui, r: Rect, t: Tile, name: &str, (sub, col): (&str, smooth_core::color::Color), on: bool, battery: Option<u8>, act: Option<Act>) {
+fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): (&str, smooth_core::color::Color), on: bool, battery: Option<u8>, act: Option<Act>) {
     let c = ui.c;
     let mut q = r.inset(12.0, 0.0);
-    ui.p.icon(tile(t).0, q.cut_left(20.0), 15.0, if on { c.accent } else { c.dim });
+    ui.p.icon(glyph, q.cut_left(20.0), 15.0, if on { c.accent } else { c.dim });
     q.cut_left(12.0);
     match &act {
         Some(Act::Device(_, connect) | Act::Vpn(_, connect)) => {
@@ -754,7 +757,7 @@ fn line(ui: &mut Ui, r: Rect, t: Tile, name: &str, (sub, col): (&str, smooth_cor
     }
     if let Some(b) = battery {
         q.cut_right(if act.is_some() { 10.0 } else { 0.0 });
-        ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, c.dim);
+        ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, device_color(b, &c, c.dim));
     }
     q.cut_right(8.0);
     ui.text(name, rect(q.x, q.y + 4.0, q.w, 20.0), 13.0, 600, c.text);
@@ -810,12 +813,11 @@ mod tests {
     fn every_paired_device_answers_a_click() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
-        let id = windows::core::GUID::from_u128;
-        let (phones, mouse) = (Bluetooth { id: id(1), audio: true, ..Default::default() }, Bluetooth { id: id(2), ..Default::default() });
-        assert!(matches!(device(&st, &phones), Some(Act::Device(d, true)) if d == id(1)));
+        let (phones, mouse) = (Bluetooth { container: 1, audio: true, ..Default::default() }, Bluetooth { container: 2, ..Default::default() });
+        assert!(matches!(device(&st, &phones), Some(Act::Device(1, true))));
         assert!(matches!(device(&st, &Bluetooth { connected: true, ..phones.clone() }), Some(Act::Device(_, false))));
         assert!(matches!(device(&st, &mouse), Some(Act::Url(u)) if u == DEVICES));
-        let asked = |failed| vec![smooth_platform::net::Asked { device: id(1), connect: true, failed }];
+        let asked = |failed| vec![smooth_platform::net::Asked { device: 1, connect: true, failed }];
         st.net.asked = asked(false);
         assert!(device(&st, &phones).is_none() && device(&st, &mouse).is_some());
         st.net.asked = asked(true);

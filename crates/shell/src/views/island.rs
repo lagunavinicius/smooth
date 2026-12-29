@@ -152,6 +152,9 @@ fn status(st: &State) -> Vec<Row> {
         let sub = tr("Low is {} or less").replace("{}", &super::bar::percent(Status::LOW as f32 / 100.0));
         v.push(Row::Pick { part: Part::Battery, sub, items: items.into() });
     }
+    if st.net.bluetooth.is_some() {
+        v.push(switch(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.devices, |c| c.status.devices ^= true));
+    }
     if !super::bar::opens_quick(st) {
         v.push(Row::Note(tr("Right-click the bar to open the quick settings.")));
     }
@@ -312,6 +315,7 @@ pub mod tests {
             st.left_out = vec![("d".into(), Aside::Asked), ("e".into(), Aside::ClickThrough)];
             st.cfg.weather.town = Some(smooth_core::feeds::Town { name: "Lisbon".into(), region: String::new(), lat: 38.7, lon: -9.1 });
             st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
+            st.net.bluetooth = Some(true);
             v.push(st);
         }
         v
@@ -384,7 +388,7 @@ pub mod tests {
         let made = after(&st.cfg, acts(&all).into_iter());
         assert!(made.iter().any(|c| c.home.new_songs != st.cfg.home.new_songs));
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 21] = [
+        let old: [(&str, Get); 22] = [
             ("colour of the music", |c| format!("{:?}", c.bar.music_color)),
             ("music at the top", |c| format!("{}", c.bar.music_top)),
             ("lyrics", |c| format!("{}", c.bar.lyrics)),
@@ -401,6 +405,7 @@ pub mod tests {
             ("rows", |c| format!("{:?}{:?}{:?}", c.bar.left, c.bar.order, c.bar.right)),
             ("symbols", |c| format!("{:?}", c.status.hidden)),
             ("percentage", |c| format!("{:?}", c.status.battery_percent)),
+            ("rings", |c| format!("{}", c.status.devices)),
             ("seconds", |c| format!("{}", c.status.seconds)),
             ("date", |c| format!("{:?}", c.status.date)),
             ("two lines", |c| format!("{}", c.status.two_lines)),

@@ -314,7 +314,7 @@ pub enum Act {
     /// Windows and the apps, not our own theme.
     AllDark(bool),
     /// Connect a paired device, or let it go.
-    Device(windows::core::GUID, bool),
+    Device(u128, bool),
     Connect(String, bool),
     /// Shows what can be done with the network in use, or hides it.
     Network(String),

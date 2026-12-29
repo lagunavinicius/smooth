@@ -1,21 +1,7 @@
 //! Batteries of wireless devices: when to look, and what BatteryHub says about them.
+use crate::bluetooth::DeviceKind;
 use serde::Deserialize;
 use std::time::Duration;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DeviceKind {
-    Mouse,
-    Touchpad,
-    Headset,
-    Keyboard,
-    Gamepad,
-    Phone,
-    Speaker,
-    #[default]
-    #[serde(other)]
-    Other,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Peripheral {
@@ -59,6 +45,16 @@ pub fn joined(mut hub: Vec<Peripheral>, bluetooth: Vec<Peripheral>) -> Vec<Perip
         }
     }
     hub
+}
+
+/// Those with a ring on the bar. There is room for three, and what is nearly empty matters most.
+pub fn rings(devices: &[Peripheral]) -> Vec<(&Peripheral, u8)> {
+    let mut all: Vec<_> = devices.iter().filter(|d| d.live).filter_map(|d| Some((d, d.percent?))).collect();
+    while all.len() > 3 {
+        let fullest = (0..all.len()).max_by_key(|i| all[*i].1).unwrap_or(0);
+        all.remove(fullest);
+    }
+    all
 }
 
 #[derive(Deserialize)]
@@ -137,6 +133,13 @@ mod tests {
     }
 
     #[test]
+    fn three_rings_at_most_and_never_without_the_emptiest() {
+        let d = |name: &str, live, percent| Peripheral { name: name.into(), live, percent, ..Default::default() };
+        let all = [d("a", true, Some(90)), d("b", true, Some(12)), d("c", true, None), d("d", true, Some(100)), d("e", true, Some(50)), d("f", false, Some(1))];
+        assert_eq!(rings(&all).iter().map(|(d, v)| (d.name.as_str(), *v)).collect::<Vec<_>>(), [("a", 90), ("b", 12), ("e", 50)]);
+    }
+
+    #[test]
     fn snapshot_keeps_last_known_level_without_live_charging() {
         let json = br#"{"version":1,"devices":[
             {"name":"Mouse","kind":"mouse","percent":81,"connected":true,"live":false,"charging":true},
@@ -162,7 +165,7 @@ mod tests {
         let devices = poll(json).unwrap();
         assert_eq!(devices.len(), 3);
         assert_eq!(devices[0].percent, Some(0));
-        assert_eq!(devices[0].kind, DeviceKind::Headset);
+        assert_eq!(devices[0].kind, DeviceKind::Headphones);
         assert_eq!(devices[0].detail, "L 0%, R 82%");
         assert!(devices[0].charging);
         assert!(devices[1].charging && devices[1].percent.is_none());
@@ -177,7 +180,7 @@ mod tests {
         let medium = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(60), level: "Medium".into(), live: true, ..Default::default() };
         let empty = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(5), level: "Empty".into(), live: true, ..Default::default() };
         let numeric = Peripheral { name: "Mouse".into(), kind: DeviceKind::Mouse, percent: Some(81), level: "   ".into(), live: true, ..Default::default() };
-        let detail_only = Peripheral { name: "Earbuds".into(), kind: DeviceKind::Headset, detail: "L 40%, R 80%".into(), live: true, ..Default::default() };
+        let detail_only = Peripheral { name: "Earbuds".into(), kind: DeviceKind::Headphones, detail: "L 40%, R 80%".into(), live: true, ..Default::default() };
         assert_eq!(medium.level_label().as_deref(), Some("Medium"));
         assert_eq!(empty.level_label().as_deref(), Some("Empty"));
         assert_eq!(numeric.level_label().as_deref(), Some("81%"));

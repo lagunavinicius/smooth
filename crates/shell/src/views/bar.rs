@@ -4,7 +4,8 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
-use smooth_core::battery::{DeviceKind, Peripheral};
+use smooth_core::battery::{rings, Peripheral};
+use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island, Percentage, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
@@ -296,16 +297,11 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
-pub(super) fn device_glyph(d: &Peripheral) -> char {
+/// One nobody knows is a battery like any other there.
+pub(super) fn peripheral_glyph(d: &Peripheral) -> char {
     match d.kind {
-        DeviceKind::Mouse => g::MOUSE,
-        DeviceKind::Touchpad => g::TOUCHPAD,
-        DeviceKind::Headset => g::HEADPHONES,
-        DeviceKind::Keyboard => g::KEYBOARD,
-        DeviceKind::Gamepad => g::GAMEPAD,
-        DeviceKind::Phone => g::PHONE,
-        DeviceKind::Speaker => g::SPEAKER,
         DeviceKind::Other => g::BATTERY[((d.percent.unwrap_or(0) as usize + 5) / 10).min(10)],
+        k => device_glyph(k),
     }
 }
 pub(super) fn device_level(d: &Peripheral) -> String {
@@ -318,13 +314,11 @@ pub(super) fn battery_state(d: &Peripheral) -> &'static str {
         _ => "",
     }
 }
-pub(super) fn device_color(d: &Peripheral, c: Palette) -> Color {
-    if !d.live {
-        c.dim
-    } else if d.percent.is_some_and(|p| p <= 15) && !d.charging {
-        c.bad
-    } else {
-        c.text
+pub(super) fn peripheral_color(d: &Peripheral, c: &Palette) -> Color {
+    match d.percent {
+        _ if !d.live => c.dim,
+        Some(p) if !d.charging => device_color(p, c, c.text),
+        _ => c.text,
     }
 }
 /// What stands out about a battery. `rest` is for one that is simply there.
@@ -337,6 +331,27 @@ pub fn battery_color(b: &smooth_platform::power::Battery, c: &Palette, rest: Col
         c.good
     } else {
         rest
+    }
+}
+
+pub fn device_glyph(k: DeviceKind) -> char {
+    match k {
+        DeviceKind::Other => g::BLUETOOTH,
+        DeviceKind::Headphones => g::HEADPHONES,
+        DeviceKind::Speaker => g::SPEAKER,
+        DeviceKind::Keyboard => g::KEYBOARD,
+        DeviceKind::Mouse => g::MOUSE,
+        DeviceKind::Touchpad => g::TOUCHPAD,
+        DeviceKind::Gamepad => g::GAMEPAD,
+        DeviceKind::Phone => g::PHONE,
+    }
+}
+/// The battery of a device is nobody's business until it runs out.
+pub fn device_color(percent: u8, c: &Palette, rest: Color) -> Color {
+    match percent {
+        0..=10 => c.bad,
+        11..=Status::LOW => c.warn,
+        _ => rest,
     }
 }
 
@@ -433,6 +448,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     // As wide as the widest of them, so that the clock stays where it is.
                     let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
                     f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
+                });
+            }
+            let rings = if st.cfg.status.devices { rings(st.device_batteries()) } else { vec![] };
+            if !rings.is_empty() {
+                let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
+                chunk(f, "Bluetooth", words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
+                    for (n, (d, v)) in rings.iter().enumerate() {
+                        f.gap(if n > 0 { 7.0 } else { 0.0 });
+                        f.add(20.0, |ui, r| {
+                            let col = peripheral_color(d, &Palette { text: c.dim, ..c });
+                            ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
+                            ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+                        });
+                    }
                 });
             }
             let shown = symbols(st);
@@ -559,8 +588,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             for (i, d) in devices.iter().enumerate() {
                 f.gap(if i > 0 { 12.0 } else { 0.0 });
-                let col = device_color(d, c);
-                f.icon(device_glyph(d), 17.0, col);
+                let col = peripheral_color(d, &c);
+                f.icon(peripheral_glyph(d), 17.0, col);
                 let level = device_level(d);
                 if !level.is_empty() {
                     f.gap(4.0);
@@ -1052,7 +1081,7 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let ctx = Ctx { apps: 0, monitor: 0, w: 1280.0, h: 800.0 };
-        let mut devices = vec![Peripheral { name: "Headphones".into(), kind: DeviceKind::Headset, percent: Some(30), live: true, ..Default::default() }];
+        let mut devices = vec![Peripheral { name: "Headphones".into(), kind: DeviceKind::Headphones, percent: Some(30), live: true, ..Default::default() }];
         st.peripheral_batteries = Some(devices.clone());
         let (one, _) = size(&st, &sh, ctx, Island::Batteries);
         devices.push(Peripheral { name: "Mouse".into(), kind: DeviceKind::Mouse, percent: Some(93), ..Default::default() });
@@ -1060,7 +1089,7 @@ mod tests {
         let label = detail(&st, Island::Batteries);
         assert!(label.contains("Headphones") && label.contains("Mouse"));
         assert!(size(&st, &sh, ctx, Island::Batteries).0 > one + 20.0);
-        assert_ne!(device_glyph(&st.device_batteries()[0]), device_glyph(&st.device_batteries()[1]));
+        assert_ne!(peripheral_glyph(&st.device_batteries()[0]), peripheral_glyph(&st.device_batteries()[1]));
     }
 
     #[test]
@@ -1068,7 +1097,7 @@ mod tests {
         use super::*;
         let xinput = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(60), level: "Medium".into(), live: true, ..Default::default() };
         let empty = Peripheral { name: "Xbox".into(), kind: DeviceKind::Gamepad, percent: Some(5), level: "Empty".into(), live: true, ..Default::default() };
-        let detail_only = Peripheral { name: "Earbuds".into(), kind: DeviceKind::Headset, detail: "L 40%, R 80%".into(), live: true, ..Default::default() };
+        let detail_only = Peripheral { name: "Earbuds".into(), kind: DeviceKind::Headphones, detail: "L 40%, R 80%".into(), live: true, ..Default::default() };
         let numeric = Peripheral { name: "Mouse".into(), kind: DeviceKind::Mouse, percent: Some(93), live: true, ..Default::default() };
         assert_eq!(device_level(&xinput), "Medium");
         assert_eq!(device_level(&empty), "Empty");

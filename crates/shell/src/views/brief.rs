@@ -89,8 +89,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             // The one that has to be charged first. What is not connected now may have been charged since.
             match all.iter().filter(|d| d.percent.is_some()).min_by_key(|d| (!d.live, d.percent)).or(all.first()) {
                 Some(d) => {
-                    let col = device_color(d, c);
-                    glyph(f, device_glyph(d), col);
+                    let col = peripheral_color(d, &c);
+                    glyph(f, peripheral_glyph(d), col);
                     f.text(&device_level(d), 12.0, 600, col);
                 }
                 None => f.icon(g::BATTERY[0], 14.0, c.dim),

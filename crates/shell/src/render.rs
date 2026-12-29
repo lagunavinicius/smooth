@@ -7,6 +7,7 @@ use crate::views;
 use smooth_compose::notch::Outline;
 use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, Backing, Config, Edge, Finish, Island, Layout, MusicColor};
 use smooth_core::date::Date;
@@ -351,7 +352,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "bluetooth-asked" => {
-            st.net.asked = [(1, false, false), (2, true, false), (3, true, true)].map(|(n, connect, failed)| os::net::Asked { device: windows::core::GUID::from_u128(n), connect, failed }).into();
+            st.net.asked = [(1, false, false), (2, true, false), (3, true, true)].map(|(n, connect, failed)| os::net::Asked { device: n, connect, failed }).into();
             What::Quick(Quick::Bluetooth)
         }
         "mixer" | "mixer-empty" => {
@@ -1143,7 +1144,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: u128, name: &str, connected, battery| os::net::Bluetooth { name: name.into(), connected, battery, id: windows::core::GUID::from_u128(n), audio: n < 4, ..Default::default() };
+    let bt = |n: u128, name: &str, kind, connected, battery| os::net::Bluetooth { name: name.into(), connected, battery, kind, container: n, audio: n < 4 };
     let vpn = |name: &str, connected| os::vpn::Vpn { name: name.into(), connected };
     st.net = os::net::Net {
         online: true,
@@ -1161,7 +1162,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         blocked: false,
         joining: None,
         failed: Some("Harbour Guest".into()),
-        devices: vec![bt(1, "Headphones", true, Some(80)), bt(4, "Mouse", true, None), bt(2, "Kitchen speaker", false, None), bt(3, "Car", false, None), bt(5, "Keyboard", false, None)],
+        devices: vec![
+            bt(1, "Headphones", DeviceKind::Headphones, true, Some(80)),
+            bt(4, "Mouse", DeviceKind::Mouse, true, Some(15)),
+            bt(2, "Kitchen speaker", DeviceKind::Speaker, false, None),
+            bt(3, "Car", DeviceKind::Speaker, false, None),
+            bt(5, "Keyboard", DeviceKind::Keyboard, false, None),
+        ],
         ..Default::default()
     };
     let layout = |id, language: &str, region: &str, name: &str| smooth_core::keyboard::Layout { id, language: language.into(), region: region.into(), name: name.into(), ..Default::default() };
@@ -1170,9 +1177,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.keyboard.id = 1;
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
-    use smooth_core::battery::{DeviceKind, Peripheral};
+    use smooth_core::battery::Peripheral;
     st.peripheral_batteries = Some(vec![
-        Peripheral { name: "Headphones".into(), kind: DeviceKind::Headset, detail: "L 40%, R 80%".into(), live: true, ..Default::default() },
+        Peripheral { name: "Headphones".into(), kind: DeviceKind::Headphones, detail: "L 40%, R 80%".into(), live: true, ..Default::default() },
         Peripheral { name: "Wireless mouse".into(), kind: DeviceKind::Mouse, percent: Some(12), live: true, ..Default::default() },
         Peripheral { name: "Keyboard".into(), kind: DeviceKind::Keyboard, percent: Some(42), ..Default::default() },
         Peripheral { name: "Controller".into(), kind: DeviceKind::Gamepad, percent: Some(86), live: true, charging: true, ..Default::default() },

@@ -69,6 +69,18 @@ fn main() {
                 let _ = tx.send(net::Cmd::Devices);
                 wait(4000);
             }
+            // Without their names, so that the answer can be shown to somebody else.
+            "devices" => {
+                let one = |d: &net::Bluetooth| println!("  {:?}, connected: {}, battery: {:?}", d.kind, d.connected, d.battery);
+                let t = Instant::now();
+                let list = std::sync::Arc::new(move |n: net::Net| {
+                    println!("{} devices after {:?}", n.devices.len(), t.elapsed());
+                    n.devices.iter().for_each(one);
+                });
+                let tx = net::start(list);
+                let _ = tx.send(net::Cmd::Devices);
+                wait(3000);
+            }
             "power" => {
                 println!("{:?} {:?}", power::battery(), power::mode());
                 println!("{:?}", power::plans());

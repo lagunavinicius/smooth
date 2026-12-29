@@ -697,6 +697,10 @@ impl App {
     }
 
     /// Does an island show anything on some screen? A detail does not. Next to a game it can, on another one.
+    /// Whether all of an island can be seen somewhere.
+    fn out(&self, i: Island) -> bool {
+        self.visible && self.screens.iter().any(|s| s.stand(i) == Stand::Out)
+    }
     fn seen(&self, i: Island) -> bool {
         self.visible && self.screens.iter().any(|s| matches!(s.stand(i), Stand::Out | Stand::Summary))
     }
@@ -716,15 +720,15 @@ impl App {
             self.cancel(Tick::Stats);
             self.looks = 0;
         }
-        let batteries = self.seen(Island::Batteries);
+        let ring = self.st.cfg.status.devices && self.out(Island::Status);
+        let batteries = self.seen(Island::Batteries) || ring;
         if batteries != self.batteries {
             self.batteries = batteries;
             let _ = self.to.batteries.send(os::peripherals::Cmd::Show(batteries));
         }
         self.mind_engine();
         // Only the whole island has the seconds.
-        let ticks = self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock);
-        if !(ticks && self.visible && !self.game && self.screens.iter().any(|s| s.stand(Island::Status) == Stand::Out)) {
+        if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.out(Island::Status) && !self.game) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
