@@ -435,6 +435,7 @@ What can be chosen for an island is written down once, as rows (`island::rows` i
 - The page of an island is not listed at the side, where Islands stays marked. The arrow at the top and Backspace lead back (`Page::up`), and Esc closes
   the settings as everywhere. The keyboard goes on at the line it came from.
 - The search in Start finds the pages of the settings, those of the islands too.
+- What a page or an island can be set to is also what its reset puts back (`settings::keys_of`), after a question. Pins and names stay.
 
 ## The island of the music
 
@@ -474,6 +475,7 @@ Two switches want them, both off from the start: `pill.lyrics` for music in the 
 - Words light up whole when they begin. `Painter::verse` turns bytes into places in UTF-16 and never lights half a cluster.
 - Words without times stand still and are scrolled with the wheel. Elsewhere on the player the wheel is the volume.
 - Lines are list items for screen readers, the sung one is selected, and Tab only stops at that. Nothing is announced: it would talk over the song.
+
 ## Rows
 
 The bar has three rows of islands: one in the middle of the screen, and one at each end (`bar.order`, `bar.left`, `bar.right`; an island is in
@@ -643,6 +645,14 @@ question itself has changed the file. Then the icon of the app is shown instead 
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+New ones show in the pill or on a card in a corner. The card lies below whatever is open, and login codes stay in the pill. Whether others see the
+screen is only asked when there is something to tell (`platform/privacy.rs`): Windows knows about presentations, screens that show the same, and programs that
+take the picture through it. Those that take it from the graphics card go unnoticed.
+
+All banners of Windows share one window. To hide them, it is moved below the screens each time it shows (`platform/wins.rs`). Windows gives it a new
+place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
+new notification explains.
+
 ## Wallpaper Engine
 
 Where it is installed, the panel of the wallpaper has a second side with its wallpapers. Where it is not, nothing is different. The panel
@@ -659,13 +669,6 @@ opens on the side that is on the desktop, or on the one chosen last.
 - The list keeps its order while somebody looks at it, whatever is shown by then.
 - Previews come from strangers and are often moving pictures: only the first one is decoded, small, and only for the rows near the view.
   `KEPT` of them stay. That has to be more than are painted at once, or they would push each other out forever.
-New ones show in the pill or on a card in a corner. The card lies below whatever is open, and login codes stay in the pill. Whether others see the
-screen is only asked when there is something to tell (`platform/privacy.rs`): Windows knows about presentations, screens that show the same, and programs that
-take the picture through it. Those that take it from the graphics card go unnoticed.
-
-All banners of Windows share one window. To hide them, it is moved below the screens each time it shows (`platform/wins.rs`). Windows gives it a new
-place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
-new notification explains.
 
 ## Timers and events
 
@@ -747,7 +750,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `stash` | the pictures that were copied |
 | `unfinished` | where files are that are being made from dropped ones |
 | `taskbar.txt` | there only while the taskbar is hidden |
-| `timer.json` | there only during an update: the timer that was running |
+| `timer.json` | the timer that is running, so that it outlives a restart |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json`, `claude-….json` | the last plan limits Claude Code reported, one file for each account |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |

@@ -56,7 +56,8 @@ Not released yet. This is what is in so far; more is on its way.
 - The glow at the edge of the screen that shows when you call a hidden bar with the mouse can be switched off.
 - Choose what the pill shows while nothing is going on: a greeting, the date, the weather, words of your own, only a dot, or nothing at all.
   With nothing it leaves the bar and comes back when there is something to say.
-- The brightness keys of a laptop show in the pill, like the volume, and the Windows bubble stays away.
+- The brightness keys of a laptop can show in the pill, like the volume, and the Windows bubble stays away (Settings → Islands, off by
+  default).
 - The pill can show Caps Lock, Num Lock and another sound output for a moment (Settings → Islands, off by default).
 - Point at the music in the pill and it offers previous, pause and next (Settings → Islands, off by default).
 - Choose whether the pill shows music at all, and leave out single players, such as the browser. Such a player also makes way for another
