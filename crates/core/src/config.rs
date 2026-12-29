@@ -74,19 +74,7 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
-
-impl Size {
-    pub fn factor(self) -> f32 {
-        match self {
-            Size::Small => 0.88,
-            Size::Normal => 1.0,
-            Size::Large => 1.14,
-            Size::Larger => 1.3,
-        }
-    }
-}
 
 impl Engine {
     pub fn url(self, q: &str) -> String {
@@ -168,13 +156,32 @@ pub struct Config {
     pub ai: Ai,
 }
 
+/// Up to 0.6 there were four sizes, and they had names.
+fn percent<'a, D: serde::Deserializer<'a>>(d: D) -> Result<f32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Size {
+        Number(f32),
+        Name(String),
+    }
+    Ok(match Size::deserialize(d)? {
+        Size::Number(n) => n,
+        Size::Name(n) if n == "small" => 88.0,
+        Size::Name(n) if n == "large" => 114.0,
+        Size::Name(n) if n == "larger" => 130.0,
+        Size::Name(_) => 100.0,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
     pub name: String,
-    pub size: Size,
+    /// Of everything Smooth shows, in per cent.
+    #[serde(deserialize_with = "percent")]
+    pub size: f32,
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
@@ -622,12 +629,20 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+impl General {
+    pub const SIZE_MIN: f32 = 70.0;
+    pub const SIZE_MAX: f32 = 150.0;
+    /// The size for a place on the slider. It moves in steps, so that a whole number is easy to hit.
+    pub fn size_at(v: f32) -> f32 {
+        ((Self::SIZE_MIN + (Self::SIZE_MAX - Self::SIZE_MIN) * v) / 5.0).round() * 5.0
+    }
+}
 impl Default for General {
     fn default() -> Self {
         Self {
             language: crate::i18n::AUTO.into(),
             name: String::new(),
-            size: Size::Normal,
+            size: 100.0,
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
@@ -794,6 +809,8 @@ impl Config {
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
         }
+        let size = &mut self.general.size;
+        *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -1146,6 +1163,48 @@ mod tests {
         // One value of a newer version does not lose the others.
         assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nhide = 'later'").bar.edge == Edge::Top);
     }
+    /// Every value of a file by its place in it.
+    fn values(t: &toml::Table, under: &str, all: &mut BTreeMap<String, toml::Value>) {
+        for (k, v) in t {
+            let at = format!("{under}{k}");
+            match v {
+                toml::Value::Table(t) => values(t, &format!("{at}/"), all),
+                v => _ = all.insert(at, v.clone()),
+            }
+        }
+    }
+    /// Files as older versions wrote them, with no value left at its default. Only what is meant to change does.
+    #[test]
+    fn older_files_lose_nothing() {
+        let islands = |s: &str| toml::Value::Array(s.split(' ').map(|i| i.into()).collect());
+        let row = |more: &str| islands(&format!("memory cpu tray status pill apps disk {more}ai github screen-time wallpaper network"));
+        for (file, size, order) in [(include_str!("samples/settings-islands.toml"), 114.0, row("batteries ")), (include_str!("samples/settings-0.6.toml"), 88.0, row(""))] {
+            let c = Config::parse(file);
+            let (mut old, mut new) = (BTreeMap::new(), BTreeMap::new());
+            values(&file.parse().unwrap(), "", &mut old);
+            values(&toml::to_string_pretty(&c).unwrap().parse().unwrap(), "", &mut new);
+            // The size is a number now, and the button for the desktop has its place at the right end.
+            old.insert("general/size".into(), toml::Value::Float(size));
+            old.insert("bar/order".into(), order);
+            old.insert("bar/right".into(), islands("show-desktop"));
+            for (at, v) in &old {
+                assert_eq!(new.get(at), Some(v), "{at}");
+            }
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        }
+        let ours = Config::parse(include_str!("samples/settings-islands.toml")).bar;
+        assert!(ours.music_apart() && ours.lyrics_wanted() && ours.has(Island::Batteries) && ours.floats(Island::Cpu));
+        assert_eq!((ours.rest_of(Island::Status), ours.rest_of(Island::Music), ours.tray_pins.len()), (Some(Rest::Full), Some(Rest::Summary), 2));
+    }
+    #[test]
+    fn a_size_with_a_name_is_understood() {
+        for (raw, is) in
+            [("'small'", 88.0), ("'normal'", 100.0), ("'large'", 114.0), ("'larger'", 130.0), ("'huge'", 100.0), ("85", 85.0), ("92.4", 92.0), ("7", 70.0), ("900", 150.0), ("true", 100.0)]
+        {
+            assert_eq!(Config::parse(&format!("[general]\nsize = {raw}")).general.size, is, "size = {raw}");
+        }
+        assert_eq!([0.0, 0.374, 0.38, 1.0].map(General::size_at), [70.0, 100.0, 100.0, 150.0]);
+    }
     #[test]
     fn the_distance_stays_sane() {
         for (raw, is) in [("20", 20.0), ("-4.0", 0.0), ("90.0", 24.0), ("7.6", 8.0), ("nan", 8.0), ("'lots'", 8.0)] {
@@ -1174,7 +1233,7 @@ mod tests {
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
-        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
+        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", 100.0));
         for must in [Island::Pill, Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }

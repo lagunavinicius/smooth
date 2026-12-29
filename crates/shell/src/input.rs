@@ -9,7 +9,7 @@ use crate::ui::{Role, Spot};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, General, Island};
 use smooth_core::drops::Offer;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
@@ -737,6 +737,11 @@ impl App {
                 }
             }
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
+            // The slider itself would be another one in the middle of being dragged.
+            Slide::Size => {
+                self.st.size = Some(General::size_at(v));
+                self.dirty |= topic::VIEW;
+            }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
@@ -748,7 +753,7 @@ impl App {
                 let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
             }
             // And so are the windows that end above the bar.
-            (Slide::Distance, _) => self.later(Tick::Settled, 300),
+            (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
             _ => {}
         }
     }
