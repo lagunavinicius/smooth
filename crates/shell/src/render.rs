@@ -1164,7 +1164,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
                     p.fill(c, 0.8, st.pal.accent);
                 }
             });
-            if *w == What::Music && st.cfg.bar.black(Island::Music) {
+            if *w == What::Music && st.cfg.bar.black(Island::Music) && !overlay::floats(st, w) {
                 // The compositor fades what is there; on black that looks the same as this. At its beginning nothing fades.
                 let (ink, soft) = (Color::BLACK, if out.follow.is_some() { views::music::SOFT } else { 26.0 });
                 if out.follow.is_some() {
@@ -1203,7 +1203,7 @@ fn resting(st: &State, name: &str) -> layout::Stands {
         Some(Rest::Summary | Rest::Detail) => Stand::Detail,
         _ => Stand::Out,
     };
-    let order: Vec<_> = st.cfg.bar.islands().collect();
+    let order: Vec<_> = st.cfg.bar.islands().chain(st.cfg.bar.music_apart().then_some(Island::Music)).collect();
     let rest: std::collections::BTreeMap<_, _> = order.iter().map(|i| (*i, how(*i))).collect();
     let mut now = rest.clone();
     if name.ends_with("-out") {

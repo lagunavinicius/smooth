@@ -30,7 +30,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
 pub fn draw(ui: &mut Ui) {
     let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
-    let low = st.cfg.bar.edge_of(Island::Pill) == Edge::Bottom;
+    let low = st.cfg.bar.place_of(Island::Pill).map_or(st.cfg.bar.edge, |p| p.side()) == Edge::Bottom;
     let keep = if low { a.cut_bottom(KEEP) } else { a.cut_top(KEEP) };
     let row = if low { rect(a.x, a.y, a.w, TILE.1) } else { rect(a.x, a.y + GAP, a.w, TILE.1) };
 

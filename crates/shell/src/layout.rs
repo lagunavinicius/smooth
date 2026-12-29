@@ -369,7 +369,7 @@ pub fn all_apart(st: &State, sh: &Shared, ctx: Ctx, grown: Option<(Island, (f32,
         let open = grown.filter(|g| g.0 == i);
         let (how, s) = open.map_or_else(|| (stands.of(st, i), crate::views::size(st, sh, ctx, &stands.what(st, i))), |g| (Stand::Out, g.1));
         // As in the row, neither a tray without icons nor a pill with nothing to say is there.
-        if s.0 == 0.0 || i == Island::Pill && open.is_none() && st.pill_away(ctx.monitor) {
+        if s.0 == 0.0 || s.1 == 0.0 || i == Island::Pill && open.is_none() && st.pill_away(ctx.monitor) {
             continue;
         }
         places.push((i, apart(st, ctx, i, how, s)));

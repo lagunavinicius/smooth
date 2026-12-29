@@ -112,7 +112,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 Some(d) => {
                     let col = peripheral_color(d, &c);
                     glyph(f, peripheral_glyph(d), col);
-                    f.text(&device_level(d), 12.0, 600, col);
+                    let level = device_level(d);
+                    let parts: Vec<_> = if f.down { level.split(", ").collect() } else { vec![&level] };
+                    parts.into_iter().for_each(|l| f.text(l, 12.0, 600, col));
                 }
                 None => f.icon(g::BATTERY[0], 14.0, c.dim),
             }
@@ -278,6 +280,22 @@ fn pill(f: &mut Flow, st: &State, monitor: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn at_the_side_a_summary_is_narrower_than_its_island_and_not_much_longer() {
+        use smooth_core::config::{Edge, MusicColor};
+        use smooth_core::place::{Anchor, Place};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1280.0, h: 800.0 };
+        st.track = Some(crate::state::tests::song(true));
+        for (&i, color) in Island::ALL.iter().filter(|i| stand::has_summary(**i)).flat_map(|i| MusicColor::ALL.iter().map(move |c| (i, *c))) {
+            (st.cfg.bar.music_color, st.cfg.bar.places) = (color, [(i, Place { anchor: Anchor::Left, x: 0.0, y: 0.0 })].into());
+            assert_eq!(st.cfg.bar.edge_of(i), Edge::Left);
+            let (brief, whole) = (size(&st, &sh, ctx, i), super::super::bar::size(&st, &sh, ctx, i));
+            assert!(brief.0 < whole.0 && whole.0 <= PILL_H && brief.1 >= 24.0 && brief.1 <= whole.1.max(75.0), "{i:?} {brief:?} {whole:?}");
+        }
+    }
     #[test]
     fn a_summary_is_shorter_than_its_island() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

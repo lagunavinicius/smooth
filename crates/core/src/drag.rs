@@ -528,6 +528,22 @@ mod tests {
         assert!(h.leap != (0.0, 0.0));
     }
     #[test]
+    fn whatever_it_turned_to_it_goes_back_the_way_it_was() {
+        let d = desks()[0];
+        let around = Around { turned: turning(0.0), ..d.around(&[]) };
+        let mut drag = taken(&d, 300.0);
+        let h = drag.moved((10.0, 400.0), [SIZE; 2], &around, slot).unwrap();
+        assert_eq!((h.rect.w, h.rect.x), (UP.0, 0.0));
+        assert!(drag.clone().cancel());
+        // Let go there it is one that stands, and taken again it stands from the beginning.
+        assert_eq!(drag.drop(), End::Put(h.at));
+        let mut again: D = Drag::press(h.at, h.rect, h.rect.center_point(), Edge::Left);
+        let h = again.moved((h.rect.cx() + 30.0, h.rect.cy()), [SIZE; 2], &around, slot).unwrap();
+        assert_eq!(h.rect.w, UP.0, "within the distance it is not let go");
+        let h = again.moved((60.0, h.rect.cy()), [SIZE; 2], &around, slot).unwrap();
+        assert_eq!(h.rect.w, SIZE.0);
+    }
+    #[test]
     fn who_is_to_lie_goes_to_the_margin_as_everywhere() {
         let d = desks()[0];
         let from = rect(600.0, 400.0, SIZE.0, SIZE.1);

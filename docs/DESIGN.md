@@ -83,6 +83,10 @@ different sizes: `compose/notch.rs` works the curves out from the height, once a
 are paths of one unit that expressions scale and move. Their edges and the line are smoothed (`CompositionBorderMode::Soft`), because Windows
 otherwise cuts in whole pixels; the cut on a shared side is not, or the two pieces would show a gap. The line follows the shape and is open along the edge of the screen. There are two of these (`Solid`):
 
+What stands upright at the side of the screen by itself is a solid piece too, in the colour of the mark: so the mark grows into the island and back,
+as it does with the music. It cannot be glass. The live backdrop does not come through clips that lie in each other and have soft edges, and without them
+the soft ends are jagged. One that is told to float (*Capsule*) is ordinary glass.
+
 - *Black* is the island of the music, which is made to look like a part of the frame of the screen, in both themes. Its line is white, 40 % for the mark and
   22 % for all that is higher, or it would be lost on a dark wallpaper. What is painted on it uses the dark colours (`views::palette`).
 - A *mark* is what is left of an island: a nearly solid fill and a line against it (`Palette::mark`). Plain glass that thin cannot be seen where the
@@ -405,7 +409,8 @@ a *detail*, which is only a mark at the edge. One for which nothing is chosen co
   while nobody needs it (`Bar::low`) there is no such line, and it lies nearer to the edge, 5 units of the usual 8 (`Bar::lower`). What is out is an island like any other, in the same place, and so is a panel that grows out of it.
 - A detail is a mark of 74×4 units that hangs on the edge. For the whole bar one can choose that it floats 3 units off it instead (`Bar::finish`,
   *Capsule*). On a window that would look like something of the window, so there it sinks to the edge and is the same as the other one, and rises when
-  the window has gone. Nothing else depends on this choice, so the settings show it only while there is a detail.
+  the window has gone. An island that stands upright at the side floats then as well. Nothing else depends on this choice, so the settings show it only
+  while there is one of the two.
 - `Bar::joins` says what hangs on the edge. `layout::joint` is the glass that is needed, for all that an island can become, so it gets another one only
   when it is told to rest in another way.
 - The row is laid out as if nothing were out. A detail keeps the place of its island, so nothing moves when that comes out; for a
@@ -448,9 +453,11 @@ leaves it alone (`Bar::music_apart`, `State::pill`). With the bar at the upper e
 It is an island that stands by itself like any other, and that is only where it stands without having been put elsewhere (`Place::TOP`). Put
 somewhere by hand, it is there with the bar at any edge.
 
-It is black (`Bar::music_color`) at the upper and the lower edge, whatever the bar looks like: there it is alone and looks like a part of the screen. Away from them it looks as the bar. Told to look *as the bar*, it follows
+It is black (`Bar::music_color`) where all of it hangs on an edge, whatever the bar looks like: there it is alone and looks like a part of the screen. That is the upper and the
+lower edge, and the sides while it stands upright there. Elsewhere it looks as the bar. Told to look *as the bar*, it follows
 `Bar::finish` like the islands that hide, and its player floats. Nobody is beside it, so its summary lies 5 units from the edge.
 
+- Upright it is the cover with the wave below it, and no title. A click opens the player beside it, in the glass of the panels.
 - It is there as long as a player offers a song, on every screen that has a bar, and does not hide with the bar. In full screen it is gone.
 - Where a window reaches its place, tabs and title buttons are in the way, so it becomes a line, the same as a detail. A pure function decides
   (`Stand::of`, as for the islands that hide). It can be told to rest in another way, like those; *always visible* keeps it whole. The line takes clicks and moves like any island, so touching it is an ordinary mouse message; the island comes
@@ -515,11 +522,20 @@ place where it stood.
 - The glass under the pointer has no spring, or it would lag. What it does on its own, being caught or coming loose, is a jump that a spring makes
   up for (`Glass::leap`).
 - `Bar::edge_of` is the edge an island opens away from, and there is one for each: panels, labels, previews, menus and lists ask for that and never
-  for `bar.edge`. By itself it is always the upper or the lower one, so an island that stands by itself lies, also next to an upright bar.
+  for `bar.edge`. At the left or the right edge of the screen that is this edge, so an island stands upright there and has the form of an upright bar.
+  Anywhere else it is the upper or the lower one, so it lies, also next to an upright bar.
 - `Bar::hangs` is the edge an island hangs on, if any: one it is within 12 units of, whichever anchor it has. In a corner the upper or the lower one
   wins. Beside the bar the edge belongs to that, so in a corner there the side is left. Where it hangs it can be a detail, becomes a line under a
   window and comes over the edge. Everywhere else a detail would be a part of nothing, so it is a summary there, also over windows, and it fades
   instead of coming over an edge.
+- An island at the side can be told to lie (`Bar::upright`, only that is written down). There is a row for it in its menu and on its page while it is there.
+- Upright ones touch the edge and are one with it (`Bar::merges`), or float beside it as a capsule. Their panels open beside them, into the screen, as
+  those of an upright bar (`layout::beside_it`), and a pill that has news lies down into the screen, in its place. All kinds of islands have this form.
+- In the hand it turns when the *pointer* is within 36 units of the side and lies again beyond 52 (`place::side`), so its own width, which changes with
+  it, has no say. Its sizes for both are known before (`drag::Around`). The held point stays under the pointer, on the way from one form to the other its
+  part of the length is kept. Neither happens in the corner of an upper or lower edge that is not that of the bar, or it would hang there. A
+  wide one that is held in its middle keeps clear of the side until the pointer gets there.
+- An upright one gets new glass when it turns, since the way its light falls and its parts lie are made once (`Overlay::swapped`).
 - What lies at the side comes and goes over the side but opens up or down. So its glass keeps a corner in place and not an edge (`layout::root`), and
   its shadow falls down like that of any other. `Bar::stands_on` tells it apart from what has all of itself on its edge.
 - Without a choice an island comes and goes with the bar, wherever it is. The music follows no bar: away from the edges it stays. In full screen all are gone.
@@ -541,7 +557,8 @@ these words and turned into `x` and `y` at the end, so there is one bar and not 
   while the pointer is on it. Where a panel is open, the short form has to do.
 - The column cannot grow into a panel, so all panels open beside it. They unfold from their island and go back into it.
 - There are neither summaries nor details in the column (`Bar::rest_of`): both live from lying low at the edge of a row. What was chosen stays in the
-  file and counts again when the bar lies. The music keeps its island at the upper edge, whatever side the bar is on.
+  file and counts again when the bar lies. The music keeps its island at the upper edge, whatever side the bar is on. An island that stands upright by itself has both:
+  its summary is as wide as the column or less, with the value below the icon.
 
 ## Moving windows
 

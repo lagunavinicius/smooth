@@ -92,7 +92,8 @@ pub fn belongs_to(st: &State, w: &What) -> Option<Island> {
         What::Widget(i) => Some(*i),
         What::Weather | What::Calendar => Some(Island::Status),
         What::Windows(_) => Some(Island::Apps),
-        What::Start if floats(st, w) => Some(Island::Apps),
+        // A pill that is upright by itself still has it, only beside it.
+        What::Start if floats(st, w) && !(st.cfg.search.start_at == StartAt::Pill && st.cfg.bar.beside(Island::Pill)) => Some(Island::Apps),
         w => panel_owner(w),
     }
 }
@@ -2342,6 +2343,31 @@ mod tests {
             assert_eq!((grows_from(&st, &What::Home), floats(&st, &What::Home)), ((!on).then_some(Island::Pill), on));
         }
         assert!(floats(&st, &What::Widget(Island::Cpu)) && !floats(&st, &What::Widget(Island::Apps)));
+    }
+    #[test]
+    fn what_belongs_to_an_upright_island_opens_beside_it_and_to_a_lying_one_out_of_it() {
+        use smooth_core::place::{Anchor, Place};
+        let look = smooth_platform::util::SystemLook { dark: false, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.pal = smooth_core::color::Palette::new(false, st.accent, st.cfg.look.tint);
+        let all = [(Island::Music, What::Music), (Island::Pill, What::Home), (Island::Pill, What::Start), (Island::Cpu, What::Widget(Island::Cpu)), (Island::Status, What::Calendar)];
+        st.track = Some(crate::state::tests::song(true));
+        for (edge, anchor) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| [Anchor::Left, Anchor::Right].map(|a| (e, a))) {
+            st.cfg.bar.edge = edge;
+            for (i, w) in &all {
+                st.cfg.bar.places = [(*i, Place { anchor, x: 0.0, y: 0.0 })].into();
+                let panel = Panel { what: w.clone(), monitor: 0, from: Rect::default(), owner: None };
+                for upright in [true, false] {
+                    st.cfg.bar.set_turns(*i, upright);
+                    assert_eq!((floats(&st, w), grows_from(&st, w)), (upright, (!upright).then_some(*i)), "{w:?}");
+                    assert_eq!(loner(&st, 0, &panel), Some(*i), "{w:?}");
+                    // Black is only what grows out of the black, and by default nothing at the side that lies does.
+                    assert!(views::palette(&st, w).text == st.pal.text && st.pal.text != st.black.text, "{w:?}");
+                    assert_eq!(views::palette(&st, &What::Island(*i)).text == st.black.text, upright && *i == Island::Music);
+                }
+                st.cfg.bar.set_turns(*i, true);
+            }
+        }
     }
     #[test]
     fn start_opens_where_it_is_told_to() {

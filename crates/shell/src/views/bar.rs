@@ -891,7 +891,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let level = device_level(d);
                 if !level.is_empty() {
                     f.step(4.0);
-                    f.sized(&level, "", if f.down { 12.0 } else { 13.0 }, 600, col);
+                    // Two of a pair are below each other on an upright one.
+                    let parts: Vec<_> = if f.down { level.split(", ").collect() } else { vec![&level] };
+                    parts.into_iter().for_each(|l| f.sized(l, "", if f.down { 12.0 } else { 13.0 }, 600, col));
                 }
                 if d.charging {
                     f.step(2.0);
