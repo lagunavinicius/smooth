@@ -847,10 +847,15 @@ impl Bar {
     pub fn edge_of(&self, i: Island) -> Edge {
         self.place_of(i).map_or(self.edge, Place::side)
     }
-    /// The edge an island is at. `None` for one in the middle of the screen. Along the bar nobody else is at the edge, but beside
-    /// the bar.
+    /// The edge an island is at, where it can be something small. `None` for one in the middle of the screen. Along the bar nobody
+    /// else is at the edge, but beside the bar.
     pub fn hangs(&self, i: Island) -> Option<Edge> {
-        self.place_of(i).map_or(Some(self.edge), |p| p.edge().filter(|e| *e != self.edge))
+        self.place_of(i).map_or(Some(self.edge), |p| p.edge(self.edge))
+    }
+    /// The same, if all of it stands on that edge. An island that lies at the side of the screen is there as a detail, but as a
+    /// whole it opens up or down and has nothing to do with it.
+    pub fn stands_on(&self, i: Island) -> Option<Edge> {
+        self.hangs(i).filter(|e| *e == self.edge_of(i))
     }
     /// What is chosen for an island. `None`: it does as the bar does. An upright bar has neither summaries nor details: what
     /// was chosen for them counts again when it lies. In the middle of the screen there is nothing a detail could be a part of,
@@ -865,7 +870,7 @@ impl Bar {
     }
     /// Can it be something small where it is?
     pub fn can_shrink(&self, i: Island) -> bool {
-        !self.edge_of(i).upright()
+        self.is_apart(i) || !self.edge.upright()
     }
     /// Does an island shrink to something at the edge of the screen while nobody needs it?
     pub fn hides(&self, i: Island) -> bool {
@@ -877,7 +882,7 @@ impl Bar {
     }
     /// Is it black, whatever the bar looks like? Only what hangs on the edge can look like a part of the frame.
     pub fn black(&self, i: Island) -> bool {
-        i == Island::Music && self.music_color == MusicColor::Black && self.hangs(i).is_some()
+        i == Island::Music && self.music_color == MusicColor::Black && self.stands_on(i).is_some()
     }
     /// Is it a part of the edge of the screen while it stands like that? What is black always is, and of the others only a detail.
     pub fn joins(&self, i: Island, s: Stand) -> bool {
@@ -1999,13 +2004,17 @@ mod tests {
     }
     #[test]
     fn what_an_island_can_be_depends_on_the_edge_it_is_at() {
-        let all = [Anchor::Top, Anchor::Middle, Anchor::BottomLeft].map(|a| spot(a, 0.0));
+        let all = [Anchor::Top, Anchor::Middle, Anchor::BottomLeft, Anchor::Right].map(|a| spot(a, 0.0));
         for (edge, at) in Edge::ALL.iter().flat_map(|e| all.map(|p| (*e, p))) {
             let mut b = Bar { edge, places: BTreeMap::from([(Island::Cpu, at), (Island::Tray, at), (Island::Music, at)]), ..Default::default() };
             // Along the bar the edge is taken.
-            let hangs = at.edge().filter(|e| *e != edge);
+            let hangs = at.edge(edge);
+            assert!(hangs != Some(edge));
             assert_eq!((b.hangs(Island::Cpu), b.hangs(Island::Music), b.edge_of(Island::Cpu)), (hangs, hangs, at.side()), "{edge:?} {at:?}");
-            assert_eq!((b.black(Island::Music), b.shrinks(Island::Music), b.can_shrink(Island::Cpu)), (hangs.is_some(), hangs.is_some(), true));
+            // One that lies at the side is not a part of the frame there, only its detail is.
+            let stands = hangs.filter(|e| *e == b.edge_of(Island::Music));
+            assert_eq!((b.stands_on(Island::Music), b.black(Island::Music)), (stands, stands.is_some()), "{edge:?} {at:?}");
+            assert_eq!((b.shrinks(Island::Music), b.can_shrink(Island::Cpu)), (hangs.is_some(), true));
             assert!(b.music_apart(), "somebody has put it there");
             for (chosen, there, away, tray) in [
                 (Rest::Full, Rest::Full, Rest::Full, Rest::Full),

@@ -87,11 +87,12 @@ impl Place {
         let r = self.lay((w, line), area);
         within(rect(r.x, if self.side() == Edge::Bottom { r.bottom() - h } else { r.y }, w, h), area)
     }
-    /// The edge it is at, on every screen and in every size. The same as `edge` says of where it is laid, except where a screen is
-    /// so low that it reaches the edge without being meant to.
-    pub fn edge(self) -> Option<Edge> {
-        let row = self.anchor as usize / 3;
-        (row != 1 && self.y <= REACH).then_some(if row == 0 { Edge::Top } else { Edge::Bottom })
+    /// The edge it is at, on every screen and in every size. In a corner that is the upper or the lower one, unless that is `taken`,
+    /// by the bar. Only the distance counts: something high up at the side is there as well as something in the middle of it.
+    pub fn edge(self, taken: Edge) -> Option<Edge> {
+        let near = |third: usize, off: f32, first: Edge, last: Edge| (third != 1 && off <= REACH).then_some(if third == 0 { first } else { last });
+        let (column, row) = (self.anchor as usize % 3, self.anchor as usize / 3);
+        [near(row, self.y, Edge::Top, Edge::Bottom), near(column, self.x, Edge::Left, Edge::Right)].into_iter().flatten().find(|e| *e != taken)
     }
 }
 
@@ -108,13 +109,6 @@ fn anchored(at: f32, len: f32, span: f32) -> (usize, f32) {
 pub fn within(r: Rect, area: Rect) -> Rect {
     let clamp = |v: f32, a: f32, b: f32| v.clamp(a, b.max(a));
     rect(clamp(r.x, area.x, area.right() - r.w), clamp(r.y, area.y, area.bottom() - r.h), r.w, r.h)
-}
-
-/// The edge an island stands at, if any, so that it can be a summary or a detail there. On the line of the bar it does
-/// not touch the margin, but it is at the edge all the same.
-pub fn edge(r: Rect, area: Rect) -> Option<Edge> {
-    let (above, below) = (r.y - area.y, area.bottom() - r.bottom());
-    (above.min(below) <= REACH).then_some(if above > below { Edge::Bottom } else { Edge::Top })
 }
 
 /// Where something goes that belongs to an island but does not cover it, like its name or a menu: with its middle at `x`, above or
@@ -285,19 +279,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_top_and_the_bottom_are_an_edge_to_join() {
-        let area = areas()[0];
-        for size in SIZES {
-            for anchor in Anchor::ALL {
-                let wanted = [Some(Edge::Top), None, Some(Edge::Bottom)][anchor as usize / 3];
-                assert_eq!(edge(Place { anchor, x: 0.0, y: 0.0 }.lay(size, area), area), wanted, "{anchor:?} {size:?}");
-            }
-        }
-        let bar = rect(100.0, 1029.0, 200.0, 40.0);
-        assert_eq!([0.0, -9.0, -9.5].map(|up| edge(bar.offset(0.0, up), area)), [Some(Edge::Bottom), Some(Edge::Bottom), None]);
-    }
-
-    #[test]
     fn a_panel_lies_over_its_island_and_on_the_screen() {
         for (area, size) in fitting() {
             let panels = [size, (size.0, size.1 + 200.0), (456.0, 700.0), (384.0, 250.0), (1100.0, 280.0), (404.0, 284.0)];
@@ -336,15 +317,35 @@ mod tests {
         for (area, size) in fitting() {
             for r in spots(size, area) {
                 let p = Place::of(r, area);
-                // On a tall one the third decides about the anchor, although it may touch the edge.
-                if p.anchor as usize / 3 != 1 {
-                    assert_eq!(p.edge(), edge(r, area), "{p:?} {r:?} on {area:?}");
+                let off = |e: &Edge| match e {
+                    Edge::Top => r.y - area.y,
+                    Edge::Bottom => area.bottom() - r.bottom(),
+                    Edge::Left => r.x - area.x,
+                    Edge::Right => area.right() - r.right(),
+                };
+                // Of one that is as large as the screen the third decides about the anchor, although it may touch the edge.
+                let meant = |e: &Edge| p.anchor as usize / if e.upright() { 1 } else { 3 } % 3 != 1;
+                let near = |e: &Edge| meant(e) && off(e) <= REACH && Edge::ALL.iter().all(|o| o.upright() != e.upright() || off(e) <= off(o));
+                for taken in Edge::ALL {
+                    // The upper and the lower edge first.
+                    let there = [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right].into_iter().filter(|e| e != taken).find(near);
+                    assert_eq!(p.edge(*taken), there, "{p:?} {r:?} on {area:?}, bar {taken:?}");
                 }
             }
         }
-        for anchor in Anchor::ALL {
-            let wanted = [Some(Edge::Top), None, Some(Edge::Bottom)][anchor as usize / 3];
-            assert_eq!([0.0, 12.0, 12.5, -5.0].map(|y| Place { anchor, x: 0.0, y }.edge()), [wanted, wanted, None, wanted], "{anchor:?}");
+    }
+    #[test]
+    fn at_the_side_the_distance_counts_and_in_a_corner_the_upper_or_the_lower_edge() {
+        for (n, anchor) in Anchor::ALL.into_iter().enumerate() {
+            let (row, side) = ([Some(Edge::Top), None, Some(Edge::Bottom)][n / 3], [Some(Edge::Left), None, Some(Edge::Right)][n % 3]);
+            let at = |x: f32, y: f32, taken| Place { anchor, x, y }.edge(taken);
+            for &bar in Edge::ALL {
+                let (row, side) = (row.filter(|e| *e != bar), side.filter(|e| *e != bar));
+                assert_eq!([0.0, 12.0, 12.5, -5.0].map(|y| at(50.0, y, bar)), [row, row, None, row], "{anchor:?} {bar:?}");
+                // High or low at the side it hangs there too, and in the corner next to the bar.
+                assert_eq!([0.0, 12.0, 12.5, -5.0].map(|x| at(x, 200.0, bar)), [side, side, None, side], "{anchor:?} {bar:?}");
+                assert_eq!(at(0.0, 0.0, bar), row.or(side), "{anchor:?} {bar:?}");
+            }
         }
     }
     #[test]
@@ -355,10 +356,10 @@ mod tests {
                 let p = Place::of(r, area);
                 let down = area.bottom() - r.bottom() >= r.y - area.y;
                 assert!((p.side() == Edge::Top) == down || (r.cy() - area.cy()).abs() < 0.01, "{p:?} {r:?} on {area:?}");
-                assert!(p.edge().is_none_or(|e| e == p.side()));
+                assert!(p.edge(Edge::Left).is_none_or(|e| e.upright() || e == p.side()));
             }
         }
-        assert_eq!((Place::TOP.side(), Place::TOP.edge()), (Edge::Top, Some(Edge::Top)));
+        assert_eq!((Place::TOP.side(), Place::TOP.edge(Edge::Bottom)), (Edge::Top, Some(Edge::Top)));
     }
     #[test]
     fn in_the_row_it_is_drawn_to_the_line_of_that_whichever_way_it_runs() {

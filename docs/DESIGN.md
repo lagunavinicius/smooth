@@ -79,7 +79,7 @@ as there is glass in the window: whatever opens above the bar would make all of 
 What hangs on the edge of the screen is no glass (`Glass::join`, `compose/seam.rs`): one colour, a line of one unit along its outline, no tint and no shadow.
 It widens in a soft curve where it meets the edge and is round on the other side. A mark, an island and a panel are the same shape in
 different sizes: `compose/notch.rs` works the curves out from the height, once as expressions for the compositor and once in Rust for tests and
-`--render`. One sheet reaches from the tip of one soft end to that of the other, and four clips, one in the other, cut the corners out of it. They
+`--render`. There is one formula for all four edges, in what is along the edge and what goes away from it, and `notch::Way` turns that into x and y. One sheet reaches from the tip of one soft end to that of the other, and four clips, one in the other, cut the corners out of it. They
 are paths of one unit that expressions scale and move. Their edges and the line are smoothed (`CompositionBorderMode::Soft`), because Windows
 otherwise cuts in whole pixels; the cut on a shared side is not, or the two pieces would show a gap. The line follows the shape and is open along the edge of the screen. There are two of these (`Solid`):
 
@@ -516,9 +516,12 @@ place where it stood.
   up for (`Glass::leap`).
 - `Bar::edge_of` is the edge an island opens away from, and there is one for each: panels, labels, previews, menus and lists ask for that and never
   for `bar.edge`. By itself it is always the upper or the lower one, so an island that stands by itself lies, also next to an upright bar.
-- `Bar::hangs` is the edge an island hangs on, if any. That is nowhere but at the upper and the lower edge, and not at the one of the bar: beside
-  the bar the edge belongs to that. Where it hangs it can be a detail, becomes a line under a window and comes over the edge. Everywhere else a
-  detail would be a part of nothing, so it is a summary there, also over windows, and it fades instead of coming over an edge.
+- `Bar::hangs` is the edge an island hangs on, if any: one it is within 12 units of, whichever anchor it has. In a corner the upper or the lower one
+  wins. Beside the bar the edge belongs to that, so in a corner there the side is left. Where it hangs it can be a detail, becomes a line under a
+  window and comes over the edge. Everywhere else a detail would be a part of nothing, so it is a summary there, also over windows, and it fades
+  instead of coming over an edge.
+- What lies at the side comes and goes over the side but opens up or down. So its glass keeps a corner in place and not an edge (`layout::root`), and
+  its shadow falls down like that of any other. `Bar::stands_on` tells it apart from what has all of itself on its edge.
 - Without a choice an island comes and goes with the bar, wherever it is. The music follows no bar: away from the edges it stays. In full screen all are gone.
 - Panels grow out of an island that stands by itself, over whatever is there. Nobody makes room for them.
 - Islands can lie on each other. Whoever puts them there means it, and what is open lies above the rest.

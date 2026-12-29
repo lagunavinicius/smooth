@@ -1222,13 +1222,14 @@ fn shade(st: &State) -> f32 {
         None => st.cfg.look.shadows / 100.0 * if st.pal.dark { 0.018 } else { 0.007 },
     }
 }
-/// Glass that can be small, or something solid that hangs on an edge of the picture. `up` as for `Outline`.
+/// Glass that can be small, or something solid that hangs on an edge of the picture.
 #[allow(clippy::too_many_arguments)]
-fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32, up: f32, shared: Sides, k: f32, solid: Option<Solid>) {
+fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32, edge: Edge, hangs: bool, shared: Sides, k: f32, solid: Option<Solid>) {
     let r = crate::surface::px(r, k);
-    let radius = (radius * k).min(r.h / 2.0);
-    let outline = Outline::new(r, radius, k, up, shared);
-    let small = r.h <= 7.0 * k;
+    let deep = edge.turn((r.w, r.h)).1;
+    let radius = (radius * k).min(deep / 2.0);
+    let outline = Outline::new(r, radius, k, layout::way(edge), hangs, shared);
+    let small = deep <= 7.0 * k;
     let (fill, low, high) = solid.unwrap_or(Solid::Mark).colors(&st.pal);
     let ink = if small { low } else { high };
     // Whatever is solid has the same line in all sizes.
@@ -1280,12 +1281,11 @@ fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32,
 /// The glass of an island, or what is there instead. `mark`: where its mark is, if there is only that.
 #[allow(clippy::too_many_arguments)]
 fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, shared: Sides, mark: Option<Rect>, scale: f32) {
-    let up = |e: Edge| if e == Edge::Bottom { -1.0 } else { 1.0 };
     match (joint, mark) {
         (Joint::Plain, _) => glass(p, st, r, radius),
-        (Joint::Black(e), _) => seam(p, size, st, r, radius, up(e), shared, scale, Some(Solid::Black)),
-        (Joint::Small(e), Some(r)) => seam(p, size, st, r, r.h / 2.0, up(e), shared, scale, Some(Solid::Mark)),
-        (Joint::Small(_), None) => seam(p, size, st, r, radius, 0.0, shared, scale, None),
+        (Joint::Black(e), _) => seam(p, size, st, r, radius, e, true, shared, scale, Some(Solid::Black)),
+        (Joint::Small(e), Some(r)) => seam(p, size, st, r, r.w.min(r.h) / 2.0, e, true, shared, scale, Some(Solid::Mark)),
+        (Joint::Small(e), None) => seam(p, size, st, r, radius, e, false, shared, scale, None),
     }
 }
 /// Where that would be opened from: its island, or one of the apps.

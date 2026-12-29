@@ -1,7 +1,7 @@
 //! How an island stands: out as usual, as a small summary at the edge of the screen, or as nothing but a mark there.
 use crate::config::{Edge, Hide, Island};
 use crate::layout::Placed;
-use crate::Rect;
+use crate::{rect, Rect};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -60,7 +60,7 @@ pub enum Follows {
 pub struct Scene {
     pub rest: Option<Rest>,
     pub follows: Follows,
-    /// It is at the top or the bottom of the screen. Only there is something to join a detail to.
+    /// It is at an edge of the screen. Only there is something to join a detail to.
     pub edge: bool,
     /// A window lies under it.
     pub covered: bool,
@@ -187,12 +187,17 @@ pub fn slices(long: f32, n: usize) -> Vec<(f32, f32)> {
     (0..n).map(|i| (at(i), at(i + 1) - at(i))).collect()
 }
 
-/// Whether the pointer can leave `screen` for another one somewhere between `from` and `to` of this edge. It does not
-/// stop there, so whatever waits for it to rest would never see it. All in pixels of the desktop.
-pub fn shared(screen: Rect, edge: Edge, from: f32, to: f32, screens: &[Rect]) -> bool {
+/// Whether the pointer can leave `screen` for another one somewhere along this edge where `r` is. It does not stop there, so
+/// whatever waits for it to rest would never see it. All in pixels of the desktop.
+pub fn shared(screen: Rect, edge: Edge, r: Rect, screens: &[Rect]) -> bool {
     // The first row of pixels outside.
-    let y = if edge == Edge::Bottom { screen.bottom() } else { screen.y - 1.0 };
-    screens.iter().any(|s| s.y <= y && y < s.bottom() && s.x < to && from < s.right())
+    let beyond = match edge {
+        Edge::Top => rect(r.x, screen.y - 1.0, r.w, 1.0),
+        Edge::Bottom => rect(r.x, screen.bottom(), r.w, 1.0),
+        Edge::Left => rect(screen.x - 1.0, r.y, 1.0, r.h),
+        Edge::Right => rect(screen.right(), r.y, 1.0, r.h),
+    };
+    screens.iter().any(|s| s.x < beyond.right() && beyond.x < s.right() && s.y < beyond.bottom() && beyond.y < s.bottom())
 }
 
 #[cfg(test)]
@@ -387,7 +392,8 @@ mod tests {
     fn only_a_screen_right_behind_the_edge_shares_it() {
         use Edge::{Bottom, Top};
         let main = rect(0.0, 0.0, 1920.0, 1080.0);
-        let on = |other: Rect, edge, from, to| shared(main, edge, from, to, &[main, other]);
+        let part = |from: f32, to: f32| rect(from, 500.0, to - from, 4.0);
+        let on = |other: Rect, edge, from, to| shared(main, edge, part(from, to), &[main, other]);
         // Side by side, whatever their heights, and corner to corner.
         for other in [rect(1920.0, 0.0, 2560.0, 1440.0), rect(-1080.0, -400.0, 1080.0, 1920.0), rect(1920.0, 1080.0, 800.0, 600.0)] {
             for edge in [Bottom, Top] {
@@ -396,7 +402,7 @@ mod tests {
         }
         // One above the other. The part of the upper one that reaches further is an outer edge.
         let above = rect(0.0, -1440.0, 2560.0, 1440.0);
-        let from_above = |edge, from| shared(above, edge, from, from + 74.0, &[main, above]);
+        let from_above = |edge, from| shared(above, edge, part(from, from + 74.0), &[main, above]);
         assert!(on(above, Top, 900.0, 974.0) && !on(above, Bottom, 900.0, 974.0));
         assert!(from_above(Bottom, 900.0) && from_above(Bottom, 1900.0) && !from_above(Bottom, 1920.0) && !from_above(Top, 900.0));
         // Below and to the left: they share 0–400.
@@ -405,8 +411,20 @@ mod tests {
         // With a gap between them the pointer stops.
         assert!(!on(rect(0.0, 1081.0, 1920.0, 1080.0), Bottom, 0.0, 1920.0) && !on(rect(0.0, -1081.0, 1920.0, 1080.0), Top, 0.0, 1920.0));
         // Alone, there is nowhere to go.
-        assert!(!shared(main, Bottom, 0.0, 1920.0, &[main]) && !shared(main, Top, 0.0, 1920.0, &[main]));
+        assert!(!shared(main, Bottom, part(0.0, 1920.0), &[main]) && !shared(main, Top, part(0.0, 1920.0), &[main]));
         // Any one of several.
-        assert!(shared(main, Bottom, 1000.0, 1074.0, &[main, rect(0.0, 1080.0, 960.0, 600.0), rect(960.0, 1080.0, 960.0, 600.0)]));
+        assert!(shared(main, Bottom, part(1000.0, 1074.0), &[main, rect(0.0, 1080.0, 960.0, 600.0), rect(960.0, 1080.0, 960.0, 600.0)]));
+    }
+    #[test]
+    fn at_the_side_another_screen_can_be_beside_it() {
+        let (main, right) = (rect(0.0, 0.0, 1920.0, 1080.0), rect(1920.0, 300.0, 1080.0, 1920.0));
+        let on = |screen: Rect, edge, y: f32| shared(screen, edge, rect(screen.x, y, 4.0, 74.0), &[main, right]);
+        // They share 300–1080, and one pixel of that is enough.
+        assert_eq!([226.0, 227.0, 700.0].map(|y| on(main, Edge::Right, y)), [false, true, true]);
+        assert_eq!([1079.0, 1080.0, 300.0].map(|y| on(right, Edge::Left, y)), [true, false, true]);
+        // On the other side there is none, nor above and below.
+        assert!(!on(main, Edge::Left, 700.0) && !on(right, Edge::Right, 700.0) && !on(main, Edge::Bottom, 700.0) && !on(right, Edge::Top, 300.0));
+        // One below is not beside it.
+        assert!(!shared(main, Edge::Right, rect(1916.0, 1000.0, 4.0, 74.0), &[main, rect(0.0, 1080.0, 1920.0, 1080.0)]));
     }
 }

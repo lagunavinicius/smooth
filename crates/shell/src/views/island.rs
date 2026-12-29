@@ -312,7 +312,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         } else if bar.can_shrink(i) {
             tr("Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail.")
         } else {
-            tr("At the side of the screen an island is always whole. Summaries and details need the bar at the bottom or the top.")
+            tr("On a bar at the side of the screen an island is always whole. Drag it off the bar, and it can be a summary or a detail there too.")
         }));
     }
     match i {

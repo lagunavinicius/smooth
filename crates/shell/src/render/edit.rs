@@ -9,7 +9,7 @@ use crate::ui::*;
 use crate::views::{self, bar};
 use smooth_compose::{Bitmap, Gfx, Painter, Solid};
 use smooth_core::color::Color;
-use smooth_core::config::Island;
+use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_platform::image::{self, Pixels};
 use std::rc::Rc;
@@ -208,7 +208,7 @@ fn lit(p: &mut Painter, st: &State, x: &Piece, ctx: Ctx, size: (u32, u32), scale
     let radius = views::radius(st, &what, (x.r.w, x.r.h));
     let accent = ink(st);
     if x.i == Island::Music {
-        seam(p, size, st, x.r, radius, 1.0, [false; 2], scale, Some(Solid::Black));
+        seam(p, size, st, x.r, radius, Edge::Top, true, [false; 2], scale, Some(Solid::Black));
         let r = rect(x.r.x - FRAME, -30.0, x.r.w + 2.0 * FRAME, x.r.bottom() + 30.0 + FRAME);
         p.stroke(r, radius + FRAME, 1.5, accent.alpha(0.8));
     } else {

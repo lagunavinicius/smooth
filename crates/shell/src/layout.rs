@@ -2,6 +2,7 @@
 use crate::state::{Pill, State, What};
 use crate::ui::Ctx;
 use crate::views::{bar, brief};
+use smooth_compose::notch::Way;
 use smooth_compose::painter::Shared;
 use smooth_compose::Sides;
 use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
@@ -41,6 +42,29 @@ pub fn joint(st: &State, i: Island) -> Joint {
         _ => Joint::Plain,
     }
 }
+/// The edge for the shape of what hangs there.
+pub fn way(e: Edge) -> Way {
+    match e {
+        Edge::Top => Way::Top,
+        Edge::Bottom => Way::Bottom,
+        Edge::Left => Way::Left,
+        Edge::Right => Way::Right,
+    }
+}
+/// The edge an island comes from and goes to.
+pub fn home(bar: &Bar, i: Island) -> Edge {
+    bar.hangs(i).unwrap_or_else(|| bar.edge_of(i))
+}
+/// Which point of an island stays where it is while it grows, as a part of its width and its height. One that lies at the side
+/// has a corner for that, as it opens up or down there but shrinks to the side.
+pub fn root(bar: &Bar, i: Island) -> (f32, f32) {
+    let (opens, home) = (bar.edge_of(i), home(bar, i));
+    if home.upright() == opens.upright() {
+        opens.anchor()
+    } else {
+        (home.anchor().0, opens.anchor().1)
+    }
+}
 /// How far an island is from the edge.
 fn off(st: &State, ctx: Ctx, i: Island, s: Stand) -> f32 {
     // All of them have their middle on one line.
@@ -58,10 +82,10 @@ fn off(st: &State, ctx: Ctx, i: Island, s: Stand) -> f32 {
 pub fn stands_at(st: &State, ctx: Ctx, i: Island, s: Stand, at: f32, (len, deep): (f32, f32)) -> Rect {
     st.cfg.bar.edge_of(i).place((ctx.w, ctx.h), Seat { at, len, off: off(st, ctx, i, s), deep })
 }
-/// How much there is between something and the edge it belongs to; nothing if it hangs there.
+/// How much there is between something and the edge it is at; nothing if it hangs there.
 pub fn lift(st: &State, ctx: Ctx, i: Island, r: Rect) -> f32 {
     // Beyond the point the numbers are not exact.
-    let d = st.cfg.bar.edge_of(i).seat((ctx.w, ctx.h), r).off;
+    let d = home(&st.cfg.bar, i).seat((ctx.w, ctx.h), r).off;
     if d < 0.5 {
         0.0
     } else {
@@ -298,8 +322,7 @@ pub fn apart(st: &State, ctx: Ctx, i: Island, how: Stand, s: (f32, f32)) -> Rect
     let Some(place) = bar.place_of(i) else { return Rect::default() };
     let area = its_area(st, ctx, i);
     if let Some(edge) = bar.hangs(i).filter(|_| how != Stand::Out || bar.joins(i, how)) {
-        let at = place.lay((s.0, bar::H), area).x.round();
-        return edge.place((ctx.w, ctx.h), Seat { at, len: s.0, off: off(st, ctx, i, how), deep: s.1 });
+        return along(ctx, edge, off(st, ctx, i, how), place.lay(s, area));
     }
     let r = place.open(s, if how == Stand::Out { bar::H } else { s.1 }, area);
     // The pill is higher than the others, and has its middle on the same line.
@@ -314,6 +337,11 @@ pub fn apart(st: &State, ctx: Ctx, i: Island, how: Stand, s: (f32, f32)) -> Rect
     // What needs more than there is beside the bar lies over that too.
     rect(r.x.round(), if s.1 > area.h { y.min(ctx.h - bar.distance - s.1).max(0.0) } else { y }, r.w, r.h)
 }
+/// The same place along an edge, but so far from it.
+fn along(ctx: Ctx, edge: Edge, off: f32, r: Rect) -> Rect {
+    let s = edge.seat((ctx.w, ctx.h), r);
+    edge.place((ctx.w, ctx.h), Seat { at: s.at.round(), off, ..s })
+}
 /// The same when it is whole and nothing of it is open.
 pub fn whole(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> Rect {
     apart(st, ctx, i, Stand::Out, crate::views::size(st, sh, ctx, &What::Island(i)))
@@ -321,8 +349,16 @@ pub fn whole(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> Rect {
 /// The mark instead of the glass of a detail that hangs on the edge by itself.
 pub fn its_mark(st: &State, ctx: Ctx, i: Island) -> Option<Rect> {
     let Joint::Small(edge) = joint(st, i) else { return None };
-    let at = st.cfg.bar.place_of(i)?.lay((LONG, bar::H), its_area(st, ctx, i)).x + END / 2.0;
+    let r = st.cfg.bar.place_of(i)?.lay(edge.turn((LONG, HIGH)), its_area(st, ctx, i));
+    let at = edge.turn((r.x, r.y)).0 + END / 2.0;
     Some(edge.place((ctx.w, ctx.h), Seat { at: at.round(), len: bar::LINE.0, off: 0.0, deep: bar::LINE.1 }))
+}
+/// The strip at the edge that calls an island which is nothing but a detail there by itself. Once it is out it may be shorter than
+/// that, and has not to leave from under the pointer.
+pub fn its_detail(st: &State, ctx: Ctx, i: Island, how: Stand) -> Option<Rect> {
+    let edge = st.cfg.bar.hangs(i).filter(|_| how.small())?;
+    let s = edge.seat((ctx.w, ctx.h), apart(st, ctx, i, how, edge.turn((LONG, HIGH))));
+    Some(edge.place((ctx.w, ctx.h), Seat { off: 0.0, deep: s.far(), ..s }))
 }
 /// All that stand by themselves on a screen, each as it stands there, and the marks of those that are nothing more now. `grown` as
 /// for the row, but nobody makes room for a panel here.
@@ -417,7 +453,7 @@ pub fn to_the_edge(st: &State, sh: &Shared, ctx: Ctx, what: &What, r: Rect) -> O
     };
     // Away from any edge there is nothing between.
     let (edge, screen, distance) = (st.cfg.bar.hangs(owner)?, (ctx.w, ctx.h), st.cfg.bar.distance);
-    let lies = owner == Island::Pill && edge.upright();
+    let lies = owner == Island::Pill && st.cfg.bar.edge_of(owner).upright();
     // What hangs on the edge reaches it as it is.
     if lift(st, ctx, owner, r) == 0.0 && !lies {
         return None;
@@ -531,7 +567,7 @@ pub fn at(st: &State, ctx: Ctx, owner: Option<(Island, Rect)>, x: f32, y: f32, s
     let screen = (ctx.w, ctx.h);
     let (edge, line) = match owner {
         None => (Some(st.cfg.bar.edge), strip(st)),
-        Some((i, _)) => (st.cfg.bar.hangs(i), if st.cfg.bar.black(i) { bar::H } else { strip(st) }),
+        Some((i, _)) => (st.cfg.bar.stands_on(i), if st.cfg.bar.black(i) { bar::H } else { strip(st) }),
     };
     if let Some((edge, point)) = edge.map(|e| (e, e.seat(screen, rect(x, y, 0.0, 0.0)))).filter(|p| p.1.off < strip(st)) {
         let row = if owner.is_none() { st.cfg.bar.distance + bar::PILL_H - 3.0 } else { 0.0 };
@@ -551,7 +587,7 @@ pub fn follow_island(edge: Edge, at: (f32, f32), was: Rect, is: Rect) -> (f32, f
 pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
     let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
     let top = matches!(c, Corner::TopLeft | Corner::TopRight);
-    let taken = |edge: Edge| st.cfg.bar.edge == edge || st.apart_on(ctx.monitor).any(|i| st.cfg.bar.hangs(i) == Some(edge));
+    let taken = |edge: Edge| st.cfg.bar.edge == edge || st.apart_on(ctx.monitor).any(|i| st.cfg.bar.stands_on(i) == Some(edge));
     let far = |edge: Edge| if taken(edge) { strip(st) + MARGIN } else { MARGIN };
     let x = if left { far(Edge::Left) } else { ctx.w - s.0 - far(Edge::Right) };
     rect(x, if top { far(Edge::Top) } else { ctx.h - s.1 - far(Edge::Bottom) }, s.0, s.1)
@@ -1510,21 +1546,32 @@ mod tests {
     fn at_an_edge_it_hides_there_and_elsewhere_only_gets_smaller() {
         let (sh, (ctx, mut st)) = (shared(), screen(1920.0, 1080.0));
         let i = Island::Cpu;
-        for finish in Finish::ALL {
-            st.cfg.bar.finish = *finish;
-            for anchor in Anchor::ALL {
-                st.cfg.bar.places = [(i, Place { anchor, x: 0.0, y: 0.0 })].into();
+        for (finish, bar) in Finish::ALL.iter().flat_map(|f| Edge::ALL.iter().map(move |e| (*f, *e))) {
+            (st.cfg.bar.finish, st.cfg.bar.edge) = (finish, bar);
+            for (anchor, by) in Anchor::ALL.into_iter().flat_map(|a| [(0.0, 0.0), (300.0, 0.0), (0.0, 200.0), (300.0, 200.0)].map(|by| (a, by))) {
+                st.cfg.bar.places = [(i, Place { anchor, x: by.0, y: by.1 })].into();
                 for (rest, how) in [(Rest::Summary, Stand::Summary), (Rest::Detail, Stand::Detail)] {
                     st.cfg.bar.rest = [(i, rest)].into();
                     let stands = Stands { now: [(i, if st.cfg.bar.hangs(i).is_none() { Stand::Summary } else { how })].into(), ..Default::default() };
                     let (places, marks) = all_apart(&st, &sh, ctx, None, &stands);
                     let (r, closed) = (places[0].1, whole(&st, &sh, ctx, i));
-                    if st.cfg.bar.hangs(i) == Some(Edge::Top) {
-                        assert_eq!((joint(&st, i), r.y), (Joint::Small(Edge::Top), if how == Stand::Detail { 0.0 } else { 5.0 }), "{anchor:?}");
+                    if let Some(edge) = st.cfg.bar.hangs(i) {
+                        // It is at its edge, whichever that is, and has its middle where that of the island is, or begins or ends with it.
+                        let (s, c) = (edge.seat((ctx.w, ctx.h), r), edge.seat((ctx.w, ctx.h), closed));
+                        assert_eq!((joint(&st, i), s.off), (Joint::Small(edge), if how == Stand::Detail { 0.0 } else { 5.0 }), "{anchor:?} {by:?}");
+                        assert!([s.at - c.at, s.middle() - c.middle(), s.end() - c.end()].iter().any(|d| d.abs() <= 1.0), "{anchor:?} {by:?} {r:?} {closed:?}");
                         assert_eq!(marks.len(), (how == Stand::Detail) as usize);
-                        assert!(marks.iter().all(|m| m.1.y == 0.0 && (m.1.cx() - r.cx()).abs() <= 1.0));
+                        if how == Stand::Detail {
+                            let m = edge.seat((ctx.w, ctx.h), marks[0].1);
+                            assert_eq!(((s.len, s.deep), (m.len, m.deep, m.off)), ((LONG, HIGH), (bar::LINE.0, bar::LINE.1, 0.0)));
+                            assert!((m.middle() - s.middle()).abs() <= 1.0);
+                            // All of it calls the island, and goes on belonging to it when that is out and shorter.
+                            assert_eq!(its_detail(&st, ctx, i, how), Some(r));
+                            let float = edge.seat((ctx.w, ctx.h), its_detail(&st, ctx, i, Stand::Afloat).unwrap());
+                            assert_eq!((float.at, float.len, float.off, float.deep), (s.at, LONG, 0.0, NEAR + HIGH));
+                        }
                     } else {
-                        // At the lower edge the bar is in between.
+                        // In the middle of the screen there is nothing, nor where the bar is in between.
                         assert_eq!((joint(&st, i), marks.len()), (Joint::Plain, 0), "{anchor:?}");
                         assert!(r.h == BRIEF && r.x >= closed.x && r.right() <= closed.right() && r.y >= closed.y && r.bottom() <= closed.bottom(), "{anchor:?} {r:?} {closed:?}");
                         assert_eq!(to_the_edge(&st, &sh, ctx, &What::Brief(i), r), None);
@@ -1532,6 +1579,34 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn in_a_corner_beside_the_bar_the_side_is_left() {
+        let (_, mut st) = screen(1920.0, 1080.0);
+        let corner = |anchor| Place { anchor, x: 0.0, y: 0.0 };
+        for (bar, anchor, hangs) in [
+            (Edge::Bottom, Anchor::BottomRight, Some(Edge::Right)),
+            (Edge::Bottom, Anchor::TopRight, Some(Edge::Top)),
+            (Edge::Top, Anchor::TopLeft, Some(Edge::Left)),
+            (Edge::Left, Anchor::TopLeft, Some(Edge::Top)),
+            // Right beside the bar in the middle of its edge there is none.
+            (Edge::Right, Anchor::Right, None),
+        ] {
+            (st.cfg.bar.edge, st.cfg.bar.places) = (bar, [(Island::Cpu, corner(anchor))].into());
+            assert_eq!(st.cfg.bar.hangs(Island::Cpu), hangs, "{bar:?} {anchor:?}");
+        }
+    }
+    #[test]
+    fn the_strip_to_the_edge_is_beside_what_is_at_the_side() {
+        let sh = shared();
+        everywhere(|st, ctx, place| {
+            st.cfg.bar.places = [(Island::Cpu, place)].into();
+            let (r, edge) = (whole(st, &sh, ctx, Island::Cpu), st.cfg.bar.hangs(Island::Cpu));
+            let strip = to_the_edge(st, &sh, ctx, &What::Island(Island::Cpu), r);
+            let Some(edge) = edge.filter(|_| lift(st, ctx, Island::Cpu, r) > 0.0) else { return assert_eq!(strip, None) };
+            let (s, r) = (edge.seat((ctx.w, ctx.h), strip.unwrap()), edge.seat((ctx.w, ctx.h), r));
+            assert!(s.off == 0.0 && s.at <= r.at && s.end() >= r.end() && s.far() >= r.off, "{place:?} {s:?} {r:?}");
+        });
     }
     /// Taken from wherever it is and held at a point of the screen, as the shell does it: where it is held, and where it then stands.
     fn carry(st: &mut State, sh: &Shared, ctx: Ctx, i: Island, to: &[(f32, f32)]) -> (Rect, Rect) {

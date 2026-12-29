@@ -387,7 +387,7 @@ pub struct Overlay {
     /// What the glass of each island was made for.
     joints: Vec<(Island, Joint)>,
     /// Where each grows from, and where its shadow falls.
-    ways: Vec<(Island, [Edge; 2])>,
+    ways: Vec<(Island, Stays)>,
     /// The islands that stand by themselves and have what floats, and the menu.
     owners: [Option<Island>; 2],
     /// The pill is out without the others, so it takes the middle of the screen.
@@ -643,7 +643,7 @@ impl Overlay {
             }
             Rest::Detail if !st.cfg.bar.floats(i) => return None,
             Rest::Detail => {
-                let s = (stand::LONG, stand::HIGH);
+                let s = layout::home(&st.cfg.bar, i).turn((stand::LONG, stand::HIGH));
                 if st.cfg.bar.is_apart(i) {
                     layout::apart(st, self.ctx, i, Stand::Afloat, s)
                 } else {
@@ -680,7 +680,7 @@ impl Overlay {
         }
         let on = |m: &Monitor| rect(m.x as f32, m.y as f32, m.w as f32, m.h as f32);
         let r = px(r, self.scale).offset(self.m.x as f32, self.m.y as f32);
-        stand::shared(on(&self.m), edge, r.x, r.right(), screens)
+        stand::shared(on(&self.m), edge, r, screens)
     }
     /// Is anything of us on this screen that needs its window?
     fn out(&self) -> bool {
@@ -852,7 +852,7 @@ impl Overlay {
             self.joints.iter().find(|j| j.0 == i && is_held(i) && !black(j.1) && !black(is)).map_or(is, |j| j.1)
         };
         let joints: Vec<_> = places.iter().map(|p| (p.0, made_for(p.0))).collect();
-        let ways: Vec<_> = places.iter().map(|p| (p.0, [st.cfg.bar.edge_of(p.0), falls(&st.cfg.bar, p.0)])).collect();
+        let ways: Vec<_> = places.iter().map(|p| (p.0, stays(&st.cfg.bar, p.0))).collect();
         // The point of a place that is closest to that edge.
         let foot = |e: Edge, r: Rect| (r.x + r.w * e.anchor().0, r.y + r.h * e.anchor().1);
         let grow = edge.anchor();
@@ -910,9 +910,9 @@ impl Overlay {
                         _ => motion.panel(),
                     };
                     let mut update = || -> Result<()> {
-                        let way = st.cfg.bar.edge_of(*i);
-                        if self.ways.iter().any(|w| w.0 == *i && w.1 != [way, falls(&st.cfg.bar, *i)]) {
-                            s.glass.set_anchor(way.anchor().0, way.anchor().1)?;
+                        let now = stays(&st.cfg.bar, *i);
+                        if self.ways.iter().any(|w| w.0 == *i && w.1 != now) {
+                            s.glass.set_anchor(now.0 .0, now.0 .1)?;
                             s.redo(&cx, &style_at(&self.style, st, *i))?;
                         }
                         // It is raised in any case: when painting is tried again, it counts as open already.
@@ -944,12 +944,11 @@ impl Overlay {
                     let slides = *i == Island::Pill && what == What::Island(*i);
                     let from = put_from.take_if(|_| put == Some(*i));
                     let make = || -> Result<(Surface, Carrier)> {
-                        let s = Surface::new(&cx, &style, size, &what, from.unwrap_or(*r), st.cfg.bar.edge_of(*i).anchor())?;
-                        let up = |e: &Edge| if *e == Edge::Top { 1.0 } else { -1.0 };
+                        let s = Surface::new(&cx, &style, size, &what, from.unwrap_or(*r), layout::root(&st.cfg.bar, *i))?;
                         match joint {
                             Joint::Plain => {}
-                            Joint::Black(e) => s.glass.join(up(e), self.scale, Solid::Black, &style, &st.pal)?,
-                            Joint::Small(e) => s.glass.shrink(up(e), self.scale, &style, &st.pal)?,
+                            Joint::Black(e) => s.glass.join(layout::way(*e), self.scale, Solid::Black, &style, &st.pal)?,
+                            Joint::Small(e) => s.glass.shrink(layout::way(*e), self.scale, &style, &st.pal)?,
                         }
                         s.glass.sides(shared, None)?;
                         s.glass.mark(mark(*i), shared, None, Duration::ZERO)?;
@@ -970,8 +969,8 @@ impl Overlay {
                             return Ok(());
                         }
                         // A panel that brings the pill back comes from the edge, and so does what hangs there.
-                        let hangs = st.cfg.bar.hangs(*i).is_some() && (*i == Island::Pill || layout::lift(st, self.ctx, *i, *r) == 0.0);
-                        let from = if hangs { foot(st.cfg.bar.edge_of(*i), *r) } else { r.center_point() };
+                        let hangs = st.cfg.bar.hangs(*i).filter(|_| *i == Island::Pill || layout::lift(st, self.ctx, *i, *r) == 0.0);
+                        let from = hangs.map_or(r.center_point(), |e| foot(e, *r));
                         s.glass.pop_in((from.0 * self.scale, from.1 * self.scale), motion.popover())
                     };
                     match make() {
@@ -1364,13 +1363,13 @@ impl Overlay {
             let r = px(r, k);
             v.push((Some(i), (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0)));
         }
-        for (_, r) in self.between(st) {
-            v.push((None, patch(r, 0.0, k, self.ctx.h)));
+        for (i, r) in self.between(st) {
+            v.push((Some(i), patch(r, 0.0, k, (self.ctx.w, self.ctx.h))));
         }
         let islands = self.bar.iter().filter(|b| self.shows(b.0)).map(|b| (Some(b.0), &b.1));
         let [pop, menu] = self.owners;
         for (i, s) in islands.chain([(pop, &self.pop), (None, &self.sheet), (None, &self.note), (menu, &self.menu)].into_iter().filter_map(|(i, s)| Some((i, s.as_ref()?)))) {
-            v.push((i, patch(s.rect, views::radius(st, &s.what, (s.rect.w, s.rect.h)), k, self.ctx.h)));
+            v.push((i, patch(s.rect, views::radius(st, &s.what, (s.rect.w, s.rect.h)), k, (self.ctx.w, self.ctx.h))));
         }
         let (bar, mut others) = by_window(v, |i| st.cfg.bar.is_apart(i) && self.window(i).is_some());
         take(&self.m, self.input, &mut self.region, &mut self.input_bounds, bar);
@@ -1423,6 +1422,9 @@ impl Overlay {
             v.extend(there.windows(2).filter(|p| p[1].1.x > p[0].1.right()).map(|p| (p[0].0, hang(p[0].1.right(), p[1].1.x - p[0].1.right(), far(p[0].1).min(far(p[1].1))))));
             v.extend(there.first().map(|f| (f.0, hang(r.mark(self.ctx.w), stand::LONG, r.reach()))));
         }
+        // Of those by themselves the detail alone.
+        let alone = self.bar.iter().filter(|b| st.cfg.bar.is_apart(b.0) && self.stand(b.0) == Stand::Out);
+        v.extend(alone.filter_map(|b| Some((b.0, layout::its_detail(st, self.ctx, b.0, *self.looks.rest.get(&b.0)?)?))));
         v
     }
 
@@ -1514,13 +1516,14 @@ impl Overlay {
                         return None;
                     }
                     // Out in the corner it is the button next to it that is meant.
-                    let edge = if let Slot::Bar(i) = s { st.cfg.bar.edge_of(i) } else { self.edge };
+                    let edge = if let Slot::Bar(i) = s { layout::home(&st.cfg.bar, i) } else { self.edge };
                     let ((at, _), (len, deep)) = (edge.turn((x - f.rect.x, y - f.rect.y)), edge.turn((f.rect.w, f.rect.h)));
                     let inside = if edge.upright() { deep.min(views::bar::PILL_H) } else { deep } / 2.0;
                     let at = if (0.0..len).contains(&at) { at } else { at.clamp(inside, (len - inside).max(inside)) };
                     let r = edge.place((f.rect.w, f.rect.h), Seat { at, off: inside, ..Default::default() });
                     // Below a panel there is nothing, but it is still over it.
-                    Some((r.x, if matches!(f.what, What::Drop | What::Music) { y - f.rect.y } else { r.y }))
+                    let panel = matches!(f.what, What::Drop | What::Music);
+                    Some(edge.turn((edge.turn((r.x, r.y)).0, edge.turn(if panel { (x - f.rect.x, y - f.rect.y) } else { (r.x, r.y) }).1)))
                 };
                 let (lx, ly) = f.local(x, y).or_else(below)?;
                 Some((s, f.page.hit(lx, ly)))
@@ -1968,9 +1971,14 @@ fn part(carriers: &mut Vec<(Island, Carrier)>, leaving: &mut Vec<(Surface, Optio
     gone
 }
 
-/// The shadow falls towards the edge an island is at, and down where there is none.
+/// The shadow falls towards the edge an island stands on, and down where there is none.
 fn falls(bar: &Bar, i: Island) -> Edge {
-    bar.hangs(i).unwrap_or(Edge::Bottom)
+    bar.stands_on(i).unwrap_or(Edge::Bottom)
+}
+/// What the glass of an island keeps until it is somewhere else: its fixed point, and where its shadow falls.
+type Stays = ((f32, f32), Edge);
+fn stays(bar: &Bar, i: Island) -> Stays {
+    (layout::root(bar, i), falls(bar, i))
 }
 fn style_at(bar: &GlassStyle, st: &State, i: Island) -> GlassStyle {
     bar.falling(falls(&st.cfg.bar, i).inward(-1.0))
@@ -2020,14 +2028,13 @@ fn arrival(motion: Motion, joined: bool, near: f32) -> Option<Spring> {
 }
 
 /// The part of the input window that belongs to glass at `r`, in pixels, with its corner radius. What hangs on an edge of
-/// a screen of that height has no round corners there. The soft ends of what is black are left to the program below: they are
+/// a screen of that size has no round corners there. The soft ends of what is black are left to the program below: they are
 /// thin, and look like the frame.
-fn patch(r: Rect, radius: f32, k: f32, height: f32) -> Patch {
+fn patch(r: Rect, radius: f32, k: f32, (w, h): (f32, f32)) -> Patch {
     let (p, q) = (px(r, k), (radius * k) as i32);
-    let up = if r.y <= 0.0 { q } else { 0 };
-    // A point less, since the numbers are not exact there.
-    let down = if r.bottom() > height - 0.5 { q } else { 0 };
-    (p.x as i32, p.y as i32 - up, p.right() as i32, p.bottom() as i32 + down, q)
+    // A point less at the far ends, since the numbers are not exact there.
+    let [left, up, right, down] = [r.x <= 0.0, r.y <= 0.0, r.right() > w - 0.5, r.bottom() > h - 0.5].map(|at| if at { q } else { 0 });
+    (p.x as i32 - left, p.y as i32 - up, p.right() as i32 + right, p.bottom() as i32 + down, q)
 }
 
 #[derive(Debug, PartialEq)]
@@ -2070,8 +2077,8 @@ mod tests {
         let i = Island::Cpu;
         for (edge, anchor) in Edge::ALL.iter().flat_map(|e| Anchor::ALL.map(|a| (*e, a))) {
             let place = Place { anchor, x: 0.0, y: 0.0 };
-            // Only the upper and the lower edge are such that something hangs there, and the bar has its own for itself.
-            let hangs = place.edge().is_some_and(|e| e != edge);
+            // The bar has its own edge for itself.
+            let hangs = place.edge(edge).is_some();
             let mut bar = Bar { edge, places: [(i, place), (Island::Music, place)].into(), ..Default::default() };
             let under = Known { covered: true, ..Default::default() };
             let now = |bar: &Bar, i, k| stand(bar, i, Side::Here, k);
@@ -2140,12 +2147,12 @@ mod tests {
     #[test]
     fn clicks_beside_what_hangs_on_an_edge_are_not_ours() {
         let (w, h) = views::bar::LINE;
-        assert_eq!(patch(rect(100.0, 0.0, w, h), h / 2.0, 1.0, 1080.0), (100, -2, 157, 4, 2));
-        assert_eq!(patch(rect(100.0, 0.0, 260.0, 40.0), 20.0, 1.5, 720.0), (150, -30, 540, 60, 30));
+        assert_eq!(patch(rect(100.0, 0.0, w, h), h / 2.0, 1.0, (1920.0, 1080.0)), (100, -2, 157, 4, 2));
+        assert_eq!(patch(rect(100.0, 0.0, 260.0, 40.0), 20.0, 1.5, (1280.0, 720.0)), (150, -30, 540, 60, 30));
         // Between the edges everything is as it was.
-        assert_eq!(patch(rect(10.0, 50.0, 100.0, 40.0), 20.0, 1.0, 1080.0), (10, 50, 110, 90, 20));
+        assert_eq!(patch(rect(10.0, 50.0, 100.0, 40.0), 20.0, 1.0, (1920.0, 1080.0)), (10, 50, 110, 90, 20));
         // At the lower edge the corners go below the screen, and the window that takes the clicks does not.
-        let low = patch(rect(100.0, 1080.0 - h, w, h), h / 2.0, 1.0, 1080.0);
+        let low = patch(rect(100.0, 1080.0 - h, w, h), h / 2.0, 1.0, (1920.0, 1080.0));
         assert_eq!(low, (100, 1076, 157, 1082, 2));
         assert_eq!(smooth_core::layout::input_bounds(&[low], 1920, 1080), (100, 1076, 57, 4));
     }
