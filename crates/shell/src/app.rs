@@ -36,6 +36,20 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
+fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
+    match () {
+        _ if !on_bar && !opened => None,
+        // What is there may be old. The processor's load needs two looks.
+        _ if looks == 0 => Some(0),
+        _ if looks == 1 => Some(250),
+        _ if opened => Some(1000),
+        // A game needs the computer more than the bar does.
+        _ if game => Some(5000),
+        _ => Some(2000),
+    }
+}
+
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
@@ -181,9 +195,8 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
-    /// Whether the batteries of the devices are being watched, and whether the numbers of the computer are.
+    /// Whether the batteries of the devices are being watched.
     batteries: bool,
-    measuring: bool,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -231,6 +244,8 @@ pub struct App {
     pub softly: Instant,
     pub game: bool,
     visible: bool,
+    /// How often the computer was measured since the numbers came into view.
+    looks: u32,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -280,11 +295,6 @@ fn tells(cfg: &Config, i: Island, quiet: bool) -> Option<Duration> {
         _ => return None,
     };
     (cfg.bar.hides(i) && !quiet).then_some(Duration::from_secs(secs))
-}
-
-/// Has something just begun? `was` remembers it for the next time, its end too.
-fn begins(was: &mut bool, now: bool) -> bool {
-    !std::mem::replace(was, now) && now
 }
 
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
@@ -363,11 +373,11 @@ impl App {
             beneath: vec![],
             called: None,
             told: vec![],
-            measuring: false,
             shut: false,
             softly: Instant::now(),
             game: false,
             visible: true,
+            looks: 0,
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -555,9 +565,9 @@ impl App {
         crate::uia::publish(self);
     }
 
-    /// Does an island show anything on some screen? A detail does not.
+    /// Does an island show anything on some screen? A detail does not. Next to a game it can, on another one.
     fn seen(&self, i: Island) -> bool {
-        self.visible && !self.game && self.screens.iter().any(|s| matches!(s.stand(i), Stand::Out | Stand::Summary))
+        self.visible && self.screens.iter().any(|s| matches!(s.stand(i), Stand::Out | Stand::Summary))
     }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
@@ -566,25 +576,14 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || Island::ALL.iter().any(|i| measured(i) && self.seen(*i));
-        // What comes out of a detail is looked at now, and its numbers are from when it was last out.
-        let late = begins(&mut self.measuring, stats) && Island::ALL.iter().any(|i| measured(i) && self.seen(*i) && self.st.cfg.bar.hides(*i));
-        if stats && !self.waiting(Tick::Stats) {
-            // Real numbers as soon as possible: the processor's load needs two looks.
-            self.after(
-                Tick::Stats,
-                if self.st.cpu.len() < 2 {
-                    250
-                } else if late {
-                    0
-                } else if widget.is_some() {
-                    1000
-                } else {
-                    2000
-                },
-            );
-        } else if !stats {
+        let on_bar = Island::ALL.iter().any(|i| measured(i) && self.seen(*i));
+        if let Some(ms) = measure_every(on_bar, widget.is_some_and(|i| measured(&i)), self.game, self.looks) {
+            if !self.waiting(Tick::Stats) {
+                self.after(Tick::Stats, ms);
+            }
+        } else {
             self.cancel(Tick::Stats);
+            self.looks = 0;
         }
         let batteries = self.seen(Island::Batteries);
         if batteries != self.batteries {
@@ -654,6 +653,7 @@ impl App {
             Tick::Lyrics => self.look_for_words(),
             Tick::Sung => self.dirty |= topic::LYRICS,
             Tick::Stats => {
+                self.looks = self.looks.saturating_add(1);
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
@@ -2492,6 +2492,7 @@ impl App {
             self.later(Tick::Calendars, 0);
         }
         if now.reads_notifications() != self.to.notes.is_some() {
+            self.to.notes(notify::Cmd::Stop);
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
             self.st.notes_denied = false;
@@ -2625,6 +2626,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_bar_next_to_a_game_is_still_measured() {
+        assert_eq!(measure_every(true, false, true, 30), Some(5000));
+        assert_eq!(measure_every(true, false, false, 30), Some(2000));
+        assert_eq!(measure_every(false, true, true, 30), Some(1000));
+        assert_eq!(measure_every(false, false, true, 30), None);
+    }
+    /// Such as when Win brings the bar back over a game.
+    #[test]
+    fn old_numbers_are_replaced_at_once() {
+        assert_eq!(measure_every(true, false, true, 0), Some(0));
+        assert_eq!(measure_every(true, false, true, 1), Some(250));
+        assert_eq!(measure_every(true, false, true, 2), Some(5000));
+    }
+
+    #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
         // Enter game mode when a fullscreen game covers a screen.
         assert!(step_aside_game(true, false, true, true, false));
@@ -2678,11 +2694,6 @@ mod tests {
         }
         c.bar.rest.insert(Island::Music, Rest::Full);
         assert_eq!(tells(&c, Island::Music, false), None);
-    }
-    #[test]
-    fn what_ended_can_begin_again() {
-        let mut was = false;
-        assert_eq!([false, true, true, false, false, true].map(|now| begins(&mut was, now)), [false, true, false, false, false, true]);
     }
     #[test]
     fn power_source_changed_tracks_ac_saver_and_presence() {
