@@ -76,6 +76,10 @@ pub fn belongs_to(st: &State, w: &What) -> Option<Island> {
         w => panel_owner(w),
     }
 }
+/// Has the island of a panel just been taken away? `was`: the bar before.
+pub fn orphaned(st: &State, was: &Bar, w: &What) -> bool {
+    belongs_to(st, w).is_some_and(|i| was.has(i) && !st.cfg.bar.has(i))
+}
 pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
@@ -1285,6 +1289,18 @@ mod tests {
         let (bar, music) = by_window(vec![(Some(Island::Pill), (400, 1020, 1520, 1070, 20)), (Some(Island::Music), player), (None, (760, 420, 1160, 1010, 24))]);
         assert_eq!((size(&bar), size(&music)), ((400, 420, 1120, 650), (766, 0, 388, 178)));
         assert_eq!(by_window(vec![(None, thread)]).1, []);
+    }
+    #[test]
+    fn nothing_stays_open_of_an_island_that_is_gone() {
+        let mut st = crate::views::engine::tests::state();
+        let was = st.cfg.bar.clone();
+        let panels = [What::Widget(Island::Cpu), What::Music, What::Home, What::Settings(Page::Island(Island::Cpu)), What::Settings(Page::Islands)];
+        assert!(!panels.iter().any(|w| orphaned(&st, &was, w)));
+        let had = was.has(Island::Music);
+        st.cfg.bar.put(Island::Cpu, false);
+        st.cfg.bar.put(Island::Music, false);
+        // Its page stays, or it could not be brought back there.
+        assert_eq!(panels.map(|w| orphaned(&st, &was, &w)), [true, had, false, false, false]);
     }
     #[test]
     fn what_is_joined_to_the_edge_does_not_come_off_it() {

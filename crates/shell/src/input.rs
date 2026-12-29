@@ -904,6 +904,17 @@ impl App {
                 self.key_used = true;
                 return self.press_focus(false);
             }
+            // As in the settings of Windows. Esc closes, as everywhere here.
+            VK_BACK if !menu && self.st.field.is_none() => {
+                if let Some(What::Settings(p)) = self.panel() {
+                    let p = *p;
+                    if let Some(up) = p.up() {
+                        self.act(Act::Open(What::Settings(up)), self.keyboard());
+                        self.focus_page = Some(p);
+                    }
+                }
+                return;
+            }
             VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
             _ => {}
         }
@@ -1050,6 +1061,15 @@ impl App {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {
                     self.focus_on(n, slot, p);
+                }
+            }
+        } else if let Some(left) = self.focus_page.take().filter(|_| self.shown.menu.is_none()) {
+            if let Some((n, slot)) = self.front() {
+                let p = self.screens[n].surface(slot).and_then(|s| leads_to(s.page.order().into_iter().filter_map(|p| Some((p, s.page.spot(p)?))), left));
+                if let Some(p) = p {
+                    let title = crate::views::title(&self.st, &self.screens[n].surface(slot).map_or(What::Settings(left), |s| s.what.clone()));
+                    self.focus_on(n, slot, p);
+                    crate::uia::announce(self, &title);
                 }
             }
         } else if let Some((w, slot, p)) = self.focus {
@@ -1417,6 +1437,11 @@ fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<P
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
 
+/// The way to a page of the settings, but not the one in the list at the side: there the keyboard would be far from all else.
+fn leads_to<'a>(mut spots: impl Iterator<Item = (Place, &'a Spot)>, page: Page) -> Option<Place> {
+    spots.find(|(_, s)| s.role == Role::Button && matches!(s.act, Act::Open(What::Settings(p)) if p == page)).map(|x| x.0)
+}
+
 /// What a key for a panel does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Answer {
@@ -1553,6 +1578,29 @@ mod tests {
         assert_eq!(first_tray(controls.into_iter().chain(icons)), Some(Place::Chrome(1)));
     }
 
+    #[test]
+    fn the_keyboard_goes_on_where_it_came_from() {
+        let spot = |to, role| Spot {
+            r: Rect::default(),
+            act: Act::Open(What::Settings(to)),
+            alt: Act::None,
+            label: String::new(),
+            detail: String::new(),
+            role,
+            glow: None,
+            value: 0.0,
+            tip: None,
+            drag: None,
+            take: None,
+            pic: None,
+        };
+        let (side, back, cpu) = (spot(Page::Islands, Role::Radio(true)), spot(Page::Islands, Role::Button), spot(Page::Island(Island::Cpu), Role::Button));
+        let page = [(Place::Chrome(3), &side), (Place::Chrome(13), &back)];
+        assert_eq!(leads_to(page.into_iter(), Page::Islands), Some(Place::Chrome(13)), "not the list at the side");
+        let list = [(Place::Chrome(3), &side), (Place::Chrome(20), &cpu)];
+        assert_eq!(leads_to(list.into_iter(), Page::Island(Island::Cpu)), Some(Place::Chrome(20)));
+        assert_eq!(leads_to(list.into_iter(), Page::Island(Island::Disk)), None);
+    }
     #[test]
     fn a_key_opens_its_panel_where_the_pointer_is() {
         let (start, home, clips) = (What::Start, What::Home, What::Clips);

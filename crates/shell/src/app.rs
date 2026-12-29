@@ -4,7 +4,7 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::layout;
 use crate::lyrics::{Step, Words};
-use crate::overlay::{belongs_to, in_the_middle, stand, Known, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{belongs_to, in_the_middle, orphaned, stand, Known, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -198,6 +198,8 @@ pub struct App {
     pub turned: i32,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    /// The page of the settings the keyboard has just left: it goes on at what leads back there.
+    pub focus_page: Option<Page>,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
@@ -347,6 +349,7 @@ impl App {
             turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            focus_page: None,
             focus: None,
             focus_name: String::new(),
             soft: false,
@@ -1930,6 +1933,7 @@ impl App {
         self.shown.tip = None;
         self.st.monitor = monitor;
         self.focus = None;
+        self.focus_page = None;
         self.set_field(None);
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
@@ -2444,10 +2448,11 @@ impl App {
                 self.open(p.what, Some(p.monitor), None);
             }
         }
+        // An island that is taken away takes along what is open of it.
+        if self.panel().is_some_and(|w| orphaned(&self.st, &was.bar, w)) {
+            self.close(true);
+        }
         if was.bar.music_apart() != now.bar.music_apart() {
-            if self.panel() == Some(&What::Music) {
-                self.close(true);
-            }
             self.follow();
             self.look_around();
         }
