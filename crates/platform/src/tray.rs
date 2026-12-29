@@ -1,7 +1,8 @@
 //! Notification-area icons. Programs send them to whatever window is called `Shell_TrayWnd`;
 //! this one stands in front of Explorer's, keeps a copy, and passes every message on.
-use crate::image::{self, Pixels};
+use crate::image::Pixels;
 use crate::shared::{Block, Lent};
+use crate::thumbs;
 use crate::util::{hwnd, id, text};
 use crate::Post;
 use smooth_core::config::tray_key;
@@ -574,7 +575,7 @@ unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
     }
     if m == OVERLAY {
         // The icon belongs to the program and may be gone once it has its answer.
-        let image = if l.0 != 0 && badges_wanted() { image::from_hicon(HICON(l.0 as _)) } else { None };
+        let image = if badges_wanted() { thumbs::picture(l.0) } else { None };
         badges(|all| put_badge(all, w.0 as isize, image));
     }
     real_tasks().map_or(LRESULT(0), |real| pass(real, m, w, l))
@@ -649,8 +650,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut ask = vec![];
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    let image = |i| image::from_hicon(HICON(i as _));
-                    match apply(&mut host.icons, &r, image, |i| host.restart.remember(&i, window_pid)) {
+                    match apply(&mut host.icons, &r, thumbs::picture, |i| host.restart.remember(&i, window_pid)) {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
@@ -661,7 +661,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         // may add it in the proper way, with all we cannot learn from a change.
                         None if r.what == MODIFY && through.0 != 0 => {
                             ok = LRESULT(0);
-                            if adopt(&mut host.icons, &r, image) {
+                            if adopt(&mut host.icons, &r, thumbs::picture) {
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                             if host.asked.again(r.hwnd) {
@@ -976,6 +976,7 @@ pub fn double_click_time() -> std::time::Duration {
 mod tests {
     use super::*;
     use crate::shared::tests::{enter, invited, Desktop, Other, WRONG};
+    use crate::thumbs::tests::icon;
     fn wire(what: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
         let mut b = vec![0u8; 8 + 956];
         let mut put = |at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
@@ -1205,6 +1206,41 @@ mod tests {
         assert!(!put_badge(&mut all, 7, number(1)), "the same one again, nothing to draw");
         assert!(put_badge(&mut all, 7, number(2)) && all[&7].bgra[0] == 2);
         assert!(put_badge(&mut all, 7, None) && all.is_empty());
+    }
+    /// A `Host` for this thread, and what it tells the shell.
+    fn host() -> std::sync::mpsc::Receiver<Event> {
+        let (tell, told) = std::sync::mpsc::channel();
+        let post: Post<Event> = Arc::new(move |e| drop(tell.send(e)));
+        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        told
+    }
+    #[test]
+    #[ignore = "makes a desktop that nobody sees"]
+    fn a_huge_icon_is_left_out() {
+        let desktop = Desktop::new();
+        let there = desktop.handle();
+        // Explorer has no taskbar there, so nobody else hears of it.
+        let test = move || unsafe {
+            enter(there);
+            let told = host();
+            let (small, huge) = (icon(32), icon(1024));
+            let send = |uid, i: HICON| {
+                let mut b = wire(ADD, uid, NIF_ICON.0, "");
+                b[8 + 20..][..4].copy_from_slice(&(i.0 as u32).to_le_bytes());
+                let c = COPYDATASTRUCT { dwData: 1, cbData: b.len() as u32, lpData: b.as_ptr() as _ };
+                proc(hwnd(0), WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as isize)).0
+            };
+            assert_eq!((send(1, small), send(2, huge)), (1, 1));
+            let Some(Event::Icons(all)) = told.try_iter().last() else { panic!("no icons") };
+            assert_eq!(all.iter().map(|i| (i.uid, i.image.as_ref().map(|p| p.w))).collect::<Vec<_>>(), [(1, Some(32)), (2, None)]);
+            tasks_proc(hwnd(0), OVERLAY, WPARAM(7), LPARAM(huge.0 as isize));
+            assert_eq!(told.try_iter().count(), 0, "no badge");
+            tasks_proc(hwnd(0), OVERLAY, WPARAM(7), LPARAM(small.0 as isize));
+            assert_eq!(told.try_iter().count(), badges_wanted() as usize);
+            DestroyIcon(small).unwrap();
+            DestroyIcon(huge).unwrap();
+        };
+        std::thread::spawn(test).join().unwrap();
     }
     #[test]
     fn progress_grows_pauses_and_ends() {

@@ -21,7 +21,7 @@ pub const MOST: usize = 7;
 const HEAD: usize = 4;
 const TIP: usize = 260;
 const EACH: usize = 16 + TIP * 2 + 4;
-/// No program needs a larger icon for a button of 16 units. A side of it, in pixels.
+/// No program needs a larger icon for a button of 16 units, nor for the notification area or a badge. A side of it, in pixels.
 const LARGEST: i32 = 256;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -180,8 +180,8 @@ fn apply(all: &mut Rows, m: u32, window: isize, pid: u32, told: &[Told], image: 
     true
 }
 
-/// The icon belongs to its program, which takes it away again as soon as it has its answer.
-fn picture(icon: isize) -> Option<Pixels> {
+/// The icon belongs to its program, which takes it away again as soon as it has its answer. One that is huge is left out.
+pub(crate) fn picture(icon: isize) -> Option<Pixels> {
     let icon = HICON(icon as _);
     (!icon.is_invalid() && fits(icon)).then(|| image::from_hicon(icon)).flatten()
 }
@@ -204,7 +204,7 @@ fn fits(icon: HICON) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::shared::tests::{enter, invited, Desktop, Other, WRONG};
     use crate::util::id;
@@ -350,7 +350,7 @@ mod tests {
         }
     }
     /// A square icon in one colour.
-    fn icon(side: i32) -> HICON {
+    pub fn icon(side: i32) -> HICON {
         let n = side as usize * side as usize;
         // Rows of the mask are filled up to 16 bits.
         let mask = vec![0u8; (side as usize).div_ceil(16) * 2 * side as usize];
