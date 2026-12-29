@@ -1,6 +1,8 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick, CALLED};
+use crate::drop::{self, Hint, Load};
+use crate::jobs::Msg;
 use crate::layout::GAP;
 use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
 use crate::state::*;
@@ -18,7 +20,7 @@ use smooth_core::layout::{drop_at, drop_index, move_item, Item};
 use smooth_core::stand::Stand;
 use smooth_core::start::{Drag, Target, Tile};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, util, wins};
+use smooth_platform::{apps, audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -66,23 +68,33 @@ pub enum Grab {
     Sheet((f32, f32), (f32, f32)),
 }
 
-/// Where a file from another program can go when it rests on something of the bar.
+/// Where something from another program can go when it rests on something of the bar.
 #[derive(Debug, PartialEq)]
 enum Reach {
     Window(isize),
-    /// First one of the windows of this app has to be chosen.
-    Windows(String),
+    /// First something has to be chosen there: one of the windows of an app, or an app that had no room on the bar.
+    Panel(What),
+    Desktop,
 }
 fn reach(st: &State, monitor: isize, slot: Slot, act: &Act) -> Option<Reach> {
     match (slot, act) {
-        (Slot::Bar(_), Act::App(id)) => match st.windows_on(id, monitor)[..] {
+        (Slot::Bar(_) | Slot::Pop, Act::App(id)) => match st.windows_on(id, monitor)[..] {
             [] => None,
             [w] => Some(Reach::Window(w.hwnd)),
-            _ => Some(Reach::Windows(id.clone())),
+            _ => Some(Reach::Panel(What::Windows(id.clone()))),
         },
+        (Slot::Bar(_), Act::Toggle(w @ What::Widget(Island::Apps))) => Some(Reach::Panel(w.clone())),
+        (Slot::Bar(_), Act::ShowDesktop) => Some(Reach::Desktop),
         (Slot::Pop, Act::Window(w)) => Some(Reach::Window(*w)),
         _ => None,
     }
+}
+/// What becomes of files that are let go there. The stash gets what has no such place.
+#[derive(Debug, PartialEq)]
+enum Goal {
+    /// On the bar, behind this app or first of all.
+    Pin(Option<String>),
+    Open(String),
 }
 
 /// A finger, and what it came down on.
@@ -527,7 +539,13 @@ impl App {
         if self.dropping {
             // It comes forward, so that the file can be dropped there. Nothing is started or put away.
             match reach(&self.st, mon, slot, &s.act) {
-                Some(Reach::Windows(id)) => self.open_soft(What::Windows(id), mon, r),
+                Some(Reach::Panel(w)) => self.open_soft(w, mon, r),
+                // The same button brings the windows back, so not a second time.
+                Some(Reach::Desktop) => {
+                    if !self.run.hands_off && self.st.wins.iter().any(|w| !w.minimized) && wins::behind_desktop().is_empty() {
+                        self.show_desktop();
+                    }
+                }
                 Some(Reach::Window(w)) => {
                     self.close(false);
                     if !self.run.hands_off {
@@ -2060,10 +2078,11 @@ impl App {
 
     // Dragging from other programs.
 
-    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
+    pub fn dragged(&mut self, h: isize, load: Load, at: Option<(i32, i32)>) {
         // They can be let go on the pill, so it is there for them.
-        if self.st.carrying != at.is_some() {
-            self.st.carrying = at.is_some();
+        let carrying = at.is_some() && load != Load::Other;
+        if self.st.carrying != carrying {
+            self.st.carrying = carrying;
             self.dirty |= topic::PILL;
         }
         let Some(n) = self.index(h) else { return };
@@ -2074,8 +2093,12 @@ impl App {
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 self.dropping = true;
                 self.point(n, Some((x, y)));
+                drop::hint(self.goal(n, x, y, load, || drop::names().unwrap_or_default()).map(|g| match g {
+                    Goal::Pin(_) => Hint { link: true, text: tr("Pin to the bar").into() },
+                    Goal::Open(id) => Hint { link: false, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
+                }));
                 let over = self.screens[n].hit(&self.st, x, y).map(|h| h.0);
-                let on_pill = over == Some(Slot::Bar(Island::Pill)) && self.screens[n].stand(Island::Pill) == Stand::Out;
+                let on_pill = load != Load::Other && over == Some(Slot::Bar(Island::Pill)) && self.screens[n].stand(Island::Pill) == Stand::Out;
                 match over {
                     // Whoever brings files cannot point at anything else, so they call it, and at once.
                     Some(Slot::Bar(i)) if self.st.cfg.bar.hides(i) => {
@@ -2090,7 +2113,7 @@ impl App {
                 }
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
-                        match crate::drop::offers() {
+                        match drop::offers() {
                             Some(o) if !o.is_empty() => {
                                 (self.st.offers, self.st.reach) = (o, r.w);
                                 self.open_soft(What::Drop, m, r);
@@ -2129,20 +2152,42 @@ impl App {
         (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
         self.open_soft(What::Home, monitor, from);
     }
-    pub fn dropped(&mut self, h: isize, (sx, sy): (i32, i32), files: Vec<String>, text: Option<String>) {
+    fn goal(&self, n: usize, x: f32, y: f32, load: Load, names: impl Fn() -> Vec<String>) -> Option<Goal> {
+        let (slot, place) = self.screens[n].hit(&self.st, x, y)?;
+        if load == Load::Files && slot == Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked && self.screens[n].stand(Island::Apps) == Stand::Out && drop::programs(&names()) {
+            let s = self.screens[n].surface(slot)?;
+            let before = s.page.out.spots.iter().filter(|p| p.r.cx() + s.rect.x < x).filter_map(|p| p.drag.clone());
+            return Some(Goal::Pin(before.last()));
+        }
+        match &self.screens[n].spot(slot, place?)?.0.act {
+            Act::App(id) if load == Load::Files && apps::opens_files(id) => Some(Goal::Open(id.clone())),
+            _ => None,
+        }
+    }
+    pub fn dropped(&mut self, h: isize, load: Load, at: (i32, i32), files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
-        let offer = self.index(h).map_or(Offer::default(), |n| {
-            let (x, y) = self.screens[n].desktop_point(sx, sy);
-            self.offer_at(n, x, y)
+        let (offer, goal) = self.index(h).map_or((Offer::default(), None), |n| {
+            let (x, y) = self.screens[n].desktop_point(at.0, at.1);
+            (self.offer_at(n, x, y), self.goal(n, x, y, load, || files.clone()))
         });
-        if let Some(p) = self.shown.panel.clone().filter(|p| p.what == What::Drop) {
+        let goal = goal.filter(|_| !files.is_empty());
+        if let Some(p) = self.shown.panel.clone().filter(|p| p.what == What::Drop && goal.is_none()) {
             if offer != Offer::Keep && !files.is_empty() {
                 self.close(false);
                 return self.make(offer, files);
             }
             self.show_stash(p.monitor, p.from);
         }
-        self.dragged(h, None);
+        self.dragged(h, load, None);
+        match goal {
+            Some(Goal::Open(id)) => return self.open_files(id, files),
+            Some(Goal::Pin(after)) => {
+                let link = self.link.clone();
+                util::thread("shortcuts", move || link.send(Msg::Dropped(files.iter().map(|f| apps::shortcut(f)).collect(), after)));
+                return self.later(Tick::Unhover, 350);
+            }
+            None => {}
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
@@ -2411,11 +2456,16 @@ mod tests {
             st.owner.insert(hwnd, "a".into());
             st.wins.push(wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: hwnd });
         }
-        assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Windows("a".into())));
+        assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Panel(What::Windows("a".into()))));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::Window(2)), Some(Reach::Window(2)));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::CloseWindow(2)), None);
         st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Window(1)));
+        // Those without room on the bar come out, and the desktop.
+        let more = What::Widget(Island::Apps);
+        assert_eq!(reach(&st, 1, bar, &Act::Toggle(more.clone())), Some(Reach::Panel(more)));
+        assert_eq!(reach(&st, 1, Slot::Pop, &app), Some(Reach::Window(1)));
+        assert_eq!(reach(&st, 1, Slot::Bar(Island::Status), &Act::ShowDesktop), Some(Reach::Desktop));
     }
 
     #[test]

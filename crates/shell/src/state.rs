@@ -1,5 +1,6 @@
 //! Everything the interface can show, and everything it can ask for.
 use crate::lyrics::{Id, Lyrics, Words};
+use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
@@ -673,6 +674,12 @@ pub struct State {
     pub attention: HashSet<isize>,
     /// Windows on show of which Windows has no picture.
     pub refused: HashSet<isize>,
+    /// What programs put on their taskbar buttons, by window.
+    pub badges: HashMap<isize, Rc<Bitmap>>,
+    /// How far programs are with something, by window.
+    pub progress: HashMap<isize, os::tray::Progress>,
+    /// The numbers of apps from the Store.
+    pub numbers: os::badges::Numbers,
     pub tasks: Vec<Task>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
@@ -883,6 +890,9 @@ impl State {
             active: 0,
             attention: Default::default(),
             refused: Default::default(),
+            badges: Default::default(),
+            progress: Default::default(),
+            numbers: Default::default(),
             agents: None,
             tasks: vec![],
             jumps: vec![],
@@ -1313,6 +1323,20 @@ impl State {
             waiting
         }
     }
+    /// What an app wears on its icon: the picture of its first window that has one, or else its number.
+    pub fn badge(&self, t: &Task) -> Option<Badge> {
+        if !self.cfg.bar.badges {
+            return None;
+        }
+        let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
+        let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
+        let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
+        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+    }
+    /// How far an app is with something; of several windows the one that will take longest.
+    pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
+        t.windows.iter().filter_map(|w| self.progress.get(w)).filter(|_| self.cfg.bar.badges).min_by_key(|p| p.percent).copied()
+    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
@@ -1679,6 +1703,31 @@ pub mod tests {
         st.volume_until = None;
         st.carrying = true;
         assert!(!st.pill_away(0), "files can be let go on it");
+    }
+    #[test]
+    fn an_app_wears_the_badge_of_one_of_its_windows() {
+        let mut st = with(vec![]);
+        let task = |id: &str, windows: &[isize]| Task { id: id.into(), windows: windows.to_vec(), pinned: true };
+        let b = Bitmap::new(1, 1, vec![255; 4]);
+        st.badges.insert(11, b.clone());
+        assert!(st.badge(&task("a", &[10, 11])) == Some(Badge::Picture(b)));
+        assert!(st.badge(&task("a", &[10])).is_none() && st.badge(&task("a", &[])).is_none());
+        // An app from the Store has a number instead, also without a window.
+        st.numbers.insert("shop.chat_x!app".into(), "3".into());
+        assert!(st.badge(&task("Shop.Chat_x!App", &[])) == Some(Badge::Number("3".into())));
+        st.cfg.bar.badges = false;
+        assert!(st.badge(&task("Shop.Chat_x!App", &[])).is_none() && st.badge(&task("a", &[11])).is_none(), "switched off");
+    }
+    #[test]
+    fn an_app_shows_the_work_that_will_take_longest() {
+        let mut st = with(vec![]);
+        let at = |percent| os::tray::Progress { percent, pace: os::tray::Pace::Going };
+        st.progress = [(2, at(98)), (3, at(12)), (9, at(5))].into();
+        let mut of = |windows: &[isize], on| {
+            st.cfg.bar.badges = on;
+            st.progress(&Task { id: "a".into(), windows: windows.to_vec(), pinned: false }).map(|p| p.percent)
+        };
+        assert_eq!((of(&[1, 2, 3], true), of(&[1, 2], true), of(&[1], true), of(&[2], false)), (Some(12), Some(98), None, None));
     }
     #[test]
     fn a_holiday_lasts_all_day() {

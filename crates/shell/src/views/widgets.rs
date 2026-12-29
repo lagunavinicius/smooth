@@ -177,7 +177,11 @@ fn more_apps(ui: &mut Ui) {
             let name = st.app_name(&t.id);
             let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+            let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+            ui.picture(&IconRef::App(t.id.clone()), icon);
+            if let Some(b) = st.badge(t) {
+                b.draw(ui.p, b.place(icon));
+            }
             ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
             if !t.windows.is_empty() {
                 let col = if st.alert(t) { c.warn } else { c.accent };

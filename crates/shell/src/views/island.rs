@@ -304,7 +304,10 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             v.push(Row::Slide { title: tr("App icon size"), value, shown: format!("{} px", bar.icon_size as u32), slide: Slide::IconSize });
             v.push(switch(tr("Magnify icons"), "", bar.magnify, |c| c.bar.magnify ^= true));
             v.push(switch(tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true));
-            v.push(switch(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), bar.jumps, |c| c.bar.jumps ^= true));
+            // Not every one of them has room in the menu of the island.
+            let mut wears = |title: &str, sub, on, f: fn(&mut Config)| v.push(Row::Switch { part: Some(Part::Symbols), title: title.into(), sub, on, act: set(f) });
+            wears(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), bar.jumps, |c| c.bar.jumps ^= true);
+            wears(tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), bar.badges, |c| c.bar.badges ^= true);
             v.push(switch(tr("Peek at windows"), tr("Shows a window whole while pointing at its preview"), bar.peek, |c| c.bar.peek ^= true));
             v.extend(bar.hidden_apps.iter().map(|id| {
                 let gone = id.clone();
@@ -479,9 +482,10 @@ pub mod tests {
         let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
         let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 36] = [
+        let old: [(&str, Get); 37] = [
             ("start button", |c| format!("{:?}", c.bar.start_button)),
             ("menus of the apps", |c| format!("{}", c.bar.jumps)),
+            ("badges", |c| format!("{}", c.bar.badges)),
             ("new songs", |c| format!("{}", c.home.new_songs)),
             ("colour of the music", |c| format!("{:?}", c.bar.music_color)),
             ("music at the top", |c| format!("{}", c.bar.music_top)),

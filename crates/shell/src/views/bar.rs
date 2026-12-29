@@ -15,6 +15,7 @@ use smooth_core::stand;
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Cmd, Track};
+use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -448,7 +449,7 @@ fn desks(f: &mut Flow, st: &State) {
             if st.cfg.bar.desktops == Desks::Dots {
                 let (w, col) = if on { (20.0, c.accent) } else { (7.0, c.faint) };
                 // It keeps its identity, so it stretches when it becomes the one that is shown.
-                return ui.out.sprites.push(Sprite { key: format!("desk:{}", d.id), r: r.center(w, 7.0), draw: Drawn::Dot(col), magnify: false });
+                return ui.out.sprites.push(Sprite { key: format!("desk:{}", d.id), r: r.center(w, 7.0), draw: Drawn::Dot(col), badge: None, magnify: false });
             }
             if on {
                 ui.p.fill(r.center(22.0, 22.0), 11.0, c.accent);
@@ -757,7 +758,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
                 _ => Drawn::Mark,
             };
-            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, magnify: true });
+            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
             let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
             s.alt = Act::Open(What::Menu(Menu::System));
             s.pic = Some(START.into());
@@ -772,19 +773,37 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = st.cfg.bar.labels.then(|| name.clone());
+            let progress = st.progress(t);
+            let far = progress.map(|p| smooth_core::i18n::percent(p.percent));
+            s.tip = st.cfg.bar.labels.then(|| far.as_ref().map_or(name.clone(), |p| format!("{name} · {p}")));
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
+            let badge = st.badge(t);
+            s.detail = match (far, &badge) {
+                (Some(p), _) => p,
+                (_, Some(Badge::Number(n))) => n.clone(),
+                _ => String::new(),
+            };
             let (icon, dot) = places(r, icon, st.cfg.bar.edge);
             let draw = match st.app_icon(&t.id) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
+            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, badge, magnify: true });
             if alert {
                 ui.p.fill(r.center(36.0, 34.0), 11.0, c.warn.alpha(0.22));
             }
-            if !t.windows.is_empty() {
+            if let Some(p) = progress {
+                // The dot grows along a line below it. It comes first, since each goes beneath the ones before.
+                let col = match p.pace {
+                    Pace::Going => c.accent,
+                    Pace::Paused => c.warn,
+                    Pace::Failed => c.bad,
+                };
+                let mut line = |key: String, w, col| ui.out.sprites.push(Sprite { key, r: rect(icon.x, dot, w, 3.4), draw: Drawn::Dot(col), badge: None, magnify: false });
+                line(format!("dot:{}", t.id), (icon.w * p.percent as f32 / 100.0).max(4.0), col);
+                line(format!("line:{}", t.id), icon.w, c.faint.alpha(c.faint.a * 0.6));
+            } else if !t.windows.is_empty() {
                 let w = if on || alert {
                     16.0
                 } else if t.windows.len() > 1 {
@@ -799,7 +818,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, dot, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, dot, w, 3.4), draw: Drawn::Dot(col), badge: None, magnify: false });
             }
         });
     }

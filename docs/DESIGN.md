@@ -493,6 +493,17 @@ Smooth sends nothing to a device behind a receiver of its own. Each maker has an
 and the same bytes can change a setting on the next model. BatteryHub knows them. It is started only from the folder its installer
 wrote down, at most every five minutes, and has 20 seconds and one megabyte for its answer; after none it is left alone for an hour.
 
+## Badges
+
+`ITaskbarList3` in a program looks for the property `TaskbandHWND` on the taskbar and sends what it is told to the window in it, Explorer's list
+of tasks. Ours carries a small window of our own there, `SmoothTasks`, which looks at the badges and passes everything on, so Explorer has them too. Explorer's
+taskbar gets the same property, since some versions of Windows keep it in front of ours. What was there is noted next to it and comes back when Smooth
+ends, and with `taskbar::restore` after a crash; without the noted window nothing is touched. A program that asked before Smooth was there keeps
+talking to Explorer until it is started again. How far a program is with something, such as Explorer with a copy, comes the same way.
+
+The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
+changes there the same way.
+
 ## Search
 
 `core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters

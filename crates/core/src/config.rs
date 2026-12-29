@@ -456,6 +456,8 @@ pub struct Bar {
     pub labels: bool,
     /// The menu of an app has what the app offers there: recent folders, things to do.
     pub jumps: bool,
+    /// The numbers and small pictures programs put on their icons, such as unread messages.
+    pub badges: bool,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub disk: DiskShows,
@@ -1056,6 +1058,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             jumps: true,
+            badges: true,
             peek: false,
             disk: DiskShows::Free,
             desktops: Desks::Dots,

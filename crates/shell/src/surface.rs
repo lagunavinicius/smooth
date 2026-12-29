@@ -413,6 +413,31 @@ struct Live {
     sprite: Sprite,
     pic: Option<(ContainerVisual, Layer)>,
     dot: Option<Frame>,
+    /// On the picture, and a part of it, so it grows and hops along. Painted apart, for it reaches over the edge.
+    badge: Option<Layer>,
+}
+impl Live {
+    fn wear(&mut self, cx: &Cx, s: &Sprite) -> Result<()> {
+        let Some((_, l)) = &self.pic else { return Ok(()) };
+        let Some(b) = &s.badge else {
+            return self.badge.take().map_or(Ok(()), |old| l.visual.Children()?.Remove(&old.visual));
+        };
+        let new = self.badge.is_none();
+        if new {
+            let v = cx.gfx.layer()?;
+            l.visual.Children()?.InsertAtTop(&v.visual)?;
+            self.badge = Some(v);
+        }
+        let Some(v) = &self.badge else { return Ok(()) };
+        if new || self.sprite.badge != s.badge || self.sprite.r.w != s.r.w || v.stale() {
+            let (k, at) = (cx.scale, b.place(s.r));
+            v.paint(at.w, at.h, k * 2.0, |p| b.draw(p, p.area()))?;
+            v.stretch()?;
+            v.visual.SetSize(Vector2 { X: at.w * k, Y: at.h * k })?;
+            v.visual.SetOffset(Vector3 { X: ((at.x - s.r.x) * k).round(), Y: ((at.y - s.r.y) * k).round(), Z: 0.0 })?;
+        }
+        Ok(())
+    }
 }
 
 /// What a finger does to a list.
@@ -747,7 +772,7 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, badge: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -802,6 +827,7 @@ impl Page {
                     }
                 }
             }
+            live.wear(cx, s)?;
             live.sprite = s.clone();
             self.sprites.insert(s.key.clone(), live);
         }

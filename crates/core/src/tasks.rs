@@ -145,6 +145,25 @@ impl Likeness {
     }
 }
 
+/// Put apps behind another one in the arrangement, or first of all. Those that have a place already leave it.
+pub fn put(order: &mut Vec<String>, ids: &[String], after: Option<&str>) {
+    // Behind one that is itself on its way, the place counts and not the app.
+    let at = after.and_then(|a| order.iter().position(|o| o == a)).map_or(0, |i| order[..=i].iter().filter(|o| !ids.contains(o)).count());
+    order.retain(|o| !ids.contains(o));
+    order.splice(at..at, ids.iter().cloned());
+}
+
+/// The arguments that make a program open files: its own come first, then every path in quotes.
+pub fn arguments(own: &str, files: &[String]) -> String {
+    let quoted = files.iter().map(|f| {
+        // A backslash before the last quote would make that a part of the path, as in `"C:\"`.
+        let end = f.len() - f.trim_end_matches('\\').len();
+        format!("\"{f}{}\"", "\\".repeat(end))
+    });
+    let own = Some(own.trim().to_string()).filter(|o| !o.is_empty());
+    own.into_iter().chain(quoted).collect::<Vec<_>>().join(" ")
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -331,6 +350,14 @@ pub fn mend_pin(p: &str, shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: 
     .to_string()
 }
 
+/// The app that a shortcut or a program stands for when somebody puts it on the bar. One in no list of apps goes by its
+/// program, which outlives the shortcut, or by the shortcut when there is more to it. `shared` as in `match_window`.
+pub fn stands_for(s: &Shortcut, apps: &[(&str, &str)], shared: &[&str]) -> String {
+    let known = |id: &str| apps.iter().position(|a| !id.is_empty() && a.0.eq_ignore_ascii_case(id));
+    let app = known(&s.id).or_else(|| known(&s.file)).or_else(|| match_window("", &s.program, "", "", apps, shared));
+    app.map_or(if s.program.is_empty() { &*s.file } else { &s.program }, |i| apps[i].0).to_string()
+}
+
 /// A window that names itself like a shortcut on the taskbar belongs to that one: it is how the profiles of a browser
 /// stay apart. Apps in the list keep their own names.
 pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &str)]) -> Option<&'a str> {
@@ -464,6 +491,31 @@ mod tests {
         assert_eq!(Likeness::of(minimized, true, true), Likeness::Cover);
         assert_eq!(Likeness::of(open, false, true), Likeness::Picture);
         assert_eq!(Likeness::of(open, true, true), Likeness::Icon);
+    }
+    #[test]
+    fn files_are_handed_over_in_quotes() {
+        assert_eq!(arguments("", &s(&[r"C:\a b\c.txt"])), r#""C:\a b\c.txt""#);
+        assert_eq!(arguments(" --profile=\"One Two\" ", &s(&[r"C:\a.txt", r"D:\b.txt"])), r#"--profile="One Two" "C:\a.txt" "D:\b.txt""#);
+        assert_eq!(arguments("", &s(&[r"C:\", r"D:\x"])), r#""C:\\" "D:\x""#, "a disk keeps its quote");
+    }
+    #[test]
+    fn what_is_dropped_between_apps_gets_a_place_there() {
+        let put = |ids: &[&str], after| {
+            let mut order = s(&["a", "b", "c"]);
+            super::put(&mut order, &s(ids), after);
+            order.concat()
+        };
+        assert_eq!([put(&["x"], None), put(&["x", "y"], Some("b")), put(&["x"], Some("c"))], ["xabc", "abxyc", "abcx"]);
+        assert_eq!([put(&["a"], Some("b")), put(&["c"], None), put(&["b"], Some("b"))], ["bac", "cab", "abc"], "one that is there moves");
+        assert_eq!(put(&["x"], Some("gone")), "xabc");
+    }
+    #[test]
+    fn a_shortcut_stands_for_an_app_or_else_for_itself() {
+        let apps = [("Notes", r"C:\Notes\notes.exe"), ("Web", r"C:\Web\web.exe")];
+        let of = |id: &str, program: &str| stands_for(&Shortcut { id: id.into(), program: program.into(), file: r"C:\Desk\x.lnk".into() }, &apps, &["", ""]);
+        assert_eq!([of("notes", ""), of("", r"c:\web\WEB.exe")], ["Notes", "Web"]);
+        assert_eq!(of(r"C:\Tool\t.exe", r"C:\Tool\t.exe"), r"C:\Tool\t.exe", "the program stays when the shortcut is thrown away");
+        assert_eq!(of("Web.Profile2", ""), r"C:\Desk\x.lnk", "with arguments only the shortcut knows them");
     }
     #[test]
     fn apps_that_were_opened() {

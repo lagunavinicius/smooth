@@ -771,6 +771,19 @@ impl App {
             apps::launch(&id, admin);
         });
     }
+    /// Files were dropped on an app: it opens them.
+    pub fn open_files(&mut self, id: String, files: Vec<String>) {
+        self.expect();
+        self.close(false);
+        self.starts(&id);
+        let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
+        let (link, name) = (self.link.clone(), self.st.app_name(&id));
+        util::thread("open", move || {
+            if !apps::open_files(&id, &exe, &files) {
+                link.send(crate::jobs::Msg::NotOpened(name));
+            }
+        });
+    }
     fn timer(&mut self, t: Timer) {
         self.st.timer = Some(t);
         self.cancel(Tick::Second);

@@ -110,7 +110,8 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | middle click on an app | new window by default. Turn on *Settings → Apps and windows → Middle-click to close an app* to close all its windows instead |
 | drag a pinned app in Start | put it where you like; dropped on another app it makes a folder. <kbd>Ctrl</kbd> with an arrow does the same without a mouse |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
-| drag a file onto an app and wait | its window comes forward, or its windows to choose from |
+| drop a file on an app | the app opens it. Wait instead, and its window comes forward, or its windows to choose from; over *Show desktop* the desktop does |
+| drop a program or a shortcut between the apps | it is pinned there |
 | right click | menu; on an island, what can be chosen for it; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 | <kbd>Shift</kbd>+*Restart* | restart into the recovery options of Windows |
 

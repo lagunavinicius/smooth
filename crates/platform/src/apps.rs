@@ -533,6 +533,57 @@ pub fn launch(id: &str, admin: bool) -> bool {
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
 }
 
+/// Whether files can be handed to it. A game of Steam is a link, and Explorer shows files but opens none itself.
+pub fn opens_files(id: &str) -> bool {
+    !id.starts_with("steam:") && id != smooth_core::tasks::EXPLORER
+}
+/// Open files with an app. `exe` is what its windows belong to, for an app that Windows has no entry for.
+pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
+    let args = |own: &str| smooth_core::tasks::arguments(own, files);
+    // A program, or a shortcut, which adds its own arguments by itself.
+    if id.contains(":\\") {
+        return crate::util::run(id, &args(""), false);
+    }
+    if id.contains('!') {
+        // It says yes to the usual way, but may open without the picture.
+        if id.starts_with("Microsoft.ScreenSketch_") && files.iter().all(|f| open_with(f, "screensketch")) {
+            return true;
+        }
+        return packaged(id, files, &args("")).is_ok();
+    }
+    let (target, own) = behind(id);
+    if target.contains(":\\") {
+        return crate::util::run(&target, &args(&own), false);
+    }
+    !exe.is_empty() && crate::util::run(exe, &args(""), false)
+}
+/// Apps from the Store get files from Windows, if they have said that they open such ones. The others may still
+/// look at their arguments.
+fn packaged(id: &str, files: &[String], args: &str) -> Result<()> {
+    unsafe {
+        let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+        let id = HSTRING::from(id);
+        let open = || -> Result<u32> {
+            let ids: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&HSTRING::from(f))).filter(|p| !p.is_null()).collect();
+            let all = SHCreateShellItemArrayFromIDLists(&ids.iter().map(|p| *p as *const _).collect::<Vec<_>>());
+            ids.iter().for_each(|p| ILFree(Some(*p)));
+            m.ActivateForFile(&id, &all?, w!("open"))
+        };
+        open().or_else(|_| m.ActivateApplication(&id, &HSTRING::from(args), AO_NONE)).map(|_| ())
+    }
+}
+
+/// Programs and shortcuts, which somebody who drags them to the bar wants to have there.
+pub fn starts_something(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| ["exe", "lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+/// What is behind such a file. A program is its own shortcut.
+pub fn shortcut(file: &str) -> Shortcut {
+    let program = file.to_lowercase().ends_with(".exe").then(|| file.to_string());
+    let read = || shortcut_of(&item(file).ok()?.cast().ok()?);
+    program.map(|p| Shortcut { id: p.clone(), program: p, file: file.into() }).or_else(|| game_link(file)).or_else(read).unwrap_or_else(|| Shortcut { file: file.into(), ..Default::default() })
+}
+
 const TASKBAND: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
 /// What is pinned to the Windows taskbar, in its order.
 pub fn taskbar_pins() -> Vec<Shortcut> {
@@ -566,9 +617,9 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
         }
         at += n;
     }
-    unsafe { shortcut(&SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST).ok()?) }
+    shortcut_of(&unsafe { SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST) }.ok()?)
 }
-fn shortcut(i: &IShellItem2) -> Option<Shortcut> {
+fn shortcut_of(i: &IShellItem2) -> Option<Shortcut> {
     let target = prop(i, &PKEY_Link_TargetParsingPath);
     let mut id = prop(i, &PKEY_AppUserModel_ID);
     if id.is_empty() {
@@ -593,14 +644,15 @@ pub fn start_pins() -> Option<Vec<Shortcut>> {
             let mut b = vec![0u16; 32_768];
             unsafe { ExpandEnvironmentStringsW(&HSTRING::from(file), Some(&mut b)) };
             let file = crate::util::text(&b);
-            // A game is known by its link.
-            if let Some(id) = crate::util::read(&file).filter(|_| file.to_lowercase().ends_with(".url")).as_deref().and_then(game) {
-                return Some(Shortcut { id: id.into(), ..Default::default() });
-            }
-            shortcut(&item(&file).ok()?.cast().ok()?)
+            game_link(&file).or_else(|| shortcut_of(&item(&file).ok()?.cast().ok()?))
         }
     });
     Some(found.collect())
+}
+/// A game is known by its link.
+fn game_link(file: &str) -> Option<Shortcut> {
+    let text = file.to_lowercase().ends_with(".url").then(|| crate::util::read(file))??;
+    Some(Shortcut { id: game(&text)?.into(), ..Default::default() })
 }
 fn game(shortcut: &str) -> Option<&str> {
     shortcut.lines().find_map(|l| l.strip_prefix("URL=")).map(str::trim).filter(|u| u.starts_with(STEAM))

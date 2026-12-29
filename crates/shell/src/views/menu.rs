@@ -92,6 +92,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
             Row::Do { part: Some(p), .. } | Row::Switch { part: Some(p), .. } => {
                 let glyph = match p {
                     Part::Always => g::WINDOW,
+                    Part::Symbols if i == Island::Apps => g::INFO,
                     Part::Symbols => g::CLOCK,
                     Part::Music | Part::Players => g::MUSIC,
                     _ => g::HIDE,
