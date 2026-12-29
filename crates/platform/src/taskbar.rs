@@ -50,6 +50,12 @@ fn command(bar: HWND, id: usize) -> bool {
 pub fn toggle_desktop() -> bool {
     explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
 }
+/// Close the Start menu of Windows. The same would open it, so only for when it is open.
+pub fn close_start() {
+    if let Some(b) = explorer_bars().first() {
+        let _ = unsafe { PostMessageW(Some(*b), WM_SYSCOMMAND, WPARAM(SC_TASKLIST as usize), LPARAM(0)) };
+    }
+}
 /// Open the window that runs a command, and bring it to the front. Waits for it, so not for the interface.
 pub fn run_dialog() -> bool {
     let Some(bar) = explorer_bars().first().copied() else { return false };

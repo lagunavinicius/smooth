@@ -61,6 +61,8 @@ pub fn since_snip() -> Option<u64> {
     (t != 0).then(|| unsafe { GetTickCount64() }.saturating_sub(t) / 1000)
 }
 
+const SHIFTS: [VIRTUAL_KEY; 3] = [VK_LSHIFT, VK_RSHIFT, VK_SHIFT];
+
 /// What to do with one key event. No system calls, so it can be tested.
 #[derive(Debug)]
 struct Machine {
@@ -81,6 +83,9 @@ struct Machine {
     /// Alt as Windows held it before this event. A remapping tool may swallow the Alt that we saw and send Win instead.
     held_alt: bool,
     shift: bool,
+    /// Windows itself has seen a Shift key held during this press, and when that began.
+    shift_async: bool,
+    shift_at: u32,
     alt_kept: bool,
     /// Windows does not know that Win is down, see `On::deaf`.
     hidden: bool,
@@ -101,6 +106,8 @@ impl Default for Machine {
             alt: false,
             held_alt: false,
             shift: false,
+            shift_async: false,
+            shift_at: 0,
             alt_kept: false,
             hidden: false,
             down: [false; 256],
@@ -145,7 +152,7 @@ impl Machine {
     fn agree(&mut self, vk: u16, h: Held, now: u32) {
         let win = matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN);
         self.held_alt = h.alt;
-        if matches!(VIRTUAL_KEY(vk), VK_LMENU | VK_RMENU | VK_MENU | VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL) {
+        if matches!(VIRTUAL_KEY(vk), VK_LMENU | VK_RMENU | VK_MENU | VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL | VK_CONTROL) {
             // These change with this very event.
             return;
         }
@@ -168,7 +175,14 @@ impl Machine {
             }
         }
         self.alt &= h.alt;
-        self.shift &= h.shift;
+        // After a quick press Windows may hear of Shift only later than we do.
+        self.shift_async |= h.shift;
+        self.shift = h.shift || self.shift && !self.shift_async && now.wrapping_sub(self.shift_at) < 2000;
+        if !self.shift {
+            for v in SHIFTS {
+                self.down[v.0 as usize] = false;
+            }
+        }
         if !h.ctrl {
             self.down[VK_LCONTROL.0 as usize] = false;
             self.down[VK_RCONTROL.0 as usize] = false;
@@ -243,7 +257,11 @@ impl Machine {
                 return out;
             }
             VK_LSHIFT | VK_RSHIFT | VK_SHIFT => {
-                self.shift = down;
+                if down && !self.shift {
+                    (self.shift_async, self.shift_at) = (false, now);
+                }
+                // The other one may still be held.
+                self.shift = SHIFTS.iter().any(|v| self.down[v.0 as usize]);
                 self.with |= self.win && down;
                 return out;
             }
@@ -366,6 +384,29 @@ pub fn pasting() -> bool {
 fn pastes(held: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
     held(VK_CONTROL) && held(VK_V) && ![VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held)
 }
+/// The right to come to the front a moment later, when a program that runs as administrator may be there: Windows takes no
+/// input from us then. It lets whoever's hotkey is pressed come forward, so one is pressed that is on no keyboard.
+pub struct Right;
+impl Right {
+    pub fn earn() -> Right {
+        const NOWHERE: VIRTUAL_KEY = VIRTUAL_KEY(0x97);
+        unsafe {
+            // Ctrl may still be down, from Ctrl+Esc.
+            for (id, with) in [(1, Default::default()), (2, MOD_CONTROL)] {
+                let _ = RegisterHotKey(None, id, with, NOWHERE.0 as u32);
+            }
+            SendInput(&[press(NOWHERE, false), press(NOWHERE, true)], size_of::<INPUT>() as i32);
+        }
+        Right
+    }
+}
+impl Drop for Right {
+    fn drop(&mut self) {
+        for id in [1, 2] {
+            let _ = unsafe { UnregisterHotKey(None, id) };
+        }
+    }
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
@@ -410,22 +451,25 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 });
                 // Tried out before it matters: once Windows has seen Win it is too late.
                 on.deaf = probe && !mask_key();
-                let v = STATE.with_borrow_mut(|(m, post)| {
-                    let v = m.step(vk, down, &on, k.time, injected);
-                    if v.key == Some(Key::Native(VK_S.0, true)) {
-                        SNIP.store(GetTickCount64(), Relaxed);
-                    }
-                    if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
-                        // Before the shell gets to it, so the next key already goes to the switcher.
-                        if matches!(key, Key::Switch(_)) {
-                            SWITCHING.store(true, Relaxed);
-                        }
-                        p(key);
-                    }
-                    v
-                });
+                let v = STATE.with_borrow_mut(|(m, _)| m.step(vk, down, &on, k.time, injected));
+                if v.key == Some(Key::Native(VK_S.0, true)) {
+                    SNIP.store(GetTickCount64(), Relaxed);
+                }
+                // First of all: what the shell does with the key may bring a program to the front that runs as administrator,
+                // and with that in front Windows takes no keys from us.
                 if v.mask {
                     mask_key();
+                }
+                if let Some(key) = v.key {
+                    // Before the shell gets to it, so the next key already goes to the switcher.
+                    if matches!(key, Key::Switch(_)) {
+                        SWITCHING.store(true, Relaxed);
+                    }
+                    STATE.with_borrow(|(_, post)| {
+                        if let Some(p) = post {
+                            p(key);
+                        }
+                    });
                 }
                 if v.swallow {
                     return LRESULT(1);
@@ -864,6 +908,28 @@ mod tests {
         let game = On { win_only: true, win: false, ..ALL };
         let v = run(&mut Machine::default(), &game, &[(VK_LCONTROL.0, true), (LWIN, true), (LWIN, false), (VK_LCONTROL.0, false)]);
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: None });
+    }
+    #[test]
+    fn alt_shift_tab_goes_backwards_whatever_windows_knows_of_shift() {
+        let held = |shift| Held { win: false, alt: true, shift, ctrl: false };
+        let tab = |m: &mut Machine, shift, now| {
+            m.agree(TAB, held(shift), now);
+            m.step(TAB, true, &ALL, now, false).key
+        };
+        let mut m = Machine::default();
+        m.step(ALT, true, &ALL, 0, false);
+        assert_eq!(tab(&mut m, true, 5), Some(Key::Switch(true)), "held since before we could see it");
+        assert_eq!(tab(&mut m, false, 6), Some(Key::Switch(false)), "let go of where we could not see it");
+        m.step(VK_LSHIFT.0, true, &ALL, 10, false);
+        assert_eq!(tab(&mut m, false, 20), Some(Key::Switch(true)), "Windows is late");
+        assert_eq!(tab(&mut m, false, 2500), Some(Key::Switch(false)), "but not that late");
+    }
+    #[test]
+    fn letting_go_of_one_shift_leaves_the_other() {
+        let mut m = Machine::default();
+        let keys = [(ALT, true), (VK_LSHIFT.0, true), (VK_RSHIFT.0, true), (VK_RSHIFT.0, false), (TAB, true), (VK_LSHIFT.0, false), (TAB, true)];
+        let v = run(&mut m, &ALL, &keys);
+        assert_eq!((v[4].key, v[6].key), (Some(Key::Switch(true)), Some(Key::Switch(false))));
     }
     #[test]
     fn everything_off_changes_nothing() {

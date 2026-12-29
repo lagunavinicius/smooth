@@ -327,8 +327,10 @@ pub fn host() -> Result<isize> {
         let _ = RegisterShellHookWindow(h);
         let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
-        // Another instance may run without our rights, or with more.
-        let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
+        // Another instance may run without our rights, or with more, and Explorer always runs without those of an administrator.
+        for m in IDS.get() {
+            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+        }
         smooth_platform::clipboard::watch(id(h));
         Ok(id(h))
     }
@@ -343,6 +345,8 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
         let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        // From Explorer, see `host`.
+        let _ = ChangeWindowMessageFilterEx(show, STRIP, MSGFLT_ALLOW, None);
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
         mark(show);
@@ -402,6 +406,15 @@ pub fn visible(h: isize, on: bool) {
 pub fn raise(h: isize) {
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+/// Right below a window of another program, which then has nothing of ours in front of it. If that one stays on top by itself,
+/// not being on top is enough. Some do so for a moment only, and to follow them there would be to end up in front again.
+pub fn below(h: isize, other: isize) {
+    let to = |after| unsafe { SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+    let _ = to(HWND_NOTOPMOST);
+    if unsafe { GetWindowLongW(hwnd(other), GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 == 0 {
+        let _ = to(hwnd(other));
     }
 }
 pub fn destroy(h: isize) {

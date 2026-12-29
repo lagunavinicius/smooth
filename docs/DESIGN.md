@@ -27,17 +27,19 @@ shell    state, views, input, and the loop that ties them together
 
 ## One screen
 
-Each monitor has a pair of windows covering all of it:
+Each monitor has a pair of windows:
 
-- the **showing** window has no redirection bitmap, holds the tree of visuals and lets every click through;
+- the **showing** window has no redirection bitmap, holds the tree of visuals and lets every click through. It is as high as the bar, and
+  covers the screen only while something is open or moving, so that programs that let you pick a window find yours;
 - the **input** window is invisible and has a region cut to the islands and panels, so clicks elsewhere reach whatever is below.
 
 The input window is only as large as what is in its region, because live wallpapers take one that covers the screen for a program in full screen.
 So the island of the music, at the other edge, has a second one (`win::second`), which is hidden without music. What happens to it is
 reported for the first, which also keeps the keyboard, so nothing else has to know that there are two.
 
-One pair per screen, however many islands there are, is what makes a pill able to grow into a panel without any window being
-resized. With *Floating panels* enabled, the same pair draws the panel separately and leaves the islands in place.
+One pair per screen, however many islands there are, is what makes a pill able to grow into a panel without its window changing size on the
+way: it has the whole screen before the first frame and until the last. With *Floating panels* enabled, the same pair draws the panel
+separately and leaves the islands in place.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`). Nothing is painted behind them, as it would show
@@ -151,6 +153,11 @@ has refused a key, until it takes one again. Not at every press: other programs 
 fails, Windows never hears that Win is down, and what it would have done with Win+E and the like is done by the shell (`Key::Native`). In a game only
 Win on its own and Alt+Tab are taken, everything else stays with Windows.
 
+The hook hears nothing at all while a program that runs as administrator is in front, and some games have the same effect. There Windows opens its own
+Start, whatever we do. But it also tells everybody which window comes to the front. When that is its Start, and the key is ours, theirs is closed with the
+command its button has, and ours opens (`shell/start.rs`). While theirs is open, Windows gives the keyboard to nobody else, so it has to go first. If
+ours was open already, the key was meant to close it, and it stays closed. Win+E and the like, and Alt+Tab, are left to Windows there.
+
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
@@ -205,7 +212,8 @@ archives, because the `tar` of Windows crashes on names in Japanese.
    one, programs that change the keyboard layout stop working. A property on each window says what was done and what it was like before.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
-   If Explorer is down at that moment, the guard keeps trying for ten minutes.
+   If Explorer is down at that moment, the guard keeps trying for ten minutes. After a crash it starts Smooth again, but not when it
+   crashed within a minute, and not after the third crash in a row with less than an hour between them. Then the taskbar stays with Windows.
 3. If both die, the next start (or `smooth --restore`) finds the file.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again. It is told to hide itself only if it does not already:
    being told makes Explorer arrange its taskbars anew, and it may show one of them again over that.
@@ -229,10 +237,11 @@ reaches it), whether the pointer called it back, whether something of it is open
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
-  from there. It leaves once the pointer is 80 units away.
-- “Show desktop” does not always minimise what is full screen. It can lay the desktop over it, and what is behind the desktop covers nothing.
+  from there. It leaves once the pointer is 80 units away. At the top, the thread ends before the buttons of a window in the right corner.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
-  unseen while the mouse turns the view.
+  unseen while the mouse turns the view. On the screens a game leaves free the bar still takes clicks.
+- In Xbox mode every screen counts as covered by a game, and the bar reserves no space. Windows says when that mode begins and ends.
+- “Show desktop” puts the desktop in front of a program in full screen without minimising it. What is behind the desktop covers nothing.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
@@ -344,6 +353,13 @@ has to be put back in front, the programs that have no icon here are asked once 
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
+What was running before Smooth has sent its icon to Explorer already. Smooth asks for it as Explorer does after a restart, with `TaskbarCreated`: everybody
+at the start, then those without an icon after 3, 12 and 40 seconds, and again whenever Explorer's window was in front of ours for a moment. No window is asked more
+than five times, so all of this comes to an end. A change to an icon we never heard of, which Explorer accepts, brings the icon too if it says enough.
+
+Menus of Windows stay on top by themselves, but what a program draws instead often does not. While such a window of a tray icon is in front, ours on
+that screen go right below it. A window the taskbar would show does not have that effect, or the bar would be gone for as long as it is in front.
+
 ## Batteries of devices
 
 `platform/peripherals.rs` listens only while its island shows something. Windows tells when a paired Bluetooth device connects or
@@ -424,8 +440,9 @@ What follows is how it works when it is on.
 version once. It never installs anything by itself.
 
 A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
-SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not
-against somebody who can publish releases here; that would take a signature.
+SHA-256 sum. A program built for ARM64 looks for `smooth-arm64.exe` instead, so neither takes the file of the other. The sum is the one GitHub works
+out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not against somebody who can publish releases
+here; that would take a signature.
 
 A running program cannot be overwritten, but it can be renamed. So:
 

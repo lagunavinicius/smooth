@@ -112,6 +112,11 @@ fn main() {
                     println!("  elsewhere: {} in {:?}", files::elsewhere(q, 8).len(), t.elapsed());
                 }
             }
+            // Time to switch to Xbox mode and back.
+            "xbox" => {
+                wins::watch_xbox(show("xbox mode"));
+                wait(60000);
+            }
             "tidy" => util::give_back(),
             // Time to look at the process from outside.
             "pause" => wait(4000),

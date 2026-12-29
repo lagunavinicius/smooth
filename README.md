@@ -126,7 +126,8 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
+an ARM processor. It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -143,7 +144,7 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
-Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
+Needs Windows 11, on x64 or ARM64. So far it has run on one build of Windows, 26300.
 
 **Updates** are off in this version, which is built from its source. In the original they come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
@@ -206,11 +207,11 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 
 - Virtual desktops and Win+Tab stay with Windows.
 - Night light and casting have no public interface, so those tiles open the page Windows has for them.
-- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
-  Alt+Tab behave as usual there.
+- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, and some games do the same. The Start
+  menu of Windows may be seen there for a moment before the one of Smooth takes its place, and Alt+Tab is the one of Windows.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
-- Not tried at all: touch screens, input method editors, games in exclusive full screen, ARM64.
+- Not tried at all: touch screens, input method editors, games in exclusive full screen.
 
 ## The code
 

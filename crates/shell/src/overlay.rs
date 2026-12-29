@@ -21,9 +21,19 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
+use windows::Win32::Foundation::RECT;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
+use windows_numerics::{Vector2, Vector3};
+
+/// The three buttons of a window together, in pixels at 100 % scaling.
+const BUTTONS: f32 = 138.0;
+
+/// Pixels those buttons take on a screen. They follow its scaling, not the size chosen for the bar.
+fn buttons(scale: f32, width: i32) -> i32 {
+    ((BUTTONS * scale).round() as i32).min(width)
+}
 
 /// Something open on a screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +92,16 @@ pub fn orphaned(st: &State, was: &Bar, w: &What) -> bool {
 }
 pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+}
+
+/// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
+const REACH: f32 = 40.0;
+
+/// Tie what is drawn to the edge of the window that stays where it is when its height changes.
+fn pin(desk: &ContainerVisual, edge: Edge, h: i32) -> Result<()> {
+    let (part, y) = if edge == Edge::Bottom { (1.0, -h as f32) } else { (0.0, 0.0) };
+    desk.SetRelativeOffsetAdjustment(Vector3 { X: 0.0, Y: part, Z: 0.0 })?;
+    desk.SetOffset(Vector3 { X: 0.0, Y: y, Z: 0.0 })
 }
 
 /// How much of the bar a screen shows: of the islands that come and go with it.
@@ -210,6 +230,11 @@ pub struct Overlay {
     pub scale: f32,
     pub ctx: Ctx,
     pub show: isize,
+    /// How much of the screen `show` covers, from the edge of the bar.
+    show_h: i32,
+    /// Holds everything at its place on the screen, whatever the height of `show`.
+    desk: ContainerVisual,
+    edge: Edge,
     pub input: isize,
     pub input_bounds: (i32, i32, i32, i32),
     /// Takes the clicks on the island of the music, for `input`.
@@ -269,6 +294,10 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// Pixels at the right end of that edge which are left to the buttons of a window.
+    spared: i32,
+    /// What a tray icon has opened, while this is to stay below it.
+    guest: isize,
     hide_at: Option<Instant>,
 }
 
@@ -288,18 +317,25 @@ impl Overlay {
         // Not the topmost layer: live pictures of windows go above it.
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
         let root = c.CreateContainerVisual()?;
+        root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         target.SetRoot(&root)?;
+        let desk = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&desk)?;
+        pin(&desk, st.cfg.bar.edge, m.h)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
-        root.Children()?.InsertAtTop(&touch.visual)?;
-        root.Children()?.InsertAtTop(&bars)?;
-        root.Children()?.InsertAtTop(&panels)?;
+        desk.Children()?.InsertAtTop(&touch.visual)?;
+        desk.Children()?.InsertAtTop(&bars)?;
+        desk.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
             show,
+            show_h: m.h,
+            desk,
+            edge: st.cfg.bar.edge,
             input,
             input_bounds: (0, 0, 1, 1),
             music_input,
@@ -343,6 +379,8 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: covered,
+            spared: 0,
+            guest: 0,
             hide_at: None,
         };
         if !covered {
@@ -367,6 +405,12 @@ impl Overlay {
     /// Pixels of the desktop as units of the interface on this screen.
     pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
         self.point(sx - self.m.x, sy - self.m.y)
+    }
+    /// The other way round: a point, and the rectangle it is in.
+    pub fn on_desktop(&self, at: (f32, f32), r: Rect) -> (i32, i32, RECT) {
+        let point = |x: f32, y: f32| (self.m.x + (x * self.scale).round() as i32, self.m.y + (y * self.scale).round() as i32);
+        let ((x, y), (left, top), (right, bottom)) = (point(at.0, at.1), point(r.x, r.y), point(r.right(), r.bottom()));
+        (x, y, RECT { left, top, right, bottom })
     }
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
@@ -527,6 +571,12 @@ impl Overlay {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
                 p.1.x = x - p.1.w / 2.0;
             }
+        }
+        if self.edge != st.cfg.bar.edge {
+            self.edge = st.cfg.bar.edge;
+            // The whole screen is the same from both edges.
+            self.span(self.m.h);
+            pin(&self.desk, self.edge, self.m.h)?;
         }
         // The music has a place of its own.
         if st.music_shown() {
@@ -829,15 +879,20 @@ impl Overlay {
         [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
     }
 
+    /// How thick the part of a hidden bar is that waits for the pointer.
+    fn strip(&self) -> i32 {
+        (2.0 * self.scale).round().max(2.0) as i32
+    }
+
     /// Take clicks exactly where there is glass.
     fn mask(&mut self, st: &State) {
         let k = self.scale;
         let mut v: Vec<(Option<Island>, Patch)> = vec![];
         if self.side != Side::Here && !self.kept_off && st.cfg.bar.leaves() {
             // A thread at the edge brings the bar back.
-            let strip = (2.0 * k).round().max(2.0) as i32;
+            let strip = self.strip();
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
-            v.push((None, (0, y, self.m.w, y + strip, 0)));
+            v.push((None, (0, y, self.m.w - self.spared, y + strip, 0)));
         }
         let resting: Vec<_> = self.bar.iter().filter(|b| self.shows(b.0)).filter_map(|b| Some((b.0, layout::to_the_edge(st, self.ctx, &b.1.what, b.1.rect)?))).collect();
         for (i, r) in resting {
@@ -858,7 +913,7 @@ impl Overlay {
         if had != has {
             win::visible(self.music_input, has);
             if has {
-                win::raise(self.music_input);
+                self.lift_up(self.music_input);
             }
         }
     }
@@ -1052,7 +1107,7 @@ impl Overlay {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {
-                win::raise(self.input);
+                self.lift_up(self.input);
             }
         } else if !up {
             self.wake();
@@ -1063,15 +1118,31 @@ impl Overlay {
     fn wake(&mut self) {
         self.hide_at = None;
         win::visible(self.show, true);
-        win::raise(self.show);
-        win::raise(self.input);
-        win::raise(self.music_input);
+        self.lift_up(self.show);
+        self.lift_up(self.input);
+        self.lift_up(self.music_input);
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
         if std::mem::replace(&mut self.kept_off, on) != on {
             self.mask(st);
         }
+    }
+    /// The part of the strip at the top that lies over the buttons of a window in the right corner.
+    pub fn corner(&self) -> (i32, i32, i32, i32) {
+        let (m, w) = (&self.m, buttons(self.m.scale, self.m.w));
+        (m.x + m.w - w, m.y, m.x + m.w, m.y + self.strip())
+    }
+    /// Leave that corner to the window there, so its buttons can be pointed at and clicked.
+    pub fn spare(&mut self, st: &State, on: bool) {
+        let w = if on { buttons(self.m.scale, self.m.w) } else { 0 };
+        if std::mem::replace(&mut self.spared, w) != w {
+            self.mask(st);
+        }
+    }
+    /// Is this place along the desktop in a corner that was left? A bar that is out has all of its edge.
+    pub fn spares(&self, x: i32) -> bool {
+        self.side != Side::Here && x >= self.m.x + self.m.w - self.spared
     }
     /// The pointer touches the edge where the bar is hidden: answer at once.
     pub fn touched(&mut self, st: &State, motion: Motion, x: f32) {
@@ -1163,6 +1234,34 @@ impl Overlay {
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
         win::visible(self.input, !gone);
+        win::visible(self.music_input, !gone && !self.music_region.is_empty());
+    }
+
+    fn span(&mut self, h: i32) {
+        if h != self.show_h {
+            self.show_h = h;
+            let y = if self.edge == Edge::Bottom { self.m.h - h } else { 0 };
+            win::place(self.show, self.m.x, self.m.y + y, self.m.w, h);
+        }
+    }
+    /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
+    /// takes the topmost one under the pointer, and would find nothing but ours. Returns when to look again.
+    fn fit(&mut self, now: Instant) -> Option<Instant> {
+        let open = [&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
+            // The music lies at the other edge.
+            || self.bar.iter().any(|b| b.0 == Island::Music || !b.1.what.closed())
+            || !self.leaving.is_empty()
+            || !self.fading_drags.is_empty()
+            || self.shot_flight.is_some()
+            || self.held.is_some()
+            || self.target.iter().flatten().any(|f| f.at().is_some());
+        let tallest = self.bar.iter().map(|b| if self.edge == Edge::Bottom { self.ctx.h - b.1.rect.y } else { b.1.rect.bottom() }).fold(layout::STRIP, f32::max);
+        let rest = (!open).then(|| ((tallest + REACH) * self.scale).ceil() as i32);
+        let left = self.bar.iter().map(|b| b.1.glass.left(now)).max().unwrap_or_default();
+        let h = |still| smooth_core::layout::show_height(self.show_h, rest, self.m.h, still);
+        let (to, then) = (h(left.is_zero()), h(true));
+        self.span(to);
+        (to != then).then(|| now + left)
     }
 
     /// Finish what was scheduled. Returns when to look again.
@@ -1209,15 +1308,29 @@ impl Overlay {
             win::visible(self.show, false);
         }
         soon(self.hide_at);
+        soon(self.fit(now));
         next
     }
     pub fn raise(&self) {
         if self.out() {
-            win::raise(self.show);
-            win::raise(self.input);
-            win::raise(self.music_input);
+            self.lift_up(self.show);
+            self.lift_up(self.input);
+            self.lift_up(self.music_input);
         } else if !self.kept_off {
-            win::raise(self.input);
+            self.lift_up(self.input);
+        }
+    }
+    fn lift_up(&self, h: isize) {
+        if self.guest != 0 && smooth_platform::wins::exists(self.guest) {
+            win::below(h, self.guest);
+        } else {
+            win::raise(h);
+        }
+    }
+    /// Stay below this window, or go on top again (0).
+    pub fn make_way(&mut self, guest: isize) {
+        if std::mem::replace(&mut self.guest, guest) != guest {
+            self.raise();
         }
     }
 }
@@ -1378,6 +1491,11 @@ mod tests {
         // Somebody takes it away as often as it is given.
         let mut tries = Tries::default();
         assert_eq!((0..600).filter(|n| tries.again(n % 2 == 0, t0 + look * *n)).count(), STRIP_TRIES as usize);
+    }
+    #[test]
+    fn the_buttons_of_a_window_follow_the_scaling_of_its_screen() {
+        assert_eq!([1.0, 1.25, 1.5, 2.0].map(|k| buttons(k, 3840)), [138, 173, 207, 276]);
+        assert_eq!(buttons(2.0, 200), 200);
     }
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {

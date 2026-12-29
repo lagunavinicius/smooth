@@ -333,7 +333,7 @@ pub fn foreground(w: HWND) {
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
         if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
             let _ = SetForegroundWindow(w);
-        } else {
+        } else if !SetForegroundWindow(w).as_bool() {
             SwitchToThisWindow(w, true);
         }
     }

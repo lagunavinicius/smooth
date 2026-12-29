@@ -360,7 +360,8 @@ mod tests {
                     can_repeat: false,
                     sources: 1,
                 });
-                let note = smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: long.into(), body: long.into(), at: 0, face: None, link: None, source: None };
+                let note =
+                    smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: long.into(), body: long.into(), at: 0, face: None, link: None, source: None, tray: None };
                 st.toast = toast.then(|| Toast { note, until: Instant::now() + Duration::from_secs(600), to: To::Sender });
                 let pill = |v: Vec<(Island, Rect)>| v.into_iter().find(|p| p.0 == Island::Pill).unwrap().1;
                 let rest = pill(islands(&st, &sh, &mut ctx, None));
@@ -630,6 +631,11 @@ mod tests {
         assert_eq!(islands(&st, &sh, &mut ctx, None), original);
         st.tray[0].hidden = false;
         assert_eq!(islands(&st, &sh, &mut ctx, None), shown);
+        // A program can give the same number to all of its icons, one window each: one pin shows them all.
+        let one = bar::size(&st, &sh, ctx, Island::Tray).0;
+        st.tray.push(st.tray[0].clone());
+        assert!(bar::size(&st, &sh, ctx, Island::Tray).0 > one);
+        st.tray.pop();
         for i in 2..=30 {
             let mut other = st.tray[0].clone();
             other.pin_key = format!("app:chat:{i}");

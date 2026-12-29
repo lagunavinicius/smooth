@@ -132,9 +132,30 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
     }
 }
 
+/// How high the window that draws is to be, on a screen of `full`. `rest`: what the bar needs, or `None` while something is open
+/// that can be anywhere. It grows at once, and shrinks only when nothing moves any more.
+pub fn show_height(now: i32, rest: Option<i32>, full: i32, still: bool) -> i32 {
+    let want = rest.map_or(full, |r| r.clamp(1, full.max(1)));
+    if want > now || still {
+        want
+    } else {
+        now
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_drawing_window_is_no_larger_than_the_bar_at_rest() {
+        assert_eq!(show_height(1080, Some(94), 1080, true), 94);
+        // A panel opens: there is room before it is drawn. It closes: the room stays until it is gone.
+        assert_eq!(show_height(94, None, 1080, false), 1080);
+        assert_eq!(show_height(1080, Some(94), 1080, false), 1080);
+        // A notification makes the pill taller.
+        assert_eq!(show_height(94, Some(110), 1080, false), 110);
+        assert_eq!(show_height(94, Some(2000), 1080, true), 1080);
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);
