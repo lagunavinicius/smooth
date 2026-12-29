@@ -1,5 +1,5 @@
-//! The player of the island of the music at the top of the screen, with the words of the song beside it if somebody has
-//! them.
+//! The player of the island of the music, with the words of the song if somebody has them. It lies, with the words beside it. Next to
+//! an island that stands upright at the side of the screen it stands too, with the words below it.
 use super::bar::music_color;
 use super::home;
 use crate::lyrics::Words;
@@ -7,6 +7,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::{Align, TextStyle};
+use smooth_core::config::Island;
 use smooth_core::date::countdown;
 use smooth_core::i18n::tr;
 use smooth_core::lyrics::{sung_at, Song};
@@ -23,6 +24,16 @@ const COVER: f32 = 64.0;
 const SEEK: f32 = 30.0;
 const KEYS: f32 = 36.0;
 const HOUSE: f32 = 28.0;
+/// The upright one: how wide it is inside, what is around that, and how small the cover may get on a low screen.
+const TALL: f32 = 228.0;
+const RIM: f32 = 20.0;
+const SMALL: f32 = 96.0;
+/// The names, and what is left between them and the cover.
+const NAMES: f32 = 40.0;
+const UNDER: f32 = 14.0;
+/// How high the words are there, and with how little they are still worth it.
+const BELOW: f32 = 210.0;
+const FEW: f32 = 130.0;
 /// The words: how wide they are, how narrow they may get before there is no place for them, and what is left between
 /// them and what is beside them.
 const WORDS: f32 = 320.0;
@@ -51,61 +62,115 @@ fn room(beside: bool, screen: f32) -> Option<f32> {
     let left = screen - ENDS - W - 2.0 * PAD - GAP - AROUND - HOUSE;
     (beside && left >= LEAST).then(|| left.min(WORDS))
 }
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+/// How everything is arranged.
+struct Plan {
+    size: (f32, f32),
+    /// Of the upright one: how large the cover is.
+    tall: Option<f32>,
+    /// Where the words are.
+    words: Option<Rect>,
+}
+fn plan(st: &State, ctx: Ctx) -> Plan {
     let seek = if has_end(st) { SEEK } else { 0.0 };
-    let more = room(st.lyrics.beside, ctx.w).map_or(0.0, |w| GAP + w + AROUND + HOUSE);
-    ((W + 2.0 * PAD + more).min(ctx.w - ENDS), 20.0 + COVER + 14.0 + seek + KEYS + 14.0)
+    if st.cfg.bar.beside(Island::Music) && st.cfg.bar.turns(Island::Music) {
+        let rest = RIM + UNDER + NAMES + UNDER + seek + KEYS + 14.0;
+        let high = ctx.h - 2.0 * crate::layout::strip(st);
+        let cover = (high - rest).clamp(SMALL, TALL);
+        let (w, h) = (TALL + 2.0 * RIM, rest + cover);
+        // The player comes first here too.
+        let left = (high - h).min(BELOW);
+        let words = (st.lyrics.beside && left >= FEW).then(|| rect(RIM - AROUND, h, TALL + 2.0 * AROUND, left));
+        return Plan { size: (w, words.map_or(h, |r| r.bottom())), tall: Some(cover), words };
+    }
+    let h = 20.0 + COVER + 14.0 + seek + KEYS + 14.0;
+    let wide = room(st.lyrics.beside, ctx.w);
+    let more = wide.map_or(0.0, |w| GAP + w + AROUND + HOUSE);
+    let words = wide.map(|w| rect(PAD + W + GAP - AROUND, 0.0, w + 2.0 * AROUND, h));
+    Plan { size: ((W + 2.0 * PAD + more).min(ctx.w - ENDS), h), tall: None, words }
+}
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    plan(st, ctx).size
+}
+/// Of the upright one without the words.
+pub fn alone(st: &State, ctx: Ctx) -> (f32, f32) {
+    let p = plan(st, ctx);
+    (p.size.0, p.words.map_or(p.size.1, |r| r.y))
 }
 /// Another song is another page, and so is a wider panel, or the player would slide sideways as it grows. Words that
 /// arrive at a place that is there for them only fade in.
 pub fn key(st: &State) -> (String, String) {
     let beside = st.lyrics.beside;
-    let shell = format!("music{beside}{}", st.track.as_ref().map_or("", |t| t.title.as_str()));
+    let upright = st.cfg.bar.edge_of(Island::Music).upright();
+    let shell = format!("music{beside}{upright}{}", st.track.as_ref().map_or("", |t| t.title.as_str()));
     (shell, (beside && matches!(st.words(), Words::Here(_))).to_string())
 }
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
-    let a = ui.p.area();
-    let mut left = rect(PAD, 20.0, a.w - 2.0 * PAD, a.h - 34.0);
-    let beside = room(st.lyrics.beside, ui.ctx.w);
-    if let Some(w) = beside {
-        left.w = W;
-        let place = rect(left.right() + GAP - AROUND, 0.0, w + 2.0 * AROUND, a.h);
+    let (a, plan) = (ui.p.area(), plan(st, ui.ctx));
+    if let Some(place) = plan.words {
         match st.words() {
             Words::Here(song) => {
                 ui.out.body = Some((place, lay(ui.p.shared(), &song, place.w, place.h).1));
                 ui.out.follow = (!song.lines.is_empty()).then(|| heart(ui, &song, place));
             }
-            // Its place stays, or the panel would get narrower and wider again with every song.
+            // Its place stays, or the panel would get smaller and larger again with every song.
             _ => ui.text(REST, place.inset(AROUND, 0.0), SUNG, WEIGHT, c.faint),
         }
     }
+    if let Some(cover) = plan.tall {
+        return upright(ui, t, rect(RIM, RIM, TALL, a.h - RIM), cover);
+    }
+    let w = if plan.words.is_some() { W } else { a.w - 2.0 * PAD };
     // The house needs its corner of whatever is on the right.
-    player(ui, t, left, if beside.is_some() { 0.0 } else { HOUSE + 8.0 });
-    let house = rect(a.w - PAD - HOUSE, 20.0, HOUSE, HOUSE);
-    ui.plate(house, HOUSE / 2.0, c.track);
-    ui.p.icon(g::HOME, house, 13.0, c.text);
-    ui.spot(house, tr("Home"), HOUSE / 2.0, Act::Open(What::Home));
+    player(ui, t, rect(PAD, 20.0, w, a.h - 34.0), if plan.words.is_some() { 0.0 } else { HOUSE + 8.0 });
+    house(ui, rect(a.w - PAD - HOUSE, 20.0, HOUSE, HOUSE));
+}
+fn house(ui: &mut Ui, r: Rect) {
+    let c = ui.c;
+    ui.plate(r, HOUSE / 2.0, c.track);
+    ui.p.icon(g::HOME, r, 13.0, c.text);
+    ui.spot(r, tr("Home"), HOUSE / 2.0, Act::Open(What::Home));
 }
 
-/// `corner`: what is taken of the upper right one.
-fn player(ui: &mut Ui, t: &Track, r: Rect, corner: f32) {
-    let c = ui.c;
-    let mut a = r;
-    let mut top = a.cut_top(COVER);
-    let cover = top.cut_left(COVER);
-    home::cover(ui, t, cover, 14.0);
+/// All of it one below the other.
+fn upright(ui: &mut Ui, t: &Track, mut a: Rect, cover: f32) {
+    let top = a.cut_top(cover);
+    art(ui, t, top.center(cover, cover), ROUND - RIM);
+    a.cut_top(UNDER);
+    let mut row = a.cut_top(NAMES);
+    house(ui, row.cut_right(HOUSE).center(HOUSE, HOUSE));
+    row.cut_right(8.0);
+    let mut free = rect(row.x, row.cy() - 14.0, row.w, 28.0);
+    home::another(ui, t, &mut free, false);
+    home::names(ui, t, rect(row.x, row.y, free.w, row.h));
+    a.cut_top(UNDER);
+    below(ui, t, a);
+}
+fn art(ui: &mut Ui, t: &Track, r: Rect, round: f32) {
+    home::cover(ui, t, r, round);
     if ui.st.cover.is_some() {
         // A dark cover would melt into the black, as in the closed island.
-        ui.p.stroke(cover, 14.0, 1.0, c.track);
+        let c = ui.c.track;
+        ui.p.stroke(r, round, 1.0, c);
     }
+}
+/// `corner`: what is taken of the upper right one.
+fn player(ui: &mut Ui, t: &Track, r: Rect, corner: f32) {
+    let mut a = r;
+    let mut top = a.cut_top(COVER);
+    art(ui, t, top.cut_left(COVER), 14.0);
     top.cut_left(14.0);
     // Below the house. The glyph, not the button around it, ends where the time and the last key do.
     home::another(ui, t, &mut rect(top.x, top.bottom() - 28.0, top.w + 8.0, 28.0), false);
     home::names(ui, t, rect(top.x, top.cy() - 19.0, top.w - corner, 40.0));
     a.cut_top(14.0);
+    below(ui, t, a);
+}
+/// Where in the song it is, and the keys.
+fn below(ui: &mut Ui, t: &Track, mut a: Rect) {
+    let c = ui.c;
     if t.duration > 0.0 {
         let mut row = a.cut_top(SEEK);
         row.h = 14.0;
@@ -157,8 +222,8 @@ fn heart(ui: &Ui, song: &Song, place: Rect) -> f32 {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let (Some(t), Words::Here(song)) = (&st.track, st.words()) else { return };
-    let view = size(st, ui.ctx).1;
-    let (rows, _) = lay(ui.p.shared(), &song, ui.p.area().w, view);
+    let Some(place) = plan(st, ui.ctx).words else { return };
+    let (rows, _) = lay(ui.p.shared(), &song, ui.p.area().w, place.h);
     let style = |size, color| TextStyle { size, weight: WEIGHT, align: Align::Left, color, wrap: true };
     if song.lines.is_empty() {
         for (text, row) in song.plain.iter().zip(&rows) {
@@ -258,6 +323,38 @@ mod tests {
             let both = size(&st, on(w));
             assert!(both.0 <= w - ENDS && both.0 >= alone.0 && both.1 == alone.1, "{w}");
         }
+    }
+    #[test]
+    fn beside_an_upright_island_it_stands_and_fits() {
+        use smooth_core::config::Edge;
+        use smooth_core::place::{Anchor, Place};
+        let (mut with, mut small) = (0, 0);
+        for (anchor, edge) in [Anchor::Left, Anchor::Right].into_iter().flat_map(|a| [Edge::Bottom, Edge::Top].map(|e| (a, e))) {
+            for h in (480..=1440).step_by(20) {
+                let ctx = Ctx { h: h as f32, ..on(1280.0) };
+                let mut st = playing(true);
+                let lying = (size(&st, ctx), page(&st, &What::Music, 0));
+                (st.cfg.bar.edge, st.cfg.bar.places) = (edge, [(Island::Music, Place { anchor, x: 0.0, y: 0.0 })].into());
+                let alone = plan(&st, ctx);
+                assert!(alone.words.is_none() && alone.size.1 > alone.size.0 && change(&lying.1, &page(&st, &What::Music, 0)) == Change::Page);
+                st.lyrics.beside = true;
+                let both = plan(&st, ctx);
+                // The words take nothing from the player: they are below all of it.
+                assert_eq!((both.tall, both.size.0), (alone.tall, alone.size.0));
+                assert!(both.size.1 <= ctx.h - 2.0 * crate::layout::strip(&st), "{h}");
+                match both.words {
+                    Some(r) => assert!(r.y == alone.size.1 && r.bottom() == both.size.1 && r.h >= FEW && r.right() < both.size.0),
+                    None => assert_eq!(both.size, alone.size),
+                }
+                with += both.words.is_some() as i32;
+                small += (both.tall < Some(TALL)) as i32;
+                // One that is told to lie there has the lying one.
+                st.lyrics.beside = false;
+                st.cfg.bar.set_turns(Island::Music, false);
+                assert_eq!(size(&st, ctx), lying.0);
+            }
+        }
+        assert!(with > 0 && small > 0);
     }
     #[test]
     fn nobody_is_asked_unless_switched_on() {

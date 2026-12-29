@@ -147,7 +147,16 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel) -> Rect {
         What::Note => p.from,
         What::Menu(_) => layout::at(st, ctx, own.map(|i| (i, whole(i))), p.from.x, p.from.y, s),
         What::Tip(_) => layout::above(st, ctx, own, p.from, s, 9.0),
-        w if floats(st, w) => own.map_or_else(|| layout::popover(st, ctx, p.from, s), |i| layout::popover_apart(st, ctx, i, whole(i), p.from, s)),
+        w if floats(st, w) => own.map_or_else(
+            || layout::popover(st, ctx, p.from, s),
+            |i| {
+                let place = |s| layout::popover_apart(st, ctx, i, whole(i), p.from, s);
+                let r = place(s);
+                // The words are added below, so that the keys stay under the pointer when they come.
+                let top = if *w == What::Music { place(views::music::alone(st, ctx)).y.min(ctx.h - layout::MARGIN - r.h) } else { r.y };
+                rect(r.x, top, r.w, r.h)
+            },
+        ),
         _ => layout::above(st, ctx, own, p.from, s, 10.0),
     }
 }
@@ -2368,6 +2377,29 @@ mod tests {
                 st.cfg.bar.set_turns(*i, true);
             }
         }
+    }
+    #[test]
+    fn words_that_come_later_leave_the_upright_player_where_it_is() {
+        use smooth_core::place::{Anchor, Place};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.track = Some(crate::state::tests::song(true));
+        let (sh, ctx) = (Gfx::fonts().unwrap(), Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 });
+        let mut still = 0;
+        for y in (-500..=500).step_by(50) {
+            st.cfg.bar.places = [(Island::Music, Place { anchor: Anchor::Left, x: 0.0, y: y as f32 })].into();
+            let from = layout::whole(&st, &sh, ctx, Island::Music);
+            let [before, after] = [false, true].map(|beside| {
+                st.lyrics.beside = beside;
+                place_of(&st, &sh, ctx, &Panel { what: What::Music, monitor: 0, from, owner: None })
+            });
+            assert!(after.h > before.h && after.x == before.x && after.y <= before.y && after.x >= from.right(), "{y}");
+            assert!(after.y >= layout::MARGIN && after.bottom() <= ctx.h - layout::MARGIN, "{y} {after:?}");
+            still += (after.y == before.y) as i32;
+            // Only at the lower end there is no room for that.
+            assert!(after.y == before.y || after.bottom() == ctx.h - layout::MARGIN, "{y}");
+        }
+        assert!(still > 10);
     }
     #[test]
     fn start_opens_where_it_is_told_to() {

@@ -457,7 +457,8 @@ It is black (`Bar::music_color`) where all of it hangs on an edge, whatever the 
 lower edge, and the sides while it stands upright there. Elsewhere it looks as the bar. Told to look *as the bar*, it follows
 `Bar::finish` like the islands that hide, and its player floats. Nobody is beside it, so its summary lies 5 units from the edge.
 
-- Upright it is the cover with the wave below it, and no title. A click opens the player beside it, in the glass of the panels.
+- Upright it is the cover with the wave below it, and no title. A click opens the player beside it, in the glass of the panels, and that stands too: the cover
+  above everything else and the words of the song below, as far as the screen is high enough (`music::plan`).
 - It is there as long as a player offers a song, on every screen that has a bar, and does not hide with the bar. In full screen it is gone.
 - Where a window reaches its place, tabs and title buttons are in the way, so it becomes a line, the same as a detail. A pure function decides
   (`Stand::of`, as for the islands that hide). It can be told to rest in another way, like those; *always visible* keeps it whole. The line takes clicks and moves like any island, so touching it is an ordinary mouse message; the island comes
@@ -470,7 +471,7 @@ lower edge, and the sides while it stands upright there. Elsewhere it looks as t
 
 ### Lyrics
 
-Two switches want them, both off from the start: `pill.lyrics` for music in the pill, and `Bar::lyrics`. With that one the open player shows the words of the song on its right. `core::lyrics` knows the service and the format,
+Two switches want them, both off from the start: `pill.lyrics` for music in the pill, and `Bar::lyrics`. With that one the open player shows the words of the song on its right, or below. `core::lyrics` knows the service and the format,
 `shell/lyrics.rs` whom to ask and when, `views/music.rs` how it looks.
 
 - lrclib.net is asked once for a song that has been there for 700 ms, whether the player is open or not, so that the panel opens at its size. The last

@@ -1355,7 +1355,7 @@ fn paint(
             let (along, across) = edge.turn(screen);
             edge.turn((along, (far + 40.0).min(across)))
         }
-        Some(x) if hangs(x) => {
+        Some(x) if hangs(x) && !overlay::floats(st, x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, layout::apart(st, ctx, Island::Music, how(st, x), s).bottom() + 40.0)
         }
@@ -1415,7 +1415,7 @@ fn paint(
                     view(p, st, ctx, what, r, scroll);
                 }
             }
-            Some(x) if hangs(x) => {
+            Some(x) if hangs(x) && !overlay::floats(st, x) => {
                 let s = views::size(st, sh, ctx, x);
                 let how = how(st, x);
                 let (r, mark) = (layout::apart(st, ctx, Island::Music, how, s), layout::its_mark(st, ctx, Island::Music).filter(|_| how == Stand::Detail));
