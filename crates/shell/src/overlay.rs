@@ -236,6 +236,8 @@ pub struct Overlay {
     /// Holds everything at its place on the screen, whatever the height of `show`.
     desk: ContainerVisual,
     edge: Edge,
+    /// How far the bar reaches from the edge, in units of the interface.
+    depth: f32,
     pub input: isize,
     pub input_bounds: (i32, i32, i32, i32),
     /// Takes the clicks on the island of the music, for `input`.
@@ -336,6 +338,7 @@ impl Overlay {
             show_h: m.h,
             desk,
             edge: st.cfg.bar.edge,
+            depth: layout::strip(st),
             input,
             input_bounds: (0, 0, 1, 1),
             music_input,
@@ -446,7 +449,7 @@ impl Overlay {
 
     /// How high the strip is that is kept free of windows, in pixels. What is only a curve needs none.
     fn strip_height(&self, st: &State) -> i32 {
-        (st.bar_on(self.m.id).strip(layout::STRIP) * self.scale).round() as i32
+        (st.bar_on(self.m.id).strip(layout::strip(st)) * self.scale).round() as i32
     }
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
@@ -482,7 +485,7 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let (m, h) = (&self.m, ((layout::STRIP + 4.0 - layout::MARGIN) * self.scale).round() as i32);
+        let (m, h) = (&self.m, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
         match st.cfg.bar.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
@@ -586,6 +589,7 @@ impl Overlay {
                 p.1.x = (x - p.1.w / 2.0).clamp(0.0, (self.ctx.w - p.1.w).max(0.0));
             }
         }
+        self.depth = layout::strip(st);
         if self.edge != st.cfg.bar.edge {
             self.edge = st.cfg.bar.edge;
             // The whole screen is the same from both edges.
@@ -1123,6 +1127,7 @@ impl Overlay {
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
+        let gone = (68.0 + st.cfg.bar.distance) * self.scale;
         // The pill alone comes out from below itself, and the music has nobody beside it.
         let single = |i: Island| self.alone || i == Island::Music;
         // What hangs on the edge does not slide along it.
@@ -1132,7 +1137,7 @@ impl Overlay {
         let (first, last) = list.iter().filter(|l| l.0 != Island::Music).map(|l| far(l.0, l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
-            let dy = if st.cfg.bar.edge_of(i) == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
+            let dy = if st.cfg.bar.edge_of(i) == Edge::Bottom { gone } else { -gone };
             let f = far(i, s.rect);
             // Gathered under the pointer, from where they spread out.
             let pull = if single(i) || fixed(i, s.rect) { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
@@ -1326,7 +1331,7 @@ impl Overlay {
             || self.shot_flight.is_some()
             || self.held.is_some()
             || self.target.iter().flatten().any(|f| f.at().is_some());
-        let tallest = self.bar.iter().map(|b| if self.edge == Edge::Bottom { self.ctx.h - b.1.rect.y } else { b.1.rect.bottom() }).fold(layout::STRIP, f32::max);
+        let tallest = self.bar.iter().map(|b| if self.edge == Edge::Bottom { self.ctx.h - b.1.rect.y } else { b.1.rect.bottom() }).fold(self.depth, f32::max);
         let rest = (!open).then(|| ((tallest + REACH) * self.scale).ceil() as i32);
         let left = self.bar.iter().map(|b| b.1.glass.left(now)).max().unwrap_or_default();
         let h = |still| smooth_core::layout::show_height(self.show_h, rest, self.m.h, still);

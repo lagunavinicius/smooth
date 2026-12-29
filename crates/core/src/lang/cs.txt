@@ -354,6 +354,7 @@ Lyrics beside the player = Text písně vedle přehrávače
 Sends title, artist and length of each song to lrclib.net = Posílá název, interpreta a délku každé skladby na lrclib.net
 Bottom = Dole
 Top = Nahoře
+Distance from the edge = Vzdálenost od okraje
 On every screen = Na každé obrazovce
 Open apps = Otevřené aplikace
 On the bar of each screen = Na liště každé obrazovky

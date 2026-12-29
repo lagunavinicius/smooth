@@ -274,11 +274,7 @@ impl List<'_, '_, '_> {
                 self.select(island::part_name(Part::Rest), sub, label, widest, Menu::Part(i, Part::Rest));
             }
             Row::Pick { part, sub, items } => self.choose(island::part_name(part), sub, &items.into_iter().map(|(l, on, act)| (l.to_string(), on, act)).collect::<Vec<_>>()),
-            Row::Slide { title, value, shown, slide } => {
-                let Some(q) = self.row(title, "", 250.0) else { return };
-                self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), value, None, title, slide);
-                self.ui.right(&shown, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, self.ui.c.text);
-            }
+            Row::Slide { title, value, shown, slide } => self.amount(title, &shown, value, slide),
             Row::Do { title, sub, label, act, .. } => self.button(&title, sub, label, act),
             Row::Lead { page: to, sub } => {
                 let (glyph, title) = page(to);
@@ -286,6 +282,13 @@ impl List<'_, '_, '_> {
             }
             Row::Note(s) => self.note(s),
         }
+    }
+    /// A slider with the number it stands for.
+    fn amount(&mut self, title: &str, label: &str, at: f32, slide: Slide) {
+        let Some(q) = self.row(title, "", 250.0) else { return };
+        self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
+        let color = self.ui.c.text;
+        self.ui.right(label, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
@@ -459,6 +462,7 @@ fn bar(l: &mut List) {
     }
     l.section(tr("Position"));
     l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+    l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
     l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
     hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
     if cfg.bar.hide == Hide::Never {

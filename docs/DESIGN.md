@@ -230,7 +230,8 @@ archives, because the `tar` of Windows crashes on names in Japanese.
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
-The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
+The bar reserves its strip as an ordinary app bar, so maximised windows end above it. How high that is depends on the distance from the
+edge, which one can choose; the windows hear of a new one only when the slider is at rest. A bar that hides by itself reserves nothing.
 Explorer does not always say so when it drops the strip, so the look every two seconds (see *Hiding*) compares the work area too, and asks for
 a new strip. It does so once Explorer has answered, and up to five times until a strip has held for a minute, because each time moves maximised windows.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
@@ -272,7 +273,7 @@ a *detail*, which is only a mark at the edge. One for which nothing is chosen co
 - A pure function (`Stand::of`) says how an island stands: out, summary, detail, detail afloat or away. `stand` in `shell/overlay.rs` puts together what is
   known about it, for the music too. `What::Line` and `What::Brief` are what it looks like then, on the same glass.
 - A summary is a small pill of the glass of the bar, 26 units high, with its middle on the line of the others. With no island beside it that is whole
-  while nobody needs it (`Bar::low`) there is no such line, and it lies 5 units from the edge. What is out is an island like any other, in the same place, and so is a panel that grows out of it.
+  while nobody needs it (`Bar::low`) there is no such line, and it lies nearer to the edge, 5 units of the usual 8 (`Bar::lower`). What is out is an island like any other, in the same place, and so is a panel that grows out of it.
 - A detail is a mark of 74×4 units that hangs on the edge. For the whole bar one can choose that it floats 3 units off it instead (`Bar::finish`,
   *Capsule*). On a window that would look like something of the window, so there it sinks to the edge and is the same as the other one, and rises when
   the window has gone. Nothing else depends on this choice, so the settings show it only while there is a detail.
@@ -289,7 +290,7 @@ a *detail*, which is only a mark at the edge. One for which nothing is chosen co
 - A summary lies on the tabs of a browser, so it shrinks to a detail while a window reaches it. Only for this, for a detail that floats and for the music are moves of
   windows listened to (`Bar::gives_way`). Which windows lie under it is asked for the place where it rests (`Overlay::rest_area`), not for where it is now.
   A shared mark floats only while none of its islands is covered.
-- The strip kept free of windows is as high as the row needs: nothing for details, 36 units for summaries (`stand::strip`).
+- The strip kept free of windows is as high as the row needs: nothing for details, 36 units for summaries at the usual distance (`stand::strip`).
 - An island comes out by itself only with news: the pill as always, the apps when a window newly asks for attention, the music for
   three seconds with another song. Do not disturb, focus and full screen hold for all of them, and nothing takes the keyboard.
 - What only a detail is left of measures nothing. The numbers are asked for when it comes out.

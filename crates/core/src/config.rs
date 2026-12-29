@@ -234,6 +234,8 @@ pub struct Bar {
     pub music_color: MusicColor,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// How far the bar is from the edge of the screen, in units of the interface.
+    pub distance: f32,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -508,9 +510,13 @@ impl Bar {
         };
         self.hide == Hide::Covered || self.islands().any(moves) || music && (self.rest_of(Island::Music).is_none() || moves(Island::Music))
     }
+    /// How far summaries are from the edge when there is only them: nearer than a bar, as they are lower.
+    pub fn lower(&self) -> f32 {
+        (self.distance * crate::stand::LOW / 8.0).round()
+    }
     /// How much of the edge is kept free of windows, out of the `full` strip of a whole bar.
     pub fn strip(&self, full: f32) -> f32 {
-        crate::stand::strip(self.islands().map(|i| self.rest_of(i)), full)
+        crate::stand::strip(self.islands().map(|i| self.rest_of(i)), full, self.lower())
     }
     fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
@@ -528,11 +534,13 @@ impl Bar {
             s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
+        self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
     }
 }
 
 impl Bar {
+    pub const DISTANCE_MAX: f32 = 24.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -667,6 +675,7 @@ impl Default for Bar {
             finish: Finish::Curve,
             music_color: MusicColor::Black,
             reserve_space: true,
+            distance: 8.0,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -1136,6 +1145,12 @@ mod tests {
         assert!(c.bar.screens.is_empty());
         // One value of a newer version does not lose the others.
         assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nhide = 'later'").bar.edge == Edge::Top);
+    }
+    #[test]
+    fn the_distance_stays_sane() {
+        for (raw, is) in [("20", 20.0), ("-4.0", 0.0), ("90.0", 24.0), ("7.6", 8.0), ("nan", 8.0), ("'lots'", 8.0)] {
+            assert_eq!(Config::parse(&format!("[bar]\ndistance = {raw}")).bar.distance, is, "distance = {raw}");
+        }
     }
     #[test]
     fn the_tray_starts_next_to_the_clock() {

@@ -359,6 +359,7 @@ Lyrics beside the player = Lời bài hát bên cạnh trình phát
 Sends title, artist and length of each song to lrclib.net = Gửi tên bài, nghệ sĩ và độ dài của mỗi bài hát tới lrclib.net
 Bottom = Dưới cùng
 Top = Trên cùng
+Distance from the edge = Khoảng cách từ mép
 On every screen = Trên mọi màn hình
 Open apps = Ứng dụng đang mở
 On the bar of each screen = Trên thanh của mỗi màn hình

@@ -301,9 +301,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 }
 
 /// Long menus get lower rows where the screen is small, down to what can still be read and hit.
-fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
+fn row_height(st: &State, ctx: Ctx, items: &[Option<Item>]) -> f32 {
     let count = items.iter().flatten().count().max(1) as f32;
-    let room = ctx.h - crate::layout::STRIP - 26.0 - (items.len() as f32 - count) * GAP;
+    let room = ctx.h - crate::layout::strip(st) - 26.0 - (items.len() as f32 - count) * GAP;
     (room / count).floor().clamp(20.0, ROW)
 }
 
@@ -324,7 +324,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         }
     };
     let w = v.iter().flatten().map(width).fold(120.0, f32::max).min(320.0);
-    let row = row_height(ctx, &v);
+    let row = row_height(st, ctx, &v);
     (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
 
@@ -332,7 +332,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx.monitor, m);
-    let row = row_height(ui.ctx, &items);
+    let row = row_height(ui.st, ui.ctx, &items);
     for i in items {
         let Some(i) = i else {
             let r = a.cut_top(GAP);

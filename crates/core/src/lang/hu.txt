@@ -356,6 +356,7 @@ Lyrics beside the player = Dalszöveg a lejátszó mellett
 Sends title, artist and length of each song to lrclib.net = Minden dal címét, előadóját és hosszát elküldi az lrclib.net oldalnak
 Bottom = Alul
 Top = Felül
+Distance from the edge = Távolság a széltől
 On every screen = Minden képernyőn
 Open apps = Nyitott alkalmazások
 On the bar of each screen = Minden képernyő sávján

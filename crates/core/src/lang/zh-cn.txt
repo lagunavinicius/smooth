@@ -357,6 +357,7 @@ Lyrics beside the player = 在播放器旁显示歌词
 Sends title, artist and length of each song to lrclib.net = 会将每首歌曲的标题、歌手和时长发送到 lrclib.net
 Bottom = 底部
 Top = 顶部
+Distance from the edge = 与屏幕边缘的距离
 On every screen = 在所有显示器上显示
 Open apps = 已打开的应用
 On the bar of each screen = 在各屏幕的栏上显示

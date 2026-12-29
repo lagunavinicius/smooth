@@ -358,6 +358,7 @@ Lyrics beside the player = Letra ao lado do player
 Sends title, artist and length of each song to lrclib.net = Envia o título, o artista e a duração de cada música para lrclib.net
 Bottom = Embaixo
 Top = Em cima
+Distance from the edge = Distância da borda
 On every screen = Em todas as telas
 Open apps = Aplicativos abertos
 On the bar of each screen = Na barra de cada tela

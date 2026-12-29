@@ -356,6 +356,7 @@ Lyrics beside the player = 플레이어 옆에 가사 표시
 Sends title, artist and length of each song to lrclib.net = 각 곡의 제목, 아티스트, 길이를 lrclib.net으로 보냅니다
 Bottom = 아래쪽
 Top = 위쪽
+Distance from the edge = 화면 가장자리로부터의 거리
 On every screen = 모든 화면에 표시
 Open apps = 실행 중인 앱
 On the bar of each screen = 각 화면의 바에 표시할 앱

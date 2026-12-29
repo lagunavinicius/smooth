@@ -355,6 +355,7 @@ Lyrics beside the player = Текст песни рядом с плеером
 Sends title, artist and length of each song to lrclib.net = Отправляет название, исполнителя и длительность каждой песни на lrclib.net
 Bottom = Снизу
 Top = Сверху
+Distance from the edge = Расстояние от края
 On every screen = На каждом экране
 Open apps = Открытые приложения
 On the bar of each screen = На панели каждого экрана

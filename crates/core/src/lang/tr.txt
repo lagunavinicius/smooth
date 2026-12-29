@@ -359,6 +359,7 @@ Lyrics beside the player = Oynatıcının yanında şarkı sözleri
 Sends title, artist and length of each song to lrclib.net = Her şarkının adını, sanatçısını ve süresini lrclib.net’e gönderir
 Bottom = Alt
 Top = Üst
+Distance from the edge = Kenardan uzaklık
 On every screen = Tüm ekranlarda göster
 Open apps = Açık uygulamalar
 On the bar of each screen = Her ekranın çubuğunda
