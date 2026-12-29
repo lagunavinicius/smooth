@@ -328,11 +328,23 @@ pub fn host() -> Result<isize> {
         let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more, and Explorer always runs without those of an administrator.
-        for m in IDS.get() {
-            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+        let [shell, explorer, call] = IDS.get();
+        hear(h, &[call]);
+        if as_administrator() {
+            hear(h, &[shell, explorer]);
         }
         smooth_platform::clipboard::watch(id(h));
         Ok(id(h))
+    }
+}
+
+fn as_administrator() -> bool {
+    smooth_platform::wins::elevated(std::process::id())
+}
+/// Take these messages from programs with fewer rights than ours as well.
+fn hear(h: HWND, messages: &[u32]) {
+    for m in messages {
+        let _ = unsafe { ChangeWindowMessageFilterEx(h, *m, MSGFLT_ALLOW, None) };
     }
 }
 
@@ -346,7 +358,9 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
         // From Explorer, see `host`.
-        let _ = ChangeWindowMessageFilterEx(show, STRIP, MSGFLT_ALLOW, None);
+        if as_administrator() {
+            hear(show, &[STRIP]);
+        }
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
         mark(show);

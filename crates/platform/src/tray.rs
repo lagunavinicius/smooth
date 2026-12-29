@@ -611,6 +611,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// What programs with fewer rights than ours may send. Nothing keeps those with more from talking to us.
+/// Icons come from everybody. If we run as administrator, Explorer is below as well, with what it tells its own taskbar.
+/// Otherwise nobody has a reason: all of that is handed on to Explorer, which would not take it from such a program itself.
+fn allowed(elevated: bool) -> impl Iterator<Item = u32> {
+    [WM_COPYDATA].into_iter().chain((WM_USER..WM_USER + 1024).filter(move |_| elevated))
+}
 /// Start collecting icons. Programs are asked to send theirs again.
 pub fn start(post: Post<Event>) {
     if WINDOW.load(Relaxed) != 0 {
@@ -624,9 +630,7 @@ pub fn start(post: Post<Event>) {
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
-        // Programs running as administrator are allowed to talk to us, and so are the ones below. If it is us who run as
-        // administrator, the one below is Explorer, with what it tells its own taskbar.
-        for m in [WM_COPYDATA].into_iter().chain(WM_USER..WM_USER + 1024) {
+        for m in allowed(crate::wins::elevated(std::process::id())) {
             let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
         }
         let bar = lend_tasks(h);
@@ -1005,6 +1009,11 @@ mod tests {
         let said: Vec<u32> = got.iter().map(|g| g.1 as u32).collect();
         assert_eq!(said, [WM_MOUSEMOVE, WM_MOUSEHOVER, NIN_POPUPOPEN, WM_MOUSELEAVE, NIN_POPUPCLOSE, WM_MOUSEMOVE, WM_MOUSEHOVER, WM_MOUSELEAVE]);
         assert_eq!(got[5].0, 3);
+    }
+    #[test]
+    fn only_as_administrator_we_listen_to_more_than_icons_from_below() {
+        assert_eq!(allowed(false).collect::<Vec<_>>(), [WM_COPYDATA]);
+        assert_eq!(allowed(true).count(), 1025);
     }
     #[test]
     fn rubbish_is_refused() {
