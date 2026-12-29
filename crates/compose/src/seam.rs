@@ -185,7 +185,7 @@ impl Seam {
         glass.rim.SetClip(&open)?;
         if up == 0.0 {
             // A clip moves along with what it belongs to. Any other backdrop is only as large as the glass anyway.
-            glass.backdrop.SetClip(Some(&open.cast::<CompositionClip>()?).filter(|_| whole))?;
+            glass.backdrop.SetClip(whole.then_some(&open.cast::<CompositionClip>()?))?;
         }
 
         let clip = c.CreateInsetClip()?;
