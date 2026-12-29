@@ -2,7 +2,8 @@
 use crate::color::Color;
 use crate::feeds::Town;
 use crate::stand::{Rest, Stand};
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -145,12 +146,69 @@ impl Island {
     }
 }
 
+/// A tile of quick settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tile {
+    Network,
+    Bluetooth,
+    Sound,
+    Power,
+    Vpn,
+    Quiet,
+    Focus,
+    Theme,
+    Screenshot,
+    ColourPicker,
+    NightLight,
+    DarkMode,
+    Airplane,
+    Hotspot,
+    BatterySaver,
+    Microphones,
+    Cast,
+    Accessibility,
+}
+
+impl Tile {
+    pub const ALL: &'static [Tile] = &[
+        Tile::Network,
+        Tile::Bluetooth,
+        Tile::Sound,
+        Tile::Power,
+        Tile::Vpn,
+        Tile::Quiet,
+        Tile::Focus,
+        Tile::Theme,
+        Tile::Screenshot,
+        Tile::ColourPicker,
+        Tile::NightLight,
+        Tile::DarkMode,
+        Tile::Airplane,
+        Tile::Hotspot,
+        Tile::BatterySaver,
+        Tile::Microphones,
+        Tile::Cast,
+        Tile::Accessibility,
+    ];
+    /// The wide ones come first, and also say how things stand.
+    pub fn wide(self) -> bool {
+        matches!(self, Tile::Network | Tile::Bluetooth | Tile::Sound | Tile::Power | Tile::Vpn)
+    }
+}
+
+/// A list without the names that this version does not know. They come from a newer one, or are typos.
+fn known<'a, D: Deserializer<'a>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    Ok(Vec::<toml::Value>::deserialize(d)?.into_iter().filter_map(|v| v.try_into().ok()).collect())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub general: General,
     pub look: Look,
     pub bar: Bar,
+    pub quick: QuickCfg,
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
@@ -561,6 +619,38 @@ impl Bar {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct QuickCfg {
+    /// Those that are shown, in their order.
+    #[serde(deserialize_with = "known")]
+    pub tiles: Vec<Tile>,
+    /// Write on the sliders how far they are.
+    pub percent: bool,
+    /// The brightness slider sets every screen, and not only the one it is on.
+    pub all_screens: bool,
+    /// Play the sound of Windows when the volume slider is let go.
+    pub chime: bool,
+}
+
+impl QuickCfg {
+    pub fn toggle(&mut self, t: Tile) {
+        if self.tiles.contains(&t) {
+            self.tiles.retain(|x| *x != t);
+        } else {
+            self.tiles.push(t);
+        }
+    }
+    /// Change places with the one before or after it. Wide ones and small ones stand apart.
+    pub fn step(&mut self, t: Tile, back: bool) {
+        let alike: Vec<usize> = (0..self.tiles.len()).filter(|i| self.tiles[*i].wide() == t.wide()).collect();
+        let Some(n) = alike.iter().position(|i| self.tiles[*i] == t) else { return };
+        if let Some(to) = if back { n.checked_sub(1) } else { Some(n + 1) }.and_then(|m| alike.get(m)) {
+            self.tiles.swap(alike[n], *to);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Home {
     pub media: bool,
     /// The pill shows a new song for a moment, whatever else it has to say.
@@ -715,6 +805,12 @@ impl Default for Bar {
         }
     }
 }
+impl Default for QuickCfg {
+    fn default() -> Self {
+        use Tile::*;
+        Self { tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility], percent: false, all_screens: false, chime: false }
+    }
+}
 impl Default for Home {
     fn default() -> Self {
         Self { media: true, new_songs: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
@@ -794,6 +890,7 @@ impl Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
+            quick: section(&t, "quick"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
@@ -821,6 +918,8 @@ impl Config {
         let size = &mut self.general.size;
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();
+        let mut seen = std::collections::HashSet::new();
+        self.quick.tiles.retain(|t| seen.insert(*t));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -860,6 +959,32 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tiles_from_another_version_do_not_take_the_others_along() {
+        use Tile::*;
+        let c = Config::parse("[quick]\ntiles = [\"sound\", \"teleport\", \"night-light\", 7, \"sound\"]");
+        assert_eq!(c.quick.tiles, [Sound, NightLight]);
+        assert_eq!(Config::parse("[quick]\ntiles = []").quick.tiles, []);
+        assert_eq!(Config::parse("[quick]\ntiles = 3").quick, QuickCfg::default());
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn a_tile_changes_places_only_with_its_like() {
+        use Tile::*;
+        let mut q = QuickCfg { tiles: vec![Network, Quiet, Sound, Focus], ..Default::default() };
+        q.step(Sound, true);
+        assert_eq!(q.tiles, [Sound, Quiet, Network, Focus]);
+        q.step(Quiet, false);
+        assert_eq!(q.tiles, [Sound, Focus, Network, Quiet]);
+        // The first and the last have nobody there, and one that is not shown has no place.
+        for (t, back) in [(Sound, true), (Network, false), (Quiet, false), (Cast, true)] {
+            q.step(t, back);
+            assert_eq!(q.tiles, [Sound, Focus, Network, Quiet]);
+        }
+        q.toggle(Focus);
+        q.toggle(Cast);
+        assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

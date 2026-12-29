@@ -151,6 +151,9 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
 }
+pub fn reg_set_bytes(root: HKEY, path: &str, name: &str, value: &[u8]) -> Result<()> {
+    unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_BINARY.0, Some(value.as_ptr() as _), value.len() as u32).ok() }
+}
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {
         let _ = RegDeleteKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name));
@@ -211,15 +214,28 @@ pub fn typed_languages() -> Vec<String> {
     let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
     all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
 }
+const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+/// Whether Windows and the apps are dark, and not only one of them.
+pub fn all_dark() -> bool {
+    ["SystemUsesLightTheme", "AppsUseLightTheme"].iter().all(|v| reg_u32(HKEY_CURRENT_USER, PERSONALIZE, v) == Some(0))
+}
+/// Make Windows and the apps dark or light, and tell them. That waits for each of them, so it needs a thread.
+pub fn set_all_dark(dark: bool) {
+    for v in ["SystemUsesLightTheme", "AppsUseLightTheme"] {
+        let _ = reg_set_u32(HKEY_CURRENT_USER, PERSONALIZE, v, !dark as u32);
+    }
+    unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ImmersiveColorSet").as_ptr() as isize), SMTO_ABORTIFHUNG, 1000, None) };
+}
+
 pub fn system_look() -> SystemLook {
-    const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
         let mut anim = BOOL(1);
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default());
         let h24 = reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortTime").is_none_or(|f| f.contains('H'));
         SystemLook {
-            dark: reg_u32(HKEY_CURRENT_USER, P, "SystemUsesLightTheme") != Some(1),
-            transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
+            dark: reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "SystemUsesLightTheme") != Some(1),
+            transparency: reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
             language: smooth_core::i18n::detect(&ui_language()),

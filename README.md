@@ -64,7 +64,9 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
-mode, colour picker, night light, and the icons other programs keep in the notification area.
+mode, colour picker, night light, and the icons other programs keep in the notification area. The tiles can be chosen and
+put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode, hotspot, VPN, battery
+saver and muting the microphones.
 
 **Device batteries** (*Settings → Islands*, off at first) shows the level of every connected Bluetooth device that tells
 Windows, and names them in a list on a click. Windows does not know the battery of a mouse or headset with a receiver of its
@@ -212,7 +214,8 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows.
-- Night light and casting have no public interface, so those tiles open the page Windows has for them.
+- Night light has no public interface. Its tile switches it as long as Windows writes it down the way it does today, and
+  otherwise opens the page Windows has for it. Casting has none either, so that tile always opens the page.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, and some games do the same. The Start
   menu of Windows may be seen there for a moment before the one of Smooth takes its place, and Alt+Tab is the one of Windows.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:

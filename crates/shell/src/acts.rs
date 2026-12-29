@@ -372,6 +372,35 @@ impl App {
                 self.dirty |= topic::NET;
             }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
+            Act::Airplane(on) => {
+                self.st.net.airplane = Some(on);
+                if on {
+                    for x in [&mut self.st.net.wifi, &mut self.st.net.bluetooth] {
+                        *x = x.map(|_| false);
+                    }
+                }
+                self.switch(net::Cmd::Airplane(on));
+                self.dirty |= topic::NET;
+            }
+            Act::Hotspot(on) => {
+                self.st.net.hotspot = Some(on);
+                self.switch(net::Cmd::Hotspot(on));
+                self.dirty |= topic::NET;
+            }
+            Act::Vpn(name, on) => {
+                let _ = self.to.net.send(net::Cmd::Vpn(name, on));
+            }
+            Act::Night(on) => {
+                self.st.night = Some(on);
+                // Windows may miss one of two changes made at the same time.
+                self.later(Tick::Night, 150);
+                self.dirty |= topic::POWER;
+            }
+            Act::AllDark(on) => {
+                self.st.all_dark = on;
+                util::thread("dark mode", move || util::set_all_dark(on));
+                self.dirty |= topic::POWER;
+            }
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
                 self.switch(net::Cmd::BluetoothPower(on));
@@ -431,6 +460,10 @@ impl App {
                 self.st.sound.muted ^= true;
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.dirty |= topic::SOUND;
+            }
+            // Shown only once it is true: somebody relies on not being heard.
+            Act::Quiet(on) => {
+                let _ = self.to.audio.send(audio::Cmd::MuteMicrophones(on));
             }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {

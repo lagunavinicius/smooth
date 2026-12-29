@@ -53,6 +53,7 @@ pub mod g {
     pub const PASTE: char = '\u{E77F}';
     pub const CAMERA: char = '\u{E722}';
     pub const MIC: char = '\u{E720}';
+    pub const MIC_OFF: char = '\u{EC54}';
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';
@@ -61,6 +62,11 @@ pub mod g {
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
     pub const NETWORK: char = '\u{E968}';
+    pub const HOTSPOT: char = '\u{E88A}';
+    pub const VPN: char = '\u{E705}';
+    pub const AIRPLANE: char = '\u{E709}';
+    pub const CONTRAST: char = '\u{E793}';
+    pub const SLIDERS: char = '\u{E9E9}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
@@ -310,7 +316,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
     /// A thick slider with an icon inside.
-    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
+    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) -> &mut Spot {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
         self.p.fill(r, q, self.c.track);
@@ -323,6 +329,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
+        s
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);

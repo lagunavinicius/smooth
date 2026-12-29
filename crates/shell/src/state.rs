@@ -74,6 +74,7 @@ pub enum Quick {
     Tray,
     Wifi,
     Bluetooth,
+    Vpn,
     Sound,
     Power,
 }
@@ -134,6 +135,7 @@ pub enum Page {
     /// The icons on the bar, their windows and the switching between them. This is the page of the island with the apps.
     Apps,
     Home,
+    Quick,
     Search,
     Alerts,
     Keys,
@@ -144,8 +146,8 @@ pub enum Page {
 }
 impl Page {
     /// Those that are listed at the side.
-    pub const ALL: [Page; 13] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 14] =
+        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
     /// The page of an island. The one of the apps is listed at the side.
     pub fn of(i: Island) -> Page {
         match i {
@@ -294,6 +296,13 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    Airplane(bool),
+    Hotspot(bool),
+    /// Connect a VPN, or let it go.
+    Vpn(String, bool),
+    Night(bool),
+    /// Windows and the apps, not our own theme.
+    AllDark(bool),
     /// Connect a paired device, or let it go.
     Device(windows::core::GUID, bool),
     Connect(String, bool),
@@ -309,6 +318,8 @@ pub enum Act {
     Mixer,
     Mute,
     MuteApp(String, bool),
+    /// Mute all microphones, or none.
+    Quiet(bool),
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -519,6 +530,10 @@ pub struct State {
     pub can_hibernate: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
+    /// Whether Windows and the apps are dark.
+    pub all_dark: bool,
+    /// Whether night light is on, if we can tell.
+    pub night: Option<bool>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
 
@@ -678,6 +693,8 @@ impl State {
             can_hibernate: false,
             screens: vec![],
             mode: None,
+            all_dark: false,
+            night: None,
             plans: vec![],
             in_use: Default::default(),
             stats: Default::default(),

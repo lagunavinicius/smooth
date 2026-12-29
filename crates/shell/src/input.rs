@@ -734,10 +734,11 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Slide::Brightness(m) => {
-                for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
+                let all = self.st.cfg.quick.all_screens;
+                for x in self.st.screens.iter_mut().filter(|x| all || x.monitor == *m) {
                     x.level = v;
+                    let _ = self.to.light.send(smooth_platform::power::Cmd::Set(x.monitor, v));
                 }
-                let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
             Slide::Seek => {
@@ -764,6 +765,7 @@ impl App {
             }
             // And so are the windows that end above the bar.
             (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
+            (Slide::Volume, _) if self.st.cfg.quick.chime => audio::chime(),
             _ => {}
         }
     }
@@ -837,7 +839,20 @@ impl App {
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        // Not those in a list, which has to scroll on when one of them comes along.
+        let over = place.filter(|p| matches!(p, Place::Chrome(_))).and_then(|p| Some(self.screens[n].spot(slot, p)?.0.act.clone()));
+        if let Some(Act::Slide(s)) = over {
+            if let Some(v) = self.stands(&s) {
+                self.turned += turn.delta;
+                let steps = self.turned / 60;
+                if steps != 0 {
+                    self.turned -= steps * 60;
+                    self.slide_to(&s, (v + steps as f32 / 100.0).clamp(0.0, 1.0));
+                }
+                return;
+            }
+        }
         let bar = match self.screens[n].surface(slot).map(|s| &s.what) {
             Some(What::Island(i) | What::Brief(i) | What::Line(i)) => matches!(i, Island::Pill | Island::Status | Island::Music),
             what => what == Some(&What::Music),
@@ -871,6 +886,14 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
+    }
+    /// Where a slider stands, if the wheel may turn it.
+    fn stands(&self, s: &Slide) -> Option<f32> {
+        match s {
+            Slide::Volume => Some(self.st.sound.volume),
+            Slide::Brightness(m) => self.st.screens.iter().find(|x| x.monitor == *m).map(|x| x.level),
+            _ => None,
+        }
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {

@@ -29,6 +29,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Island(i) => (island::glyph(i), island_name(i)),
         Page::Apps => (g::APPS, tr("Apps and windows")),
         Page::Home => (g::HOME, tr("Home panel")),
+        Page::Quick => (g::SLIDERS, tr("Quick settings")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
@@ -379,6 +380,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Island(i) => one(l, i),
         Page::Apps => one(l, Island::Apps),
         Page::Home => home(l),
+        Page::Quick => quick(l),
         Page::Search => search(l),
         Page::Alerts => alerts(l),
         Page::Keys => keys(l),
@@ -574,6 +576,41 @@ fn home(l: &mut List) {
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
     l.section(tr("Focus"));
     l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
+}
+
+fn quick(l: &mut List) {
+    let st = l.ui.st;
+    let there = |t: &Tile, wide| t.wide() == wide && super::quick::useful(st, *t);
+    for (wide, title) in [(true, tr("Wide tiles")), (false, tr("Small tiles"))] {
+        l.section(title);
+        let shown: Vec<Tile> = st.cfg.quick.tiles.iter().copied().filter(|t| there(t, wide)).collect();
+        for (i, t) in shown.iter().enumerate() {
+            tile(l, *t, Some((i > 0, i + 1 < shown.len())));
+        }
+        for t in Tile::ALL.iter().filter(|t| there(t, wide) && !shown.contains(t)) {
+            tile(l, *t, None);
+        }
+    }
+    l.section(tr("Sliders"));
+    l.toggle(tr("Show percentages"), "", st.cfg.quick.percent, |c| c.quick.percent ^= true);
+    l.toggle(tr("One brightness slider for all screens"), "", st.cfg.quick.all_screens, |c| c.quick.all_screens ^= true);
+    l.toggle(tr("Sound after changing the volume"), "", st.cfg.quick.chime, |c| c.quick.chime ^= true);
+}
+
+/// `places`: whether there is another one before and after it, if it is shown.
+fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
+    let name = super::quick::tile(t).1;
+    let detail = if t == Tile::DarkMode { tr("Of Windows and the apps") } else { "" };
+    let Some(r) = l.card(name, detail, 120.0) else { return };
+    l.ui.toggle(r, ROW_PAD, ROW_RADIUS, places.is_some(), name, Act::Set(Rc::new(move |c| c.quick.toggle(t))));
+    let Some((before, after)) = places else { return };
+    let mut a = rect(r.right() - ROW_PAD - 122.0, r.cy() - 16.0, 68.0, 32.0);
+    for (there, back, glyph, label) in [(before, true, g::UP, tr("Move up")), (after, false, g::DOWN, tr("Move down"))] {
+        let b = a.cut_left(34.0).center(32.0, 32.0);
+        if there {
+            l.ui.icon_button(b, glyph, label, Act::Set(Rc::new(move |c| c.quick.step(t, back)))).detail = name.into();
+        }
+    }
 }
 
 fn search(l: &mut List) {

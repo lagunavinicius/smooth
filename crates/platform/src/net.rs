@@ -1,6 +1,8 @@
 //! Connection, Wi-Fi networks, Bluetooth.
-use crate::{headset, Post};
+use crate::vpn::{self, Vpn};
+use crate::{headset, hotspot, Post};
 use smooth_core::battery::DeviceKind;
+use smooth_core::hush::{out, Hush};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -56,6 +58,14 @@ pub struct Net {
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
+    /// Whether everything that sends is off. `None`: nothing here does.
+    pub airplane: Option<bool>,
+    /// Whether the connection is shared, as far as that is watched.
+    pub hotspot: Option<bool>,
+    /// Also only those that are watched.
+    pub vpns: Vec<Vpn>,
+    /// The one that is being connected, or let go.
+    pub dialing: Option<(String, bool)>,
     pub networks: Vec<Wifi>,
     pub scanning: bool,
     /// Windows wants the location permission before it lists networks.
@@ -74,6 +84,7 @@ impl Net {
     /// Leave the switches as they are shown, because this was read before one of them was used.
     pub fn keep_switches(&mut self, shown: &Net) {
         (self.wifi, self.bluetooth) = (shown.wifi, shown.bluetooth);
+        (self.airplane, self.hotspot) = (shown.airplane, shown.hotspot);
     }
     pub fn asked(&self, d: &Bluetooth) -> Option<Asked> {
         self.asked.iter().find(|a| a.device == d.id).copied()
@@ -133,6 +144,12 @@ impl Seen {
         }
     }
 }
+/// What is read only while somebody looks at it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Watch {
+    pub hotspot: bool,
+    pub vpn: bool,
+}
 #[derive(Clone, Debug)]
 pub enum Cmd {
     Refresh,
@@ -143,6 +160,14 @@ pub enum Cmd {
     Devices,
     WifiPower(bool),
     BluetoothPower(bool),
+    /// Switch off everything that sends, or bring back what was on.
+    Airplane(bool),
+    Hotspot(bool),
+    /// Connect a VPN, or let it go.
+    Vpn(String, bool),
+    /// Whether that worked.
+    Dialed(String, bool),
+    Watch(Watch),
     /// Connect a paired device, or let it go.
     Ask(GUID, bool),
     /// See whether it has done so; so many looks are left.
@@ -155,14 +180,24 @@ pub enum Cmd {
     Forget(String),
 }
 
-fn radio(kind: RadioKind) -> Option<Radio> {
-    Radio::GetRadiosAsync().ok()?.join().ok()?.into_iter().find(|r| r.Kind().is_ok_and(|k| k == kind))
+fn radios() -> Vec<Radio> {
+    Radio::GetRadiosAsync().and_then(|a| a.join()).map_or(vec![], |all| all.into_iter().collect())
 }
-fn power(kind: RadioKind, on: bool) {
+fn sends(r: &Radio) -> bool {
+    r.State().is_ok_and(|s| s == RadioState::On)
+}
+fn power(on: bool, which: impl Fn(&Radio) -> bool) {
     let _ = Radio::RequestAccessAsync().and_then(|a| a.join());
-    if let Some(r) = radio(kind) {
+    for r in radios().iter().filter(|r| which(r)) {
         let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join());
     }
+}
+fn is(r: &Radio, kind: RadioKind) -> bool {
+    r.Kind().is_ok_and(|k| k == kind)
+}
+/// Each with whether it is off.
+fn resting(all: &[Radio]) -> Vec<(String, bool)> {
+    all.iter().map(|r| (r.Name().unwrap_or_default().to_string(), !sends(r))).collect()
 }
 
 fn status(n: &mut Net) {
@@ -562,7 +597,7 @@ pub(crate) fn watch_devices(changed: impl Fn() + Clone + Send + Sync + 'static) 
 }
 
 pub(crate) fn bluetooth_on() -> bool {
-    radio(RadioKind::Bluetooth).and_then(|r| r.State().ok()) == Some(RadioState::On)
+    radios().iter().any(|r| r.Kind() == Ok(RadioKind::Bluetooth) && r.State() == Ok(RadioState::On))
 }
 /// Tells apart the attempts to join a network: the looks after an older one go on while there is a newer one.
 #[derive(Default)]
@@ -595,17 +630,17 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             let _ = send.send(Cmd::Refresh);
             Ok(())
         }));
-        for kind in [RadioKind::WiFi, RadioKind::Bluetooth] {
-            if let Some(r) = radio(kind) {
-                let send = own.clone();
-                let _ = r.StateChanged(&TypedEventHandler::new(move |_, _| {
-                    let _ = send.send(Cmd::Refresh);
-                    Ok(())
-                }));
-                // Keep it: the event dies with the object.
-                std::mem::forget(r);
-            }
+        for r in radios() {
+            let send = own.clone();
+            let _ = r.StateChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = send.send(Cmd::Refresh);
+                Ok(())
+            }));
+            // Keep it: the event dies with the object.
+            std::mem::forget(r);
         }
+        let mut hush = Hush::default();
+        let mut watch = Watch::default();
         let mut net = Net::default();
         let mut seen = Seen::default();
         let mut pending: Option<Scan> = None;
@@ -615,7 +650,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         loop {
             let mut scan = matches!(cmd, Cmd::Scan);
             let mut devices = matches!(cmd, Cmd::Devices);
-            net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_)) as u32;
+            net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
             match cmd {
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
@@ -623,9 +658,37 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         done.wlan.read(&mut net, &mut seen);
                     }
                 }
-                Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
+                Cmd::WifiPower(on) => power(on, |r| is(r, RadioKind::WiFi)),
                 Cmd::BluetoothPower(on) => {
-                    power(RadioKind::Bluetooth, on);
+                    power(on, |r| is(r, RadioKind::Bluetooth));
+                    net.asked.clear();
+                    devices = true;
+                }
+                Cmd::Hotspot(on) => {
+                    if !hotspot::switch(on) {
+                        // There it says what is missing.
+                        crate::util::open(hotspot::PAGE);
+                    }
+                }
+                Cmd::Vpn(name, on) => {
+                    net.dialing = Some((name.clone(), on));
+                    let own = own.clone();
+                    crate::util::thread("vpn", move || {
+                        let done = vpn::switch(&name, on);
+                        let _ = own.send(Cmd::Dialed(name, done));
+                    });
+                }
+                Cmd::Dialed(name, done) => {
+                    net.dialing.take_if(|d| d.0 == name);
+                    if !done {
+                        // There Windows asks for the password, or says what is wrong.
+                        crate::util::open(vpn::PAGE);
+                    }
+                }
+                Cmd::Watch(w) => watch = w,
+                Cmd::Airplane(on) => {
+                    let list = hush.set(&resting(&radios()), on);
+                    power(!on, |r| r.Name().is_ok_and(|n| list.contains(&n.to_string())));
                     net.asked.clear();
                     devices = true;
                 }
@@ -701,8 +764,15 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 _ => {}
             }
             status(&mut net);
-            let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
-            (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
+            let all = radios();
+            let on = |k| all.iter().find(|r| is(r, k)).map(sends);
+            (net.wifi, net.bluetooth, net.airplane) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth), out(&resting(&all)));
+            if watch.hotspot {
+                net.hotspot = hotspot::get();
+            }
+            if watch.vpn {
+                net.vpns = vpn::list();
+            }
             if net.wifi != Some(true) {
                 pending = None;
             } else if scan && pending.is_none() {

@@ -13,7 +13,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Backing, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, AppsOn, Backing, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Tile};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -93,6 +93,8 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    /// Switch night light, once the clicks have stopped.
+    Night,
     Weather,
     Calendars,
     Github,
@@ -223,6 +225,10 @@ pub struct App {
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
     pub switched: u32,
+    /// Whether the audio thread keeps an eye on the microphones.
+    microphones: bool,
+    /// What the network thread keeps an eye on.
+    watched: net::Watch,
     timers: Vec<(Tick, Instant)>,
     /// What to show if no other song follows.
     next_track: Option<media::Track>,
@@ -417,6 +423,8 @@ impl App {
             shown: Shown::default(),
             dirty: topic::ALL,
             switched: 0,
+            microphones: false,
+            watched: Default::default(),
             timers: vec![],
             next_track: None,
             unsaved: Unsaved::default(),
@@ -910,6 +918,13 @@ impl App {
                 let _ = self.to.net.send(cmd);
                 self.after(Tick::Rescan, 10_000);
             }
+            Tick::Night => {
+                if let Some(on) = self.st.night {
+                    os::night::switch(on);
+                }
+                self.st.night = os::night::get();
+                self.dirty |= topic::POWER;
+            }
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t);
@@ -1050,6 +1065,10 @@ impl App {
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
                     self.wallpaper();
+                }
+                let dark = util::all_dark();
+                if std::mem::replace(&mut self.st.all_dark, dark) != dark {
+                    self.dirty |= topic::POWER;
                 }
                 let look = util::system_look();
                 if look != self.st.look {
@@ -2266,8 +2285,22 @@ impl App {
         self.softly = Instant::now();
         self.dirty |= topic::VIEW;
     }
+    /// Say which of the tiles are being looked at. Nobody reads anything for the others.
+    fn watch(&mut self, panel: Option<&What>) {
+        let main = matches!(panel, Some(What::Quick(Quick::Main)));
+        let has = |t| main && self.st.cfg.quick.tiles.contains(&t);
+        let microphones = has(Tile::Microphones);
+        let net = net::Watch { hotspot: has(Tile::Hotspot), vpn: has(Tile::Vpn) || matches!(panel, Some(What::Quick(Quick::Vpn))) };
+        if std::mem::replace(&mut self.microphones, microphones) != microphones {
+            let _ = self.to.audio.send(audio::Cmd::WatchMicrophones(microphones));
+        }
+        if std::mem::replace(&mut self.watched, net) != net {
+            let _ = self.to.net.send(net::Cmd::Watch(net));
+        }
+    }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        self.watch(Some(w));
         self.st.mixer = false;
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
@@ -2296,6 +2329,11 @@ impl App {
                         self.after(Tick::Rescan, 0);
                     }
                     Quick::Main => {
+                        self.st.all_dark = util::all_dark();
+                        // Until it is written down, our own change is the newer one.
+                        if !self.waiting(Tick::Night) {
+                            self.st.night = os::night::get();
+                        }
                         let _ = self.to.net.send(net::Cmd::Refresh);
                         // The tile names the one that is connected.
                         let _ = self.to.net.send(net::Cmd::Devices);
@@ -2350,6 +2388,7 @@ impl App {
             self.set(|c| c.general.welcomed = true);
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
+        self.watch(None);
         self.show_focus(None);
         self.soft = false;
         self.switch_cursor = None;
