@@ -2064,6 +2064,38 @@ mod tests {
     use super::*;
     use smooth_core::config::{Finish, Hide, MusicColor};
     #[test]
+    fn an_island_by_itself_rests_as_its_place_allows() {
+        use smooth_core::place::{Anchor, Place};
+        use Stand::*;
+        let i = Island::Cpu;
+        for (edge, anchor) in Edge::ALL.iter().flat_map(|e| Anchor::ALL.map(|a| (*e, a))) {
+            let place = Place { anchor, x: 0.0, y: 0.0 };
+            // Only the upper and the lower edge are such that something hangs there, and the bar has its own for itself.
+            let hangs = place.edge().is_some_and(|e| e != edge);
+            let mut bar = Bar { edge, places: [(i, place), (Island::Music, place)].into(), ..Default::default() };
+            let under = Known { covered: true, ..Default::default() };
+            let now = |bar: &Bar, i, k| stand(bar, i, Side::Here, k);
+            // Without a choice it comes and goes with the bar.
+            for (side, there) in [(Side::Here, Out), (Side::Pill, Away), (Side::Panel, Away), (Side::Gone, Away)] {
+                assert_eq!(stand(&bar, i, side, under), there, "{edge:?} {anchor:?}");
+            }
+            // The music does so by itself, where there is an edge it can become a line of.
+            assert_eq!(now(&bar, Island::Music, Known::default()), Out);
+            assert_eq!(now(&bar, Island::Music, under), if hangs { Detail } else { Out }, "{edge:?} {anchor:?}");
+            for (rest, open, covered) in
+                [(Rest::Full, Out, Out), (Rest::Summary, Summary, if hangs { Detail } else { Summary }), (Rest::Detail, if hangs { Detail } else { Summary }, if hangs { Detail } else { Summary })]
+            {
+                bar.rest = [(i, rest)].into();
+                assert_eq!((now(&bar, i, Known::default()), now(&bar, i, under)), (open, covered), "{edge:?} {anchor:?} {rest:?}");
+                // The pointer and whatever it opens bring all of it back, and in full screen all of it is gone.
+                for k in [Known { pointed: true, ..under }, Known { open: true, ..under }, Known { news: true, ..under }] {
+                    assert_eq!(now(&bar, i, k), Out);
+                }
+                assert_eq!(now(&bar, i, Known { full: true, ..Default::default() }), Away);
+            }
+        }
+    }
+    #[test]
     fn no_window_of_ours_is_as_large_as_the_screen() {
         let size = |v: &[Patch]| smooth_core::layout::input_bounds(v, 1920, 1080);
         // The bar is hidden, so its thread is at the lower edge, and the player is open at the upper one.
