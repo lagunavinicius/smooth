@@ -40,6 +40,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::StashPin(_)
             | Act::StashDelete(_)
             | Act::Set(_)
+            | Act::Only(_)
             | Act::RestartExplorer
     )
 }
@@ -237,6 +238,10 @@ impl App {
                 }
                 self.st.tab = Tab::Stash;
                 self.open(What::Home, Some(at.monitor), None);
+            }
+            Act::Only(key) => {
+                self.st.only = key;
+                self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),

@@ -1630,13 +1630,21 @@ impl App {
         jobs::wallpaper(&self.link, v, glass);
     }
 
-    fn monitors(&self) -> Vec<util::Monitor> {
+    /// The screens that get a bar. Notes on the way which ones there are to choose from.
+    fn monitors(&mut self) -> Vec<util::Monitor> {
         let all = util::monitors();
+        let displays = Display::list(&all, &util::monitor_names());
+        if self.st.displays != displays {
+            self.st.displays = displays;
+            self.dirty = topic::ALL;
+        }
         match self.run.screens {
-            0 if self.st.cfg.bar.all_screens => all,
-            0 => all.into_iter().take(1).collect(),
+            0 => self.with_bar(&self.st.cfg).into_iter().map(|n| all[n].clone()).collect(),
             bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
         }
+    }
+    fn with_bar(&self, c: &Config) -> Vec<usize> {
+        c.bar.bars(&self.st.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
@@ -1651,6 +1659,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.st.bars = self.screens.iter().map(|s| s.m.id).collect();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -1766,17 +1775,20 @@ impl App {
     fn reserve(&mut self) {
         self.follow();
         let c = &self.st.cfg;
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial && !self.xbox;
+        let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
-            s.reserve(&self.st, on);
+            s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
         }
     }
 
     /// Hear of windows that move, but only while something of ours gets out of their way.
     fn follow(&self) {
-        let bar = &self.st.cfg.bar;
-        // A hidden bar at the top has to hear of the window in front being maximised, to leave it its buttons.
-        wins::follow_moves(bar.gives_way(self.st.music_shown()) || bar.hide == Hide::Always && bar.edge == Edge::Top);
+        let moves = |s: &Overlay| {
+            let bar = self.st.bar_on(s.m.id);
+            // A hidden bar at the top has to hear of the window in front being maximised, to leave it its buttons.
+            bar.gives_way(self.st.music_on(s.m.id)) || bar.hide == Hide::Always && bar.edge == Edge::Top
+        };
+        wins::follow_moves(self.screens.iter().any(moves));
     }
 
     pub fn refresh_apps(&mut self) {
@@ -1910,14 +1922,15 @@ impl App {
         self.beneath.clear();
         for s in &self.screens {
             let reached = |area| in_sight(&self.st.wins, &behind).any(|w| wins::reaches(w.hwnd, s.m.id, area));
-            if self.st.cfg.bar.hide == Hide::Covered && reached(s.area(&self.st)) {
+            if self.st.hide_on(s.m.id) == Hide::Covered && reached(s.area(&self.st)) {
                 self.reached.push(s.m.id);
             }
-            if self.st.music_shown() && self.st.cfg.bar.rest_of(Island::Music).is_none() && reached(s.music_area(&self.st)) {
+            let music = self.st.music_on(s.m.id);
+            if music && self.st.cfg.bar.rest_of(Island::Music).is_none() && reached(s.music_area(&self.st)) {
                 self.beneath.push((s.m.id, Island::Music));
             }
             let under = |i: &Island| s.rest_area(&self.st, *i).is_some_and(reached);
-            self.beneath.extend(self.st.cfg.bar.islands().chain(self.st.music_shown().then_some(Island::Music)).filter(under).map(|i| (s.m.id, i)));
+            self.beneath.extend(self.st.islands_on(s.m.id).chain(music.then_some(Island::Music)).filter(under).map(|i| (s.m.id, i)));
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
             if self.xbox || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
@@ -1942,8 +1955,8 @@ impl App {
             }
             self.dirty |= topic::CLOCK;
         }
-        let top = self.st.cfg.bar.edge == Edge::Top && self.st.cfg.bar.hide != Hide::Never;
         for s in &mut self.screens {
+            let top = self.st.cfg.bar.edge == Edge::Top && self.st.hide_on(s.m.id) != Hide::Never;
             let on = top && self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.corner()));
             s.spare(&self.st, on);
         }
@@ -2000,7 +2013,7 @@ impl App {
             let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let away = full || self.st.hide_on(id) == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
@@ -2008,7 +2021,7 @@ impl App {
             }
             let s = &self.screens[n];
             // What belongs to the music does not need the bar.
-            let of_music = |p: &&Panel| p.what == What::Music || matches!(p.what, What::Menu(_)) && self.st.music_shown() && layout::edge_at(&self.st, p.from.y) != self.st.cfg.bar.edge;
+            let of_music = |p: &&Panel| p.what == What::Music || matches!(p.what, What::Menu(_)) && layout::edge_at(&self.st, id, p.from.y) != self.st.cfg.bar.edge;
             let used = [&self.shown.panel, &self.shown.menu].into_iter().flatten().filter(|p| p.monitor == id).any(|p| of_music(&p));
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id && !of_music(p)).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
@@ -2024,11 +2037,11 @@ impl App {
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
-            let bar = &self.st.cfg.bar;
+            let bar = self.st.bar_on(id);
             let called = self.called.filter(|c| c.0 == id).map(|c| c.1);
             let open = self.shown.panel.as_ref().filter(|p| p.monitor == id).and_then(|p| belongs_to(&self.st, &p.what));
             let (mut now, mut rest) = (BTreeMap::new(), BTreeMap::new());
-            for i in bar.islands().chain(self.st.music_shown().then_some(Island::Music)) {
+            for i in bar.islands().chain(self.st.music_on(id).then_some(Island::Music)) {
                 let music = i == Island::Music;
                 let covered = self.beneath.contains(&(id, i));
                 let k = Known {
@@ -2042,8 +2055,8 @@ impl App {
                     near: called.is_some_and(|c| (c == Island::Music) == music) && bar.hides(i),
                     full,
                 };
-                now.insert(i, stand(bar, i, side, k));
-                rest.insert(i, stand(bar, i, side, Known { covered, ..Default::default() }));
+                now.insert(i, stand(&bar, i, side, k));
+                rest.insert(i, stand(&bar, i, side, Known { covered, ..Default::default() }));
             }
             let from = self.along(s);
             let shrunk = now.get(&Island::Music).is_some_and(|s| s.small()) && !s.stand(Island::Music).small();
@@ -2302,6 +2315,7 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
+        self.st.only = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
@@ -2729,7 +2743,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -2747,7 +2761,7 @@ impl App {
         }
         // What hides stands elsewhere then, and can be reached there.
         let looks = |c: &Config| (c.bar.finish, c.bar.music_color);
-        if looks(&was) != looks(&now) || was.bar.rest != now.bar.rest || !now.bar.rest.is_empty() && !was.bar.islands().eq(now.bar.islands()) {
+        if looks(&was) != looks(&now) || was.bar.rest != now.bar.rest || was.bar.screens != now.bar.screens || !now.bar.rest.is_empty() && !was.bar.islands().eq(now.bar.islands()) {
             self.called = None;
             self.reserve();
             self.look_around();
@@ -2762,7 +2776,8 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
+            (hides, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

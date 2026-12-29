@@ -3,12 +3,13 @@ use crate::lyrics::{Id, Lyrics, Words};
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Bar, Config, Hide, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::habits::Habits;
+use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -17,6 +18,7 @@ use smooth_core::tasks::{Aside, Task};
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -94,6 +96,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The screens to change the settings for.
+    Screens,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -251,6 +255,8 @@ pub enum Act {
     TimerPause,
     TimerStop,
     Tab(Tab),
+    /// Change the settings for this screen, or for all.
+    Only(Option<String>),
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
@@ -565,12 +571,49 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// All screens with a bar.
+    pub bars: Vec<isize>,
+    /// All that are connected, the main one first, with a bar or without.
+    pub displays: Vec<Display>,
+    /// The one the settings are changed for, if not for all of them.
+    pub only: Option<String>,
     pub claude_ready: bool,
     pub autostart: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+}
+
+/// A screen, as the settings list it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Display {
+    pub monitor: isize,
+    /// Stays the same when the computer or the screen starts again.
+    pub key: String,
+    pub name: String,
+}
+impl Display {
+    /// Two of the same make get a number, from left to right.
+    pub fn list(all: &[os::util::Monitor], names: &HashMap<String, os::util::MonitorName>) -> Vec<Display> {
+        let name = |m: &os::util::Monitor| match names.get(&m.name) {
+            Some(n) if !n.label.is_empty() => n.label.clone(),
+            _ => tr("Screen {}").replace("{}", m.name.trim_start_matches(|c: char| !c.is_ascii_digit())),
+        };
+        let path = |m: &os::util::Monitor| names.get(&m.name).map(|n| &n.path);
+        let display = |m: &os::util::Monitor| {
+            let label = name(m);
+            let same = || all.iter().filter(|o| name(o) == label);
+            let before = same().filter(|o| (o.x, o.y) < (m.x, m.y)).count();
+            Display {
+                monitor: m.id,
+                // Some virtual screens share one path. Their names in Windows are different.
+                key: path(m).filter(|p| all.iter().filter(|o| path(o) == Some(*p)).count() == 1).unwrap_or(&m.name).clone(),
+                name: if same().count() > 1 { format!("{label} ({})", before + 1) } else { label },
+            }
+        };
+        all.iter().map(display).collect()
+    }
 }
 
 impl State {
@@ -662,6 +705,9 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            bars: vec![],
+            displays: vec![],
+            only: None,
             claude_ready: false,
             autostart: false,
             installed: false,
@@ -742,20 +788,55 @@ impl State {
     }
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {
-        let b = &self.cfg.bar;
-        b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
+        let on = self.cfg.bar.apps_on;
+        self.bars.len() > 1 && (on == AppsOn::Own || on == AppsOn::MainAndOwn && monitor != self.main)
+    }
+    /// Whether a window counts as being on a screen. Those on a screen without a bar are with the main one, or no bar had them.
+    fn belongs(&self, w: &os::wins::Win, monitor: isize) -> bool {
+        w.monitor == monitor || monitor == self.main && !self.bars.contains(&w.monitor)
+    }
+    /// The screens that can differ from each other. One alone follows the settings for all of them.
+    pub fn choice(&self) -> &[Display] {
+        if self.cfg.bar.all_screens && self.displays.len() > 1 {
+            &self.displays
+        } else {
+            &[]
+        }
+    }
+    pub fn only(&self) -> Option<&Display> {
+        self.choice().iter().find(|d| Some(&d.key) == self.only.as_ref())
+    }
+    /// What the settings call a screen.
+    fn key(&self, monitor: isize) -> &str {
+        self.choice().iter().find(|d| d.monitor == monitor).map_or("", |d| &d.key)
+    }
+    pub fn hide_on(&self, monitor: isize) -> Hide {
+        self.cfg.bar.hide_on(self.key(monitor))
+    }
+    /// The bar as that screen has it.
+    pub fn bar_on(&self, monitor: isize) -> Cow<'_, Bar> {
+        self.cfg.bar.on(self.key(monitor))
+    }
+    /// Is there music for its own island on that screen?
+    pub fn music_on(&self, monitor: isize) -> bool {
+        self.music_shown() && self.cfg.bar.is_on(Island::Music, self.key(monitor))
+    }
+    /// The islands of a screen, from left to right.
+    pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
+        let key = self.key(monitor);
+        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
         let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
-        let own: Vec<_> = all.iter().copied().filter(|w| w.monitor == monitor).collect();
+        let own: Vec<_> = all.iter().copied().filter(|w| self.belongs(w, monitor)).collect();
         if own.is_empty() || !self.own_only(monitor) {
             all
         } else {
@@ -950,7 +1031,7 @@ pub mod tests {
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        st.main = 1;
+        (st.main, st.bars) = (1, vec![1, 2]);
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
             st.owner.insert(hwnd, id.into());
@@ -966,9 +1047,41 @@ pub mod tests {
         assert_eq!(windows(&st, "b", 2), [12], "better the one elsewhere than a second one");
         st.cfg.bar.apps_on = AppsOn::Own;
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a1 b1".into(), "a1".into()));
-        // With a single bar nothing may go missing.
-        st.cfg.bar.all_screens = false;
-        assert_eq!(shown(&st, 1), "pin0 a2 b1");
+        // Nor may a window on a screen without a bar go missing.
+        st.wins.push(os::wins::Win { hwnd: 13, title: "x".into(), aumid: "c".into(), exe: String::new(), pid: 1, minimized: false, monitor: 3 });
+        st.owner.insert(13, "c".into());
+        st.tasks.push(task("c", &[13], false));
+        assert_eq!((shown(&st, 1), shown(&st, 2), windows(&st, "c", 1)), ("pin0 a1 b1 c1".into(), "a1".into(), vec![13]));
+        // With a single bar nothing is left out.
+        st.bars = vec![1];
+        assert_eq!(shown(&st, 1), "pin0 a2 b1 c1");
+    }
+    #[test]
+    fn screens_are_told_apart() {
+        let m = |id, n: u8, x| os::util::Monitor { id, name: format!(r"\\.\DISPLAY{n}"), x, y: 0, w: 1920, h: 1080, scale: 1.0, primary: id == 1 };
+        let all = [m(1, 1, 0), m(2, 2, -1920), m(3, 3, 1920), m(4, 4, 3840), m(5, 5, 5760)];
+        let name = |n: u8, path: &str, label: &str| (format!(r"\\.\DISPLAY{n}"), os::util::MonitorName { path: path.into(), label: label.into() });
+        let names = HashMap::from([name(1, "p1", "Desk"), name(2, "p2", "Desk"), name(3, "p3", ""), name(4, "twin", "Glasses"), name(5, "twin", "Remote")]);
+        let v = Display::list(&all, &names);
+        assert_eq!(v.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Desk (2)", "Desk (1)", "Screen 3", "Glasses", "Remote"]);
+        assert_eq!(v.iter().map(|d| d.key.as_str()).collect::<Vec<_>>(), ["p1", "p2", "p3", r"\\.\DISPLAY4", r"\\.\DISPLAY5"]);
+    }
+    #[test]
+    fn what_is_said_of_one_screen_counts_beside_others() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let display = |monitor, key: &str| Display { monitor, key: key.into(), name: key.into() };
+        st.displays = vec![display(1, "desk"), display(2, "tv")];
+        st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
+        st.only = Some("tv".into());
+        assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
+        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        // The music hangs by itself, but it can be left out all the same.
+        st.track = Some(song(true));
+        st.cfg.bar.on_screen("tv", |s| s.without.push(Island::Music));
+        assert_eq!((st.music_on(1), st.music_on(2), st.bar_on(2).has(Island::Music)), (true, false, false));
+        // Alone, a screen without a clock would be the only one there is.
+        st.displays.remove(0);
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
     }
     #[test]
     fn music_is_in_its_island_or_in_the_pill_but_not_in_both() {

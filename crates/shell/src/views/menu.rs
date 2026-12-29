@@ -191,7 +191,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Part(island, part) => choices(st, *island, *part).into_iter().map(Some).collect(),
         Menu::Islands => {
-            let order = st.cfg.bar.islands().chain(st.music_shown().then_some(Island::Music));
+            let order = st.islands_on(monitor).chain(st.music_on(monitor).then_some(Island::Music));
             // What the pill happens to say may be gone by the time it is chosen.
             let open = |island| if island == Island::Pill { Some(Act::Toggle(What::Home)) } else { super::bar::main(st, island).map(|m| m.1) };
             order.filter_map(|island| i(NONE, super::settings::island_name(island), open(island)?)).map(Some).collect()
@@ -248,6 +248,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
                 i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
             ]
+        }
+        Menu::Screens => {
+            let now = st.only().map(|d| &d.key);
+            let line = |key: Option<&String>, label: &str| i(if now == key { g::CHECK } else { NONE }, label, Act::Only(key.cloned()));
+            [line(None, tr("All screens"))].into_iter().chain(st.choice().iter().map(|d| line(Some(&d.key), &d.name))).collect()
         }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),

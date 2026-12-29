@@ -115,7 +115,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || !self.st.cfg.bar.leaves() || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.screens[n].side == Side::Here || !self.st.bar_on(self.screens[n].m.id).leaves() || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
@@ -1839,6 +1839,7 @@ mod tests {
     fn a_dragged_file_brings_one_window_forward_or_offers_all() {
         let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        (st.main, st.bars) = (1, vec![1, 2]);
         let (bar, app) = (Slot::Bar(Island::Apps), Act::App("a".into()));
         assert_eq!(reach(&st, 1, bar, &app), None, "nothing is started");
         for hwnd in [1, 2] {

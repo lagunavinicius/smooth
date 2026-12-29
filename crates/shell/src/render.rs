@@ -327,6 +327,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-colour" => What::Menu(Menu::Part(Island::Music, Part::Colour)),
         "menu-hidden" => What::Menu(Menu::Part(Island::Apps, Part::Hidden)),
         "menu-island" => What::Menu(Menu::Island(Island::Status)),
+        "menu-screens" => What::Menu(Menu::Screens),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
@@ -379,10 +380,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             Some(("wallpapers", mode)) => engine(st, mode)?,
-            Some(("settings", p)) => What::Settings(match p.strip_prefix("island-") {
-                Some(i) => Page::Island(island(i)?),
-                None => page(p)?,
-            }),
+            Some(("settings", p)) => {
+                // `settings-bar-screen`: for one screen alone.
+                let one = p.strip_suffix("-screen");
+                st.only = one.map(|_| st.displays[1].key.clone());
+                let p = one.unwrap_or(p);
+                What::Settings(match p.strip_prefix("island-") {
+                    Some(i) => Page::Island(island(i)?),
+                    None => page(p)?,
+                })
+            }
             Some(("menu", i)) => What::Menu(Menu::Island(island(i.strip_prefix("island-")?)?)),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
@@ -1085,6 +1092,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         Peripheral { name: "Controller".into(), kind: DeviceKind::Gamepad, percent: Some(86), live: true, charging: true, ..Default::default() },
     ]);
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
+    st.displays = [(1, "DELL U2723QE"), (2, "LG ULTRAGEAR (1)"), (3, "LG ULTRAGEAR (2)")].map(|(monitor, name)| Display { monitor, key: name.into(), name: name.into() }).to_vec();
+    st.bars = vec![1, 2, 3];
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;

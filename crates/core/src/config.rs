@@ -3,6 +3,7 @@ use crate::color::Color;
 use crate::feeds::Town;
 use crate::stand::{Rest, Stand};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -214,6 +215,8 @@ pub struct Bar {
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
+    /// What is different on single screens, by a name that stays the same when the computer starts again.
+    pub screens: BTreeMap<String, OnScreen>,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
@@ -250,7 +253,66 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
 }
 
+/// Where a screen differs from the others. What is not said here follows the settings for all of them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnScreen {
+    /// There is no bar on it.
+    pub off: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide: Option<Hide>,
+    /// Islands that are left out there.
+    pub without: Vec<Island>,
+}
+
 impl Bar {
+    /// Which of the screens have a bar, by their place in the list; the main one comes first in it. There is always a
+    /// bar, for without any nobody could get to the settings, and which screens are connected changes.
+    pub fn bars(&self, all: &[&str]) -> Vec<usize> {
+        let on = |k: &str| self.all_screens && self.screens.get(k).is_none_or(|s| !s.off);
+        let v: Vec<usize> = (0..all.len()).filter(|n| on(all[*n])).collect();
+        if v.is_empty() {
+            (0..all.len().min(1)).collect()
+        } else {
+            v
+        }
+    }
+    /// Give a screen a bar or take it away. The last one stays.
+    pub fn toggle_screen(&mut self, screen: &str, all: &[&str]) {
+        let on = self.bars(all);
+        // One that only stood in for the others has a bar of its own from here on.
+        for n in &on {
+            self.on_screen(all[*n], |s| s.off = false);
+        }
+        let has = on.iter().any(|n| all[*n] == screen);
+        self.on_screen(screen, |s| s.off = has && on.len() > 1);
+    }
+    /// Change what is different on one screen. Nothing is kept of a screen that is like all the others.
+    pub fn on_screen(&mut self, screen: &str, f: impl FnOnce(&mut OnScreen)) {
+        let mut s = self.screens.remove(screen).unwrap_or_default();
+        f(&mut s);
+        if s != OnScreen::default() {
+            self.screens.insert(screen.to_owned(), s);
+        }
+    }
+    pub fn hide_on(&self, screen: &str) -> Hide {
+        self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
+    }
+    /// The bar as it is on one screen: with what that hides like, and without what is left out there.
+    pub fn on(&self, screen: &str) -> Cow<'_, Bar> {
+        let Some(s) = self.screens.get(screen) else { return Cow::Borrowed(self) };
+        let mut b = self.clone();
+        b.hide = self.hide_on(screen);
+        for z in Bar::ZONES {
+            b.row_mut(z).retain(|i| !s.without.contains(i));
+        }
+        b.music_top &= !s.without.contains(&Island::Music);
+        Cow::Owned(b)
+    }
+    /// Whether an island that is on the bar is on that of this screen too.
+    pub fn is_on(&self, i: Island, screen: &str) -> bool {
+        self.screens.get(screen).is_none_or(|s| !s.without.contains(&i))
+    }
     /// The rows of the bar, in the order in which they are on the screen.
     pub const ZONES: [Zone; 3] = [Zone::Left, Zone::Middle, Zone::Right];
     pub fn row(&self, z: Zone) -> &Vec<Island> {
@@ -330,6 +392,9 @@ impl Bar {
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
         if !self.tray_pins.is_empty() {
             self.place_tray();
+        }
+        for s in self.screens.values_mut() {
+            s.without.clear();
         }
     }
     /// The island for what is pinned starts next to the clock, wherever that is.
@@ -458,6 +523,11 @@ impl Bar {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
+        for s in self.screens.values_mut() {
+            // The pill is what comes out when the rest of the bar is hidden.
+            s.without.retain(|i| *i != Island::Pill);
+        }
+        self.screens.retain(|_, s| *s != OnScreen::default());
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
     }
 }
@@ -587,6 +657,7 @@ impl Default for Bar {
             right: vec![],
             locked: false,
             all_screens: true,
+            screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             music_top: true,
@@ -1020,6 +1091,51 @@ mod tests {
         assert_eq!(b.layout(), None);
         b.reset_layout();
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+    }
+    #[test]
+    fn a_bar_on_some_screens() {
+        let all = ["main", "left", "strip"];
+        let mut b = Config::parse("[bar]\nmagnify = false").bar;
+        assert_eq!(b.bars(&all), [0, 1, 2], "as before there was a choice");
+        b.toggle_screen("strip", &all);
+        assert_eq!((b.bars(&all), b.bars(&["main", "strip", "new"])), (vec![0, 1], vec![0, 2]));
+        b.toggle_screen("main", &all);
+        b.toggle_screen("left", &all);
+        assert_eq!(b.bars(&all), [1], "the last one stays");
+        // The only one with a bar is unplugged, so the main one stands in, until another is chosen beside it.
+        assert_eq!(b.bars(&["main", "strip"]), [0]);
+        b.toggle_screen("strip", &["main", "strip"]);
+        assert_eq!((b.bars(&["main", "strip"]), b.screens.len()), (vec![0, 1], 0));
+        b.all_screens = false;
+        assert_eq!(b.bars(&all), [0]);
+        assert!(b.bars(&[]).is_empty());
+    }
+    #[test]
+    fn a_screen_differs_only_where_it_was_told_to() {
+        let mut c = Config::parse("[bar]\nhide = 'covered'");
+        c.bar.on_screen("tv", |s| s.hide = Some(Hide::Always));
+        c.bar.on_screen("desk", |s| s.without = vec![Island::Disk, Island::Pill]);
+        c.repair();
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        c.bar.hide = Hide::Never;
+        assert_eq!((c.bar.hide_on("tv"), c.bar.hide_on("desk"), c.bar.hide_on("new")), (Hide::Always, Hide::Never, Hide::Never));
+        assert_eq!((c.bar.is_on(Island::Disk, "desk"), c.bar.is_on(Island::Pill, "desk"), c.bar.is_on(Island::Disk, "tv")), (false, true, true));
+        // What hides there and how high the strip is follows from what is left.
+        c.bar.rest = c.bar.islands().map(|i| (i, Rest::Detail)).collect();
+        c.bar.rest.insert(Island::Disk, Rest::Full);
+        c.bar.on_screen("desk", |s| s.without.push(Island::Music));
+        let (all, desk, tv) = (&c.bar, c.bar.on("desk"), c.bar.on("tv"));
+        assert_eq!((all.strip(58.0), desk.strip(58.0), tv.strip(58.0)), (58.0, 0.0, 58.0));
+        assert!(!all.low() && desk.low() && all.has(Island::Music) && !desk.has(Island::Music) && tv.has(Island::Music));
+        assert_eq!((desk.has(Island::Disk), desk.rest_of(Island::Cpu), tv.hide), (false, Some(Rest::Detail), Hide::Always));
+        assert!(matches!(all.on("new"), Cow::Borrowed(_)));
+        c.bar.on_screen("tv", |s| s.hide = None);
+        assert!(!c.bar.screens.contains_key("tv"));
+        c.bar.reset_layout();
+        c.repair();
+        assert!(c.bar.screens.is_empty());
+        // One value of a newer version does not lose the others.
+        assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nhide = 'later'").bar.edge == Edge::Top);
     }
     #[test]
     fn the_tray_starts_next_to_the_clock() {

@@ -34,21 +34,21 @@ pub fn joint(st: &State, i: Island) -> Joint {
     }
 }
 /// How far an island is from the edge.
-fn off(st: &State, i: Island, s: Stand) -> f32 {
+fn off(st: &State, ctx: Ctx, i: Island, s: Stand) -> f32 {
     // All of them have their middle on one line.
     let line = |h: f32| MARGIN + (bar::PILL_H - h) / 2.0;
     match s {
         _ if st.cfg.bar.joins(i, s) => 0.0,
         Stand::Detail | Stand::Afloat => NEAR,
         // With nobody beside it there is no such line.
-        Stand::Summary if i == Island::Music || st.cfg.bar.low() => LOW,
+        Stand::Summary if i == Island::Music || st.islands_on(ctx.monitor).all(|i| st.cfg.bar.hides(i)) => LOW,
         Stand::Summary => line(BRIEF),
         Stand::Out | Stand::Away => line(if i == Island::Pill { bar::PILL_H } else { bar::H }),
     }
 }
 /// Where an island goes that begins at `x` and is so large. Whatever it is, it grows away from the edge.
 pub fn stands_at(st: &State, ctx: Ctx, i: Island, s: Stand, x: f32, (w, h): (f32, f32)) -> Rect {
-    let off = off(st, i, s);
+    let off = off(st, ctx, i, s);
     rect(x, if st.cfg.bar.edge_of(i) == Edge::Bottom { ctx.h - off - h } else { off }, w, h)
 }
 /// How much there is between something and the edge it belongs to; nothing if it hangs there.
@@ -120,7 +120,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 /// The same, with each island as it stands.
 pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, stands: &Stands) -> Row {
     let bar = &st.cfg.bar;
-    let order: Vec<_> = bar.islands().collect();
+    let order: Vec<_> = st.islands_on(ctx.monitor).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
@@ -215,8 +215,8 @@ pub fn music_mark(st: &State, ctx: Ctx, how: Stand) -> Option<Rect> {
     (how == Stand::Detail && joint(st, Island::Music) == Joint::Small).then(|| music(st, ctx, how, bar::LINE))
 }
 /// The edge something at the height `y` hangs on; whatever opens there opens away from it.
-pub fn edge_at(st: &State, y: f32) -> Edge {
-    if st.music_shown() && y < STRIP {
+pub fn edge_at(st: &State, monitor: isize, y: f32) -> Edge {
+    if st.music_on(monitor) && y < STRIP {
         st.cfg.bar.edge_of(Island::Music)
     } else {
         st.cfg.bar.edge
@@ -302,20 +302,20 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
     let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = match edge_at(st, from.y) {
+    let y = match edge_at(st, ctx.monitor, from.y) {
         Edge::Bottom => from.y.min(bottom + 3.0) - gap - s.1,
-        Edge::Top if st.music_shown() => from.bottom() + gap,
+        Edge::Top if st.music_on(ctx.monitor) => from.bottom() + gap,
         Edge::Top => from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap,
     };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
-    let edge = edge_at(st, y);
+    let edge = edge_at(st, ctx.monitor, y);
     if if edge == Edge::Bottom { y > ctx.h - STRIP } else { y < STRIP } {
         let line = match edge {
             Edge::Bottom => ctx.h - STRIP,
-            Edge::Top if st.music_shown() && st.cfg.bar.black(Island::Music) => bar::H,
+            Edge::Top if st.music_on(ctx.monitor) && st.cfg.bar.black(Island::Music) => bar::H,
             Edge::Top => STRIP,
         };
         return above(st, ctx, rect(x, line, 0.0, 0.0), s, 4.0);

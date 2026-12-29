@@ -446,7 +446,7 @@ impl Overlay {
 
     /// How high the strip is that is kept free of windows, in pixels. What is only a curve needs none.
     fn strip_height(&self, st: &State) -> i32 {
-        (st.cfg.bar.strip(layout::STRIP) * self.scale).round() as i32
+        (st.bar_on(self.m.id).strip(layout::STRIP) * self.scale).round() as i32
     }
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
@@ -559,7 +559,10 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
-        let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        // On a screen where its island is left out, a panel floats.
+        let bar = st.bar_on(self.m.id);
+        let owner = |w: &What| grows_from(st, w).filter(|i| bar.has(*i));
+        let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let row = layout::standing(st, &sh, &mut self.ctx, grown.filter(|g| g.0 != Island::Music), &self.looks);
         let (mut places, mut marks) = (row.places, row.marks);
         // What lies beneath one is asked for the place it has now.
@@ -590,7 +593,7 @@ impl Overlay {
             pin(&self.desk, self.edge, self.m.h)?;
         }
         // The music has a place of its own.
-        if st.music_shown() {
+        if st.music_on(self.m.id) {
             let i = Island::Music;
             let (how, s) = grown.filter(|g| g.0 == i).map_or_else(|| (self.looks.of(st, i), views::size(st, &sh, self.ctx, &self.looks.what(st, i))), |g| (Stand::Out, g.1));
             places.push((i, layout::music(st, self.ctx, how, s)));
@@ -722,7 +725,7 @@ impl Overlay {
             }
         };
         let edge = foot(st.cfg.bar.edge);
-        let tip_foot = tip.as_ref().map_or(edge, |p| foot(layout::edge_at(st, p.from.y)));
+        let tip_foot = tip.as_ref().map_or(edge, |p| foot(layout::edge_at(st, self.m.id, p.from.y)));
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, tip_foot)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
@@ -939,7 +942,7 @@ impl Overlay {
     fn mask(&mut self, st: &State) {
         let k = self.scale;
         let mut v: Vec<(Option<Island>, Patch)> = vec![];
-        if self.side != Side::Here && !self.kept_off && st.cfg.bar.leaves() {
+        if self.side != Side::Here && !self.kept_off && st.bar_on(self.m.id).leaves() {
             // A thread at the edge brings the bar back.
             let strip = self.strip();
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
@@ -1162,16 +1165,16 @@ impl Overlay {
         self.looks.now.extend(self.stands.iter().filter(|s| *s.1 != Stand::Away));
         self.looks.rest = rest;
         if was != side && side.shows(Island::Pill) {
-            let alone = side == Side::Pill && alone(&st.cfg.bar, &self.stands);
+            let alone = side == Side::Pill && alone(&st.bar_on(self.m.id), &self.stands);
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
         // Without music there is no island to send away: `refresh` takes it apart.
-        let stays = |i: Island| i != Island::Music || st.music_shown();
+        let stays = |i: Island| i != Island::Music || st.music_on(self.m.id);
         let time = self.carry(st, motion, from, |i| Some(self.shows(i)).filter(|on| stays(i) && *on != before.get(&i).is_some_and(|s| *s != Stand::Away)));
         if !self.out() {
             // An island that is taken apart needs its time as well.
-            let time = if st.music_shown() { time } else { time.max(motion.popover()) };
+            let time = if st.music_on(self.m.id) { time } else { time.max(motion.popover()) };
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {

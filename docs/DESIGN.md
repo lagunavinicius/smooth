@@ -47,6 +47,12 @@ at their edges. If there is no picture of a window, the icon of its app stands t
 while the preview is open. Of a minimised window that was never open Windows makes one up, an icon on a grey ground. That counts as none.
 From one app to the next they fade, in the compositor like everything else: no timer runs for it.
 
+What differs between screens is in `bar.screens`, by the path of the device (`util::monitor_names`), because the names and numbers of Windows
+change with a restart. Only the difference is kept, so whatever is set for all of them still reaches every screen. A screen
+on its own follows the settings for all, and when none of those connected should have a bar, the main one has it.
+Whoever asks how the bar of a screen is, asks `State::bar_on`: that is the bar without the islands left out there, so how high the strip is, whether
+summaries lie low and whom a window can push aside follow from it. How an island hides is the same on all screens.
+
 ## Glass
 
 A `Glass` is a backdrop, a tint, a rim, a shadow and content. All of them are tied by expressions to **five numbers in one property

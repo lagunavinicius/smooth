@@ -207,7 +207,7 @@ impl List<'_, '_, '_> {
     }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
-        let w = (widest + 52.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
+        let w = (widest + 68.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
         self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);
@@ -408,22 +408,63 @@ fn look(l: &mut List) {
     }
 }
 
-fn bar(l: &mut List) {
+/// The choice of the screen that the rest of the page is about, if it is one alone. What is looked for is found among the
+/// settings for all of them.
+fn only(l: &mut List) -> Option<String> {
     let st = l.ui.st;
-    let cfg = &st.cfg;
-    l.section(tr("Position"));
-    l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-    l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
-    l.pick(
-        tr("Hide by itself"),
-        tr("Touch the screen edge to bring it back"),
-        picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-    );
-    match cfg.bar.hide {
-        Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+    if st.choice().is_empty() {
+        return None;
+    }
+    let widest = st.choice().iter().map(|d| d.name.as_str()).chain([tr("All screens")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Settings for"), "", st.only().map_or(tr("All screens"), |d| &d.name), widest, Menu::Screens);
+    st.only().filter(|_| l.find.is_none()).map(|d| d.key.clone())
+}
+/// Whether that screen has a bar. Returns what it is now.
+fn has_bar(l: &mut List, key: &str) -> bool {
+    let st = l.ui.st;
+    let all: Vec<String> = st.displays.iter().map(|d| d.key.clone()).collect();
+    let bars = st.cfg.bar.bars(&all.iter().map(|k| k.as_str()).collect::<Vec<_>>());
+    let on = bars.iter().any(|n| all[*n] == key);
+    let screen = key.to_owned();
+    let toggle = Act::Set(Rc::new(move |c| c.bar.toggle_screen(&screen, &all.iter().map(|k| k.as_str()).collect::<Vec<_>>())));
+    l.switch(tr("Bar on this screen"), if on && bars.len() == 1 { tr("One screen always keeps its bar") } else { "" }, on, toggle);
+    on
+}
+fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
+    let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
+    l.pick(tr("Hide by itself"), tr("Touch the screen edge to bring it back"), &items.map(|(name, h)| (name, now == h, set(h))));
+}
+fn hiding_note(l: &mut List, now: Hide) {
+    match now {
+        Hide::Never => {}
         Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
         Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
     }
+}
+
+fn bar(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    if let Some(key) = only(l) {
+        if has_bar(l, &key) {
+            let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
+            // What is like on the other screens goes on following them.
+            hiding(l, now, |h| {
+                let key = key.clone();
+                Rc::new(move |c: &mut Config| c.bar.on_screen(&key, |s| s.hide = (h != all).then_some(h)))
+            });
+            hiding_note(l, now);
+        }
+        return;
+    }
+    l.section(tr("Position"));
+    l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+    l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+    hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
+    if cfg.bar.hide == Hide::Never {
+        l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+    }
+    hiding_note(l, cfg.bar.hide);
     l.section(tr("Layout"));
     let layout = |to: Layout| -> Change { Rc::new(move |c: &mut Config| c.bar.arrange(to)) };
     let now = cfg.bar.layout();
@@ -441,7 +482,25 @@ fn bar(l: &mut List) {
 }
 
 fn islands(l: &mut List) {
-    let bar = &l.ui.st.cfg.bar;
+    let st = l.ui.st;
+    let bar = &st.cfg.bar;
+    if let Some(key) = only(l) {
+        if !has_bar(l, &key) {
+            return;
+        }
+        l.section(tr("On the bar of this screen"));
+        for i in bar.islands().chain(bar.music_apart().then_some(Island::Music)).filter(|i| *i != Island::Pill && (*i != Island::Tray || !bar.tray_pins.is_empty())) {
+            let (on, key) = (bar.is_on(i, &key), key.clone());
+            let act = Act::Set(Rc::new(move |c: &mut Config| {
+                c.bar.on_screen(&key, |s| {
+                    s.without.retain(|x| *x != i);
+                    s.without.extend(on.then_some(i));
+                })
+            }));
+            l.switch(island_name(i), "", on, act);
+        }
+        return;
+    }
     l.section(tr("On the bar"));
     if !bar.locked {
         l.note(tr("Drag islands along the bar to arrange them."));
