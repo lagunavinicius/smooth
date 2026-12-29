@@ -6,6 +6,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::UI::WindowsAndMessaging::IsIconic;
 use windows_numerics::Matrix3x2;
 
 type Shared = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PROPERTIES, *mut c_void, *mut *mut c_void, *mut isize) -> HRESULT;
@@ -54,6 +55,8 @@ pub struct Thumbs {
     shown: Vec<Pic>,
     /// The last list applied on the current tree, including windows DWM refused to register.
     wanted: Vec<(isize, Rect)>,
+    /// Those of which Windows has no picture. They are not asked for again before the next `clear`.
+    refused: Vec<isize>,
 }
 
 struct Pic {
@@ -86,13 +89,31 @@ fn after_commit(ok: bool, rebuilt: bool) -> Recovery {
     }
 }
 
+/// Of a window that was never open Windows makes up a picture: its icon on a grey ground, 250 by 100 pixels, whatever the size
+/// of the window. That was at 125 %, so only the shape counts, up to the size it would have at 300 %.
+fn made_up(minimized: bool, w: i32, h: i32) -> bool {
+    minimized && w * 2 == h * 5 && w <= 600
+}
+
+/// Ask for a picture, unless there was none before.
+fn ask<T>(refused: &mut Vec<isize>, source: isize, add: impl FnOnce() -> Option<T>) -> Option<T> {
+    if refused.contains(&source) {
+        return None;
+    }
+    let pic = add();
+    if pic.is_none() {
+        refused.push(source);
+    }
+    pic
+}
+
 fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -> bool {
     tree_valid && wanted == list
 }
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], refused: vec![] }
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -147,26 +168,33 @@ impl Thumbs {
     }
     fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool) {
         let mut old = std::mem::take(&mut self.shown);
+        let mut refused = std::mem::take(&mut self.refused);
         for (source, at) in list {
             // Starting over makes it blink, so one that has only moved is moved. Rounding to whole
             // pixels may have changed its size by one.
             let same = |p: &Pic| p.source == *source && (p.at.w - at.w).abs() < 1.5 && (p.at.h - at.h).abs() < 1.5;
             let pic = match old.iter().position(same) {
                 Some(i) => Some(old.remove(i).moved(*at)),
-                None => self.add(*source, *at, radius, rounded),
+                None => ask(&mut refused, *source, || self.add(*source, *at, radius, rounded)),
             };
             self.shown.extend(pic);
         }
+        self.refused = refused;
         for p in old {
             self.drop_pic(p);
         }
     }
-    /// Whether any of these windows is on show.
+    /// The windows on the list for which there is no picture.
+    pub fn refused(&self) -> &[isize] {
+        &self.refused
+    }
+    /// Whether any of these windows is on show, or would be if there were a picture of it.
     pub fn any(&self, list: &[(isize, Rect)]) -> bool {
-        self.shown.iter().any(|p| list.iter().any(|l| l.0 == p.source))
+        self.shown.iter().map(|p| p.source).chain(self.refused.iter().copied()).any(|w| list.iter().any(|l| l.0 == w))
     }
     pub fn clear(&mut self) {
         self.wanted.clear();
+        self.refused.clear();
         if self.shown.is_empty() {
             if !self.healthy() {
                 self.tree = None;
@@ -196,7 +224,7 @@ impl Thumbs {
         unsafe {
             let plain = DwmRegisterThumbnail(win, source).ok()?;
             let size = DwmQueryThumbnailSourceSize(plain).unwrap_or_default();
-            if size.cx <= 0 || size.cy <= 0 {
+            if size.cx <= 0 || size.cy <= 0 || made_up(IsIconic(source).as_bool(), size.cx, size.cy) {
                 let _ = DwmUnregisterThumbnail(plain);
                 return None;
             }
@@ -298,6 +326,39 @@ mod tests {
         assert_eq!(after_commit(true, true), Recovery::Done);
         assert_eq!(after_commit(false, false), Recovery::Rebuild);
         assert_eq!(after_commit(false, true), Recovery::Plain);
+    }
+
+    #[test]
+    fn a_window_without_a_picture_is_asked_once() {
+        let (mut refused, mut asked) = (vec![], 0);
+        for _ in 0..50 {
+            // Its preview is dragged along, so the list changes with every step.
+            assert_eq!(
+                ask(&mut refused, 7, || {
+                    asked += 1;
+                    None::<()>
+                }),
+                None
+            );
+        }
+        assert_eq!((asked, &refused[..]), (1, &[7][..]));
+        assert_eq!(ask(&mut refused, 8, || Some(1)), Some(1));
+        assert_eq!(refused, [7]);
+
+        // No such window. The next time something is shown it may be another one.
+        let mut t = Thumbs::new(0);
+        t.show(&[(7, rect(0.0, 0.0, 100.0, 60.0))], 9.0);
+        assert_eq!(t.refused(), [7]);
+        assert!(t.any(&[(7, rect(0.0, 0.0, 50.0, 30.0))]), "in another place it is still the same one");
+        t.clear();
+        assert_eq!(t.refused(), [0; 0]);
+    }
+
+    #[test]
+    fn a_picture_that_windows_made_up_is_none() {
+        assert!(made_up(true, 250, 100) && made_up(true, 200, 80) && made_up(true, 500, 200));
+        assert!(!made_up(false, 250, 100), "a window that is open looks like that");
+        assert!(!made_up(true, 1920, 1080) && !made_up(true, 784, 492) && !made_up(true, 2500, 1000));
     }
 
     #[test]

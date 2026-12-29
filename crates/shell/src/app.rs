@@ -468,6 +468,13 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
+        let refused = self.screens.iter().flat_map(|s| s.refused().iter().copied()).collect();
+        if self.st.refused != refused {
+            // Windows was asked after the places were painted, so those without a picture need another look at once.
+            self.st.refused = refused;
+            self.dirty |= topic::ICONS;
+            return Some(now);
+        }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 

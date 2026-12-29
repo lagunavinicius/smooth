@@ -5,6 +5,7 @@ use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
+use smooth_core::tasks::Likeness;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
@@ -509,21 +510,25 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     if shot.h <= 0.0 {
         return;
     }
-    ui.p.fill(shot, 9.0, ui.c.card);
-    if !w.minimized {
-        ui.out.thumbs.push((w.hwnd, shot));
-    } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
-        if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
-            if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
-                let side = (shot.h - 16.0).min(104.0);
-                let tint = music_color(ui.st, &ui.c);
-                ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
-                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
-                return;
-            }
+    let plays = |p: &Player| ui.st.track.as_ref().is_some_and(|t| p.app.eq_ignore_ascii_case(&t.app));
+    let cover = ui.st.cover.as_ref().filter(|_| shot.h > 24.0 && player.is_some_and(plays));
+    match (Likeness::of(w.minimized, ui.st.refused.contains(&w.hwnd), cover.is_some()), cover) {
+        (Likeness::Cover, Some(cover)) => {
+            let side = (shot.h - 16.0).min(104.0);
+            let tint = music_color(ui.st, &ui.c);
+            ui.p.fill(shot, 9.0, ui.c.card);
+            ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
+            ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+            return;
         }
-        ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
+        (Likeness::Icon, _) => {
+            ui.p.fill(shot, 9.0, ui.c.card);
+            ui.picture(&IconRef::App(ui.st.owner.get(&w.hwnd).cloned().unwrap_or_default()), shot.center(40.0, 40.0));
+        }
+        _ => {}
     }
+    // With an icon as well: the list may not depend on the answer, or Windows would be asked again.
+    ui.out.thumbs.push((w.hwnd, shot));
 }
 
 pub fn body(ui: &mut Ui, w: &What) {
@@ -636,6 +641,37 @@ mod tests {
         assert!(preview_player(&st, "Player").is_none());
         st.players[0].can_next = true;
         assert!(preview_player(&st, "Player").is_some());
+    }
+
+    #[test]
+    fn only_a_player_out_of_sight_shows_its_song_instead_of_itself() {
+        use windows::Win32::System::WinRT::*;
+        // The compositor wants one on its thread.
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let asked = |st: &State| {
+            let mut out = vec![];
+            gfx.offscreen(256, 240, 1.0, |p| {
+                let mut ui = Ui::new(p, st, Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 });
+                app_windows(&mut ui, "Player");
+                out = ui.out.thumbs.iter().map(|t| t.0).collect::<Vec<_>>();
+            })
+            .unwrap();
+            out
+        };
+        let mut st = example();
+        assert_eq!(asked(&st), [1]);
+        st.refused.insert(1);
+        assert_eq!(asked(&st), [1], "the list must not depend on the answer");
+        st.wins[0].minimized = true;
+        assert_eq!(asked(&st), [1], "Windows may have kept its last picture");
+        let cover = smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![0, 0, 0, 255] };
+        st.cover = Some((std::sync::Arc::new(cover.clone()), smooth_compose::Bitmap::new(1, 1, cover.bgra), None));
+        st.track = Some(smooth_platform::media::Track { app: "Player.exe".into(), ..crate::state::tests::song(true) });
+        assert_eq!(asked(&st), [0; 0]);
+        st.wins[0].minimized = false;
+        assert_eq!(asked(&st), [1]);
     }
 
     #[test]

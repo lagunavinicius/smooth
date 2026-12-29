@@ -668,6 +668,10 @@ impl Overlay {
             self.thumbs_at = Some(Instant::now());
         }
     }
+    /// The windows on show here of which Windows has no picture.
+    pub fn refused(&self) -> &[isize] {
+        self.thumbs.refused()
+    }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
         for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten()) {

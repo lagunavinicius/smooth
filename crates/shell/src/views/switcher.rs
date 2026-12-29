@@ -3,6 +3,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
+use smooth_core::tasks::Likeness;
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
@@ -74,11 +75,11 @@ pub fn draw(ui: &mut Ui) {
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
-        ui.p.fill(shot, 11.0, c.card);
-        if win.minimized {
-            // The window manager keeps the last picture of it, which covers this. One that was never open has none.
+        if Likeness::of(win.minimized, st.refused.contains(hwnd), false) == Likeness::Icon {
+            ui.p.fill(shot, 9.0, c.card);
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
         }
+        // All of them: the list may not depend on the answer, or Windows would be asked again.
         ui.out.thumbs.push((*hwnd, shot));
     }
 }
@@ -100,17 +101,28 @@ mod tests {
         }
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let (w, h) = size(&st, ctx);
-        let mut shown = vec![];
         let gfx = smooth_compose::Gfx::new().unwrap();
-        gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
-            p.inner(rect(0.0, 0.0, w, h), |p| {
-                let mut ui = Ui::new(p, &st, ctx);
-                draw(&mut ui);
-                shown = ui.out.thumbs.iter().map(|t| t.0).collect();
-            })
-        })
-        .unwrap();
-        assert_eq!(shown, [1, 2]);
+        let look = |st: &State| {
+            let mut shown = vec![];
+            let px = gfx
+                .offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+                    p.inner(rect(0.0, 0.0, w, h), |p| {
+                        let mut ui = Ui::new(p, st, ctx);
+                        draw(&mut ui);
+                        shown = ui.out.thumbs.clone();
+                    })
+                })
+                .unwrap();
+            // Whether anything is painted in the middle of each place.
+            let painted: Vec<bool> = shown.iter().map(|(_, r)| px[(r.cy() as usize * w.ceil() as usize + r.cx() as usize) * 4 + 3] > 0).collect();
+            (shown, painted)
+        };
+        let (shown, painted) = look(&st);
+        assert_eq!(shown.iter().map(|t| t.0).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(painted, [false, false], "it would show at the edges of the picture");
+        // Windows is asked for the same ones when it had none, or it would be asked again and again.
+        st.refused.insert(2);
+        assert_eq!(look(&st), (shown, vec![false, true]));
     }
 
     #[test]
