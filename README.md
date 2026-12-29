@@ -150,7 +150,7 @@ select the count to see the rest in quick settings. If a click on an app that on
 in a small panel at the bar instead.
 
 If a message shows twice, as a banner of Windows and in the pill, choose one of them under *Settings → Notifications*. To keep the pill,
-switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Off*. If you turn off the banners of an app in Windows itself,
+switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Never*. If you turn off the banners of an app in Windows itself,
 leave its notifications in the notification center on: Smooth reads them there.
 
 A right click on a message, in the pill or in the home panel, keeps its app quiet from then on. If it only said that a window or an icon flashes, that
