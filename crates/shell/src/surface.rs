@@ -772,6 +772,8 @@ impl Page {
     fn sprites(&mut self, cx: &Cx) -> Result<()> {
         let k = cx.scale;
         let kids = self.above.Children()?;
+        let edge = cx.st.cfg.bar.edge;
+        let (long, deep) = edge.turn((self.size.w, self.size.h));
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
@@ -784,7 +786,7 @@ impl Page {
             match &s.draw {
                 Drawn::Dot(col) => {
                     if live.dot.is_none() {
-                        let f = Frame::new(cx.gfx, (self.size.w * 4.0, self.size.h * 2.0), 0.0, *col)?;
+                        let f = Frame::new(cx.gfx, edge.turn((long * 4.0, deep * 2.0)), 0.0, *col)?;
                         kids.InsertAtBottom(&f.visual)?;
                         live.dot = Some(f);
                     }
@@ -816,13 +818,14 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw.turns() { r.h / 2.0 } else { self.ground(cx, r.h) };
-                        l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
+                        let ground = if s.draw.turns() { (0.5, 0.5) } else { edge.anchor() };
+                        l.visual.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
+                        let ground = edge.anchor();
+                        holder.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, REACH * k, cx.st.cfg.bar.grows())?;
+                            cx.lens.attach(&holder.cast()?, REACH * k, cx.st.cfg.bar.grows(), edge.upright())?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -863,30 +866,23 @@ impl Page {
         }
         Ok(())
     }
-    /// Hold a sprite under the pointer, in front of the others.
-    pub fn carry(&mut self, key: &str, x: f32, k: f32) -> Result<()> {
+    /// Hold a sprite under the pointer, in front of the others. `at`: where along the bar its middle is.
+    pub fn carry(&mut self, edge: Edge, key: &str, at: f32, k: f32) -> Result<()> {
         if self.held.as_deref() != Some(key) {
             self.held = Some(key.into());
             self.raise_held()?;
         }
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
-            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+            let r = edge.slide(s.r, at - edge.turn((s.r.w, s.r.h)).0 / 2.0);
+            glide(&l.0, (r.x * k).round(), (r.y * k).round(), None)?;
         }
         Ok(())
     }
 
-    /// The side of a picture that is towards the edge of the screen.
-    fn ground(&self, cx: &Cx, h: f32) -> f32 {
-        if cx.st.cfg.bar.edge == Edge::Bottom {
-            h
-        } else {
-            0.0
-        }
-    }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
         let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
-        let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
+        let up = |by: f32| cx.st.cfg.bar.edge.inward(by * cx.scale);
         let v: Visual = l.visual.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
@@ -894,19 +890,21 @@ impl Page {
             Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             // A smaller hop takes less time.
-            Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
-            Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
+            Poke::Hop(high) => play::hop(&v, up(high), cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
+            Poke::Dip => play::dip(&v, up(-7.0), cx.motion.bounce()),
         }
     }
-    /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
-    pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
-        let down = if cx.st.cfg.bar.edge == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
+    /// The pictures come out one after another, starting at the pointer. `at` is where along the page that is.
+    pub fn emerge(&self, cx: &Cx, at: f32, after: Duration) -> Result<()> {
+        let edge = cx.st.cfg.bar.edge;
+        let (x, y) = edge.inward(-30.0 * cx.scale);
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
             let Some((_, p)) = &l.pic else { continue };
-            let far = (l.sprite.r.cx() - x).abs();
+            let far = (edge.turn(l.sprite.r.center_point()).0 - at).abs();
             let after = after + cx.motion.wave(far * 2.2);
             let on = cx.motion.emerge((1.0 - far / 400.0).max(0.0));
-            go(&p.visual, h!("Offset.Y"), on.map(|_| down), 0.0, on, after)?;
+            let (offset, from) = if edge.upright() { (h!("Offset.X"), x) } else { (h!("Offset.Y"), y) };
+            go(&p.visual, offset, on.map(|_| from), 0.0, on, after)?;
             scale(&p.visual, on.map(|_| 0.3), 1.0, on, after)?;
         }
         Ok(())
@@ -1239,7 +1237,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, (r.w, r.h)) * cx.scale }
     }
     /// Find the icon on the current page, including its scroll offset and monitor scale.
     pub fn folder_icon(&self, id: u32, scale: f32) -> Option<Shape> {

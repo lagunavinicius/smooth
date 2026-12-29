@@ -705,6 +705,7 @@ pub fn day(ui: &mut Ui) {
 mod tests {
     use super::*;
     use crate::ui::tests::{screen, state, Easel};
+    use smooth_core::config::Edge;
     use smooth_platform::notify::Note;
 
     fn notes(n: u32) -> Vec<Note> {
@@ -797,8 +798,8 @@ mod tests {
         st.track = Some(smooth_platform::media::Track { duration: 60.0, ..crate::state::tests::song(false) });
         // 1080 lines at 100, 125, 150, 175 and 200 %, and a small laptop.
         for h in [1080.0, 864.0, 768.0, 720.0, 617.0, 540.0] {
-            for (month, floating) in [(false, false), (true, false), (false, true), (true, true)] {
-                (st.month, st.cfg.bar.floating_panels) = (month, floating);
+            for (month, floating, edge) in [false, true].into_iter().flat_map(|m| [(m, false, Edge::Bottom), (m, true, Edge::Bottom), (m, false, Edge::Left)]) {
+                (st.month, st.cfg.bar.floating_panels, st.cfg.bar.edge) = (month, floating, edge);
                 let ctx = screen(h);
                 assert!(month || !crowded_out(&st, ctx), "only the month takes the place of the list");
                 if !month && h < 730.0 {

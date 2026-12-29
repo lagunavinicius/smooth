@@ -91,14 +91,14 @@ pub fn glyph(i: Island) -> char {
 }
 
 /// What can be chosen for an island while nobody needs it, in words.
-pub fn rests(i: Island) -> Vec<(Option<Rest>, &'static str)> {
+pub fn rests(bar: &Bar, i: Island) -> Vec<(Option<Rest>, &'static str)> {
     // The music has never had to do with the bar.
     let unset = if i == Island::Music { tr("A line over windows") } else { tr("As the bar does") };
     let mut v = vec![(None, unset), (Some(Rest::Full), tr("Always visible"))];
-    if has_summary(i) {
-        v.push((Some(Rest::Summary), tr("Summary")));
+    if bar.can_shrink(i) {
+        v.extend(has_summary(i).then(|| (Some(Rest::Summary), tr("Summary"))));
+        v.push((Some(Rest::Detail), tr("Only a detail")));
     }
-    v.push((Some(Rest::Detail), tr("Only a detail")));
     v
 }
 
@@ -107,7 +107,7 @@ pub fn state(bar: &Bar, i: Island) -> &'static str {
     match i {
         _ if !bar.has(i) => tr("Off"),
         Island::Tray if !bar.has_tray() => tr("No icon is pinned"),
-        _ => rests(i).into_iter().find(|r| r.0 == bar.rest_of(i)).map_or("", |r| r.1),
+        _ => rests(bar, i).into_iter().find(|r| r.0 == bar.rest_of(i)).map_or("", |r| r.1),
     }
 }
 
@@ -274,12 +274,13 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
     let bar = &st.cfg.bar;
     let mut v: Vec<Row> = there(bar, i).into_iter().collect();
     if let Some(now) = bar.zone(i) {
-        let items = [(tr("Left"), Zone::Left), (tr("Middle"), Zone::Middle), (tr("Right"), Zone::Right)];
+        let ends = if bar.edge.upright() { [tr("Top"), tr("Bottom")] } else { [tr("Left"), tr("Right")] };
+        let items = [(ends[0], Zone::Left), (tr("Middle"), Zone::Middle), (ends[1], Zone::Right)];
         let items = items.map(|(label, z)| (label.to_string(), now == z, set(move |c| c.bar.put(i, Some(z)))));
         v.push(Row::Pick { part: Part::Place, sub: String::new(), items: items.into() });
     }
     if bar.has(i) {
-        let items = rests(i).into_iter().map(|(how, label)| {
+        let items = rests(bar, i).into_iter().map(|(how, label)| {
             let act = set(move |c| {
                 match how {
                     Some(how) => c.bar.rest.insert(i, how),
@@ -289,7 +290,11 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             (label.to_string(), bar.rest_of(i) == how, act)
         });
         v.push(Row::Pick { part: Part::Rest, sub: String::new(), items: items.collect() });
-        v.push(Row::Note(tr("Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail.")));
+        v.push(Row::Note(if bar.can_shrink(i) {
+            tr("Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail.")
+        } else {
+            tr("At the side of the screen an island is always whole. Summaries and details need the bar at the bottom or the top.")
+        }));
     }
     match i {
         Island::Status => {
@@ -383,7 +388,8 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         }
         Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
     }
-    if i.meter() && bar.has(i) {
+    // An upright bar only has room for the compact form.
+    if i.meter() && bar.has(i) && !bar.edge.upright() {
         let items = [(tr("Full"), Meters::Full), (tr("Compact"), Meters::Compact), (tr("Only the number"), Meters::Number)];
         let items = items.map(|(label, how)| (label.to_string(), bar.meters == how, set(move |c| c.bar.meters = how)));
         v.push(Row::Pick { part: Part::Meters, sub: tr("Memory, processor and the like").into(), items: items.into() });
@@ -399,7 +405,7 @@ fn apps(st: &State) -> Vec<Row> {
     let items = vec![several(tr("Next one"), Several::Next), several(tr("Show all"), Several::Show), several(tr("An icon each"), Several::Apart)];
     let mut v = vec![Row::Pick { part: Part::Several, sub: String::new(), items }];
     let apart = bar.several == Several::Apart;
-    if apart {
+    if apart && !bar.edge.upright() {
         v.push(one(Part::Several, tr("Titles next to the icons"), tr("While there is room for them"), bar.titles, |c| c.bar.titles ^= true));
     }
     let wheel = |label: &str, to| (label.to_string(), bar.wheel == to, set(move |c| c.bar.wheel = to));
@@ -580,13 +586,13 @@ pub mod tests {
     fn every_choice_of_a_rest_can_be_made_and_taken_back() {
         let mut st = cases().remove(0);
         for &i in Island::ALL {
-            let count = rests(i).len();
+            let count = rests(&st.cfg.bar, i).len();
             assert_eq!(count, if has_summary(i) { 4 } else { 3 }, "{i:?}");
             let items = |st: &State| rows(st, i).into_iter().find_map(|r| if let Row::Pick { part: Part::Rest, items, .. } = r { Some(items) } else { None }).unwrap();
             for n in (0..count).rev() {
                 let Act::Set(f) = &items(&st)[n].2 else { panic!("{i:?}") };
                 f(&mut st.cfg);
-                assert_eq!(st.cfg.bar.rest_of(i), rests(i)[n].0);
+                assert_eq!(st.cfg.bar.rest_of(i), rests(&st.cfg.bar, i)[n].0);
                 assert!(items(&st).iter().enumerate().all(|(k, x)| x.1 == (k == n)), "{i:?} {n}");
             }
         }

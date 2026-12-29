@@ -45,13 +45,13 @@ pub struct GlassStyle {
     /// None at all, if nobody wants one.
     shadow: Option<CompositionNineGridBrush>,
     shadow_reach: f32,
-    /// How far down it falls; less than nothing is up.
-    shadow_drop: f32,
+    /// How far it falls, and which way.
+    shadow_drop: (f32, f32),
 }
 
 impl GlassStyle {
-    /// `round`: 1 for a shadow of round corners, 0 for one of square ones.
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), up: bool) -> Result<GlassStyle> {
+    /// `round`: 1 for a shadow of round corners, 0 for one of square ones. `way`: where it falls, `(0, 1)` is down.
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), way: (f32, f32)) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());
         let make = || -> Result<CompositionNineGridBrush> {
             let inset = reach + corner;
@@ -67,11 +67,12 @@ impl GlassStyle {
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: if up { -drop } else { drop } })
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
     }
-    /// For what lies at the other edge of the screen.
-    pub fn mirrored(&self) -> GlassStyle {
-        GlassStyle { shadow_drop: -self.shadow_drop, ..self.clone() }
+    /// The same for what lies at another edge of the screen, `way` as for `new`.
+    pub fn falling(&self, way: (f32, f32)) -> GlassStyle {
+        let drop = self.shadow_drop.0.abs().max(self.shadow_drop.1.abs());
+        GlassStyle { shadow_drop: (way.0 * drop, way.1 * drop), ..self.clone() }
     }
 }
 
@@ -171,7 +172,7 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     bare: Cell<bool>,
-    lifted: Cell<f32>,
+    lifted: Cell<(f32, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Its outline, and the line along it.
     outline: CompositionRoundedRectangleGeometry,
@@ -207,7 +208,7 @@ impl Glass {
         let outline = expr(h!("Vector2(g.w, g.h + Abs(g.up) * g.r)"))?;
         let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
-        let radius = expr(&HSTRING::from(format!("Vector2(Min(g.r, g.h / 2) + {}, Min(g.r, g.h / 2))", notch::soft_expr())))?;
+        let radius = expr(&HSTRING::from(format!("Vector2(Min(g.r, Min(g.w, g.h) / 2) + {}, Min(g.r, Min(g.w, g.h) / 2))", notch::soft_expr())))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.StartAnimation(h!("Offset"), &pos2)?;
@@ -236,7 +237,7 @@ impl Glass {
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 0.5, 0), Max(Min(g.r, g.h / 2) - 0.5, 0))"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0), Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
@@ -268,7 +269,7 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             bare: Cell::new(false),
-            lifted: Cell::new(0.0),
+            lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             joined: Cell::new(0.0),
             unit: Cell::new(1.0),
@@ -355,8 +356,8 @@ impl Glass {
             Some(shadow) => self.shadow.SetBrush(shadow)?,
             None => self.shadow.SetBrush(None::<&CompositionBrush>)?,
         }
-        let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {}, 0)", r - s.shadow_drop)))?)?;
+        let (r, (dx, dy)) = (s.shadow_reach, s.shadow_drop);
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {}, g.py - g.h * g.ay - {}, 0)", r - dx, r - dy)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
         if let Some(m) = &*self.mark.borrow() {
             m.glass.style(s, p)?;
@@ -498,7 +499,7 @@ impl Glass {
         }
         self.trace(seam)?;
         // The shadow is that of all of it.
-        let (o, down) = (s.shadow_reach, s.shadow_drop);
+        let (o, down) = (s.shadow_reach, s.shadow_drop.1);
         self.shadow.StartAnimation(h!("Offset"), &expr(format!("Vector3(g.px - g.w * g.ax - {o} - {o} * {LEFT}, g.py - g.h * g.ay - {o} + {down}, 0)"))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {o} * (2 + {LEFT} + {RIGHT}), g.h + {o} * 2)"))?)?;
         // A mark lies on the ground, and what still belongs together throws none on each other.
@@ -626,13 +627,17 @@ impl Glass {
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy() - self.joined.get() * r.h / 2.0, Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
-    /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
-    pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
-        let dy = if self.joined.get() == 0.0 { dy } else { 0.0 };
-        if self.lifted.replace(dy) == dy {
-            return Ok(());
+    /// Rise towards the pointer by so many pixels; none to lie down again. What hangs on the edge would come off it.
+    pub fn lift(&self, by: (f32, f32), on: Option<Spring>) -> Result<()> {
+        let by = if self.joined.get() == 0.0 { by } else { (0.0, 0.0) };
+        let was = self.lifted.replace(by);
+        if was.0 != by.0 {
+            go(&self.root, h!("Offset.X"), None, by.0, on, Duration::ZERO)?;
         }
-        go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
+        if was.1 != by.1 {
+            go(&self.root, h!("Offset.Y"), None, by.1, on, Duration::ZERO)?;
+        }
+        Ok(())
     }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {

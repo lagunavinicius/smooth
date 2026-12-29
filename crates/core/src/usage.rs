@@ -1,5 +1,5 @@
 //! How much of an AI plan is used up, read from what the tools leave on this PC.
-use crate::config::{Ai, Number, Seat};
+use crate::config::{Ai, Number, Showing};
 use crate::date::{Date, DAY};
 use serde_json::Value;
 
@@ -110,7 +110,7 @@ impl Plan {
 
 /// Where each account is shown. Unless told otherwise, the first account of each of the first three
 /// services is on the bar.
-pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
+pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Showing> {
     let mut makers: Vec<&str> = vec![];
     plans
         .iter()
@@ -119,7 +119,7 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
             if first {
                 makers.push(&p.maker);
             }
-            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Seat::Bar } else { Seat::Panel })
+            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Showing::Bar } else { Showing::Panel })
         })
         .collect()
 }
@@ -631,9 +631,9 @@ mod tests {
         let p = |id: &str, maker: &str| Plan { id: id.into(), maker: maker.into(), ..Default::default() };
         let all = [p("a", "A"), p("a2", "A"), p("b", "B"), p("c", "C"), p("d", "D")];
         let mut cfg = Ai::default();
-        assert_eq!(seats(&cfg, &all), [Seat::Bar, Seat::Panel, Seat::Bar, Seat::Bar, Seat::Panel]);
-        cfg.accounts = [("a".to_string(), Seat::Hidden), ("a2".to_string(), Seat::Bar)].into();
-        assert_eq!(seats(&cfg, &all)[..2], [Seat::Hidden, Seat::Bar]);
+        assert_eq!(seats(&cfg, &all), [Showing::Bar, Showing::Panel, Showing::Bar, Showing::Bar, Showing::Panel]);
+        cfg.accounts = [("a".to_string(), Showing::Hidden), ("a2".to_string(), Showing::Bar)].into();
+        assert_eq!(seats(&cfg, &all)[..2], [Showing::Hidden, Showing::Bar]);
     }
     #[test]
     fn predicts() {

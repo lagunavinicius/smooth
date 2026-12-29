@@ -1,21 +1,24 @@
 //! Draws any view into a file, without touching the screen: `smooth --render home out.png`.
 //! Used to look at the interface while working on it, and for the pictures in the docs.
 use crate::layout::{self, Joint};
+use crate::overlay::{self, Panel};
 use crate::state::*;
 use crate::ui::*;
 use crate::views;
 use smooth_compose::notch::Outline;
+use smooth_compose::painter::Shared;
 use smooth_compose::{Bitmap, Gfx, Painter, Sides, Solid};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Finish, Island, Layout, MusicColor, Seat, Several, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Finish, Island, Layout, MusicColor, Several, Showing, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::layout::Seat;
 use smooth_core::lyrics::{Line, Song, Word};
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
@@ -33,8 +36,9 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [many] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
-/// With an accent the picture is used as it is, so that several views can be put back into one scene.
+/// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [many] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080] [open=home]`
+/// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
+/// be open beside the whole bar, or what its pill tells.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -111,16 +115,17 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        let open = val("open").and_then(|name| pick(&mut st, name)).and_then(|v| v.into_iter().next()).filter(|w| !matches!(w, What::Island(_)));
         // The pill is as wide as before somebody pointed at it.
         if let Some(k) = st.keys.take() {
             let ctx = Ctx { apps: 0, monitor: k.monitor, w: screen.0, h: screen.1 };
-            st.keys = Some(Keys { width: views::bar::size(&st, &gfx.shared, ctx, Island::Pill).0, ..k });
+            st.keys = Some(Keys { width: views::bar::pill_width(&st, &gfx.shared, ctx), ..k });
         }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, &resting(&st, name), screen, scale, scroll)?;
+            let (w, h, px) = paint(&gfx, &st, &list, open.as_ref(), &resting(&st, name), screen, scale, scroll)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -806,7 +811,7 @@ fn many(st: &mut State) {
         plan("Gemini", "Antigravity", vec![win("", 24.0, 9000, 0), win("", 78.0, 5 * 86400, 7)]),
         Plan { balance: Money::new(12.4, "USD"), ..plan("OpenRouter", "OpenRouter", vec![]) },
     ];
-    st.cfg.ai.accounts = st.accounts.iter().map(|p| (p.id.clone(), Seat::Bar)).collect();
+    st.cfg.ai.accounts = st.accounts.iter().map(|p| (p.id.clone(), Showing::Bar)).collect();
 }
 /// Nothing is going on.
 fn quiet(st: &mut State) {
@@ -1024,7 +1029,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, (r.w, r.h)), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -1252,11 +1257,32 @@ fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, j
         (Joint::Small, None) => seam(p, size, st, r, radius, 0.0, shared, scale, None),
     }
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
+/// Where that would be opened from: its island, or one of the apps.
+fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
+    let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
+    let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
+    if owner != Island::Apps {
+        return r;
+    }
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let s = edge.seat(screen, r);
+    let n = if *w == What::Start { 0.0 } else { 2.0 };
+    edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
+}
+#[allow(clippy::too_many_arguments)]
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, stands: &layout::Stands, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
+    let edge = st.cfg.bar.edge;
+    let (mut row, mut beside) = (layout::Row::default(), None);
     let (w, h) = match list.first() {
-        None => (screen.0, 130.0),
+        None => {
+            let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
+            row = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None, stands);
+            beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p), p.what));
+            let far = row.places.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
+            edge.turn((edge.turn(screen).0, far + 40.0))
+        }
         Some(x) if hangs(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, layout::music(st, ctx, how(st, x), s).bottom() + 40.0)
@@ -1274,27 +1300,39 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
         }
         match list.first() {
             None => {
-                let bottom = st.cfg.bar.edge == Edge::Bottom;
-                let row = layout::standing(st, sh, &mut ctx, None, stands);
-                let there = |r: Rect| if bottom { r.offset(0.0, h - ctx.h) } else { r };
-                let shared = layout::shared(&row.places);
                 let strip = st.cfg.bar.strip(layout::strip(st));
                 let whole = st.cfg.bar.backing == Backing::Always && strip > 0.0;
                 if whole {
-                    let r = rect(-4.0, if bottom { h - strip } else { -4.0 }, w + 8.0, strip + 4.0);
+                    let r = edge.place((w, h), Seat { at: -4.0, len: edge.turn((w, h)).0 + 8.0, off: -4.0, deep: strip + 4.0 });
                     p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
                     p.stroke(r, 0.0, 1.0, st.pal.rim.0);
                 }
-                for ((i, r), shared) in row.places.into_iter().zip(shared) {
-                    let (r, what) = (there(r), stands.what(st, i));
-                    if whole && matches!(what, What::Island(_) | What::Brief(_)) && r.h <= strip {
-                        let sink = layout::sink(&st.cfg.bar);
-                        view(p, st, ctx, &what, r.offset(0.0, if bottom { sink } else { -sink }), 0.0);
+                // The picture only shows the part of the screen at that edge.
+                let cut = match edge {
+                    Edge::Bottom => (0.0, h - ctx.h),
+                    Edge::Right => (w - ctx.w, 0.0),
+                    Edge::Top | Edge::Left => (0.0, 0.0),
+                };
+                let there = |r: Rect| r.offset(cut.0, cut.1);
+                let sunk = edge.inward(if whole { -layout::sink(&st.cfg.bar) } else { 0.0 });
+                for ((i, r), shared) in row.places.iter().zip(layout::shared(&row.places)) {
+                    let (mut r, what) = (there(*r), stands.what(st, *i));
+                    let flat = matches!(what, What::Island(_) | What::Brief(_)) && edge.turn((r.w, r.h)).1 <= strip;
+                    if whole && (flat || edge.upright()) {
+                        r = r.offset(sunk.0, sunk.1);
+                    }
+                    if whole && flat {
+                        view(p, st, ctx, &what, r, 0.0);
                         continue;
                     }
-                    let mark = row.marks.iter().find(|m| m.0 == i).map(|m| there(m.1));
-                    island(p, (pw, ph), st, r, views::radius(st, &what, r.h), layout::joint(st, i), bottom, shared, mark, scale);
+                    let mark = row.marks.iter().find(|m| m.0 == *i).map(|m| there(m.1));
+                    island(p, (pw, ph), st, r, views::radius(st, &what, (r.w, r.h)), layout::joint(st, *i), edge == Edge::Bottom, shared, mark, scale);
                     view(p, st, ctx, &what, r, 0.0);
+                }
+                if let Some((r, what)) = &beside {
+                    let r = there(*r);
+                    glass(p, st, r, views::radius(st, what, (r.w, r.h)));
+                    view(p, st, ctx, what, r, scroll);
                 }
             }
             Some(x) if hangs(x) => {
@@ -1302,18 +1340,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, scre
                 let (r, mark) = (layout::music(st, ctx, how(st, x), s), layout::music_mark(st, ctx, how(st, x)));
                 let there = |q: Rect| q.offset(40.0 - r.x, 0.0);
                 let (r, mark) = (there(r), mark.map(there));
-                island(p, (pw, ph), st, r, views::radius(st, x, r.h), layout::joint(st, Island::Music), false, [false; 2], mark, scale);
+                island(p, (pw, ph), st, r, views::radius(st, x, (r.w, r.h)), layout::joint(st, Island::Music), false, [false; 2], mark, scale);
                 view(p, st, ctx, x, r, scroll);
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(st, x, r.h));
+                glass(p, st, r, views::radius(st, x, (r.w, r.h)));
                 view(p, st, ctx, x, r, scroll);
                 if let Some(f) = st.start_folder().filter(|_| *x == What::Start) {
                     let sheet = What::StartFolder(f.id);
                     let (w, h) = views::start::folder_size(st, ctx);
                     let folder = r.center(w, h);
-                    let radius = views::radius(st, &sheet, h);
+                    let radius = views::radius(st, &sheet, (w, h));
                     p.fill(folder, radius, st.pal.tint.0.alpha(1.0));
                     glass(p, st, folder, radius);
                     view(p, st, ctx, &sheet, folder, scroll);

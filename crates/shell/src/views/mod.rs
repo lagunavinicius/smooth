@@ -207,7 +207,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
                         String::new()
                     }
                 }
-            },
+            } + if st.pill_lies(monitor) { " lies" } else { "" },
         ),
         What::Island(I::Music) => (format!("{w:?}{}", st.track.as_ref().map_or("", |t| t.title.as_str())), String::new()),
         What::Brief(i) => (format!("brief {}", key(st, &What::Island(*i), monitor).shell), String::new()),
@@ -281,10 +281,10 @@ pub fn palette(st: &State, w: &What) -> Palette {
     }
 }
 
-/// Corner radius of the glass.
-pub fn radius(st: &State, w: &What, h: f32) -> f32 {
-    let round = match w {
-        What::Island(_) | What::Brief(_) | What::Line(_) => (h / 2.0).min(24.0),
+/// Corner radius of glass of that size.
+pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
+    let round = match what {
+        What::Island(_) | What::Brief(_) | What::Line(_) => (w.min(h) / 2.0).min(24.0),
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,

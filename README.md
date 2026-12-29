@@ -19,8 +19,8 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 limits, GitHub activity, screen time, wallpaper. Drag islands and apps to reorder them, within the middle of the bar or to one of its
 ends, or put them all on one strip of glass from side to side. Icons grow under the pointer, windows show live previews
 that can be dragged to where the window should go, a program that wants you turns amber. It appears on every screen, at
-the bottom or at the top. It can hide by itself, always or only while a window reaches it: touch the edge of the screen
-and it comes out from under the pointer, spreading to both sides.
+the bottom, at the top or upright at one of the sides. It can hide by itself, always or only while a window reaches it:
+touch the edge of the screen and it comes out from under the pointer, spreading to both sides.
 
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*

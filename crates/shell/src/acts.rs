@@ -10,12 +10,13 @@ use smooth_core::agents::Maker;
 use smooth_core::config::{Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::layout::Seat;
 use smooth_core::removal::Remove;
 use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
-use smooth_core::{feeds, quickadd, Rect};
+use smooth_core::{feeds, quickadd, rect, Rect};
 use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
@@ -108,7 +109,7 @@ impl App {
         match a {
             Act::None | Act::Slide(_) | Act::Offer(_) => {}
             Act::Open(What::Menu(m)) => {
-                let mut x = at.x;
+                let mut point = (at.x, at.y);
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if let Slot::Bar(i) = at.slot {
                     if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i)) {
@@ -118,11 +119,11 @@ impl App {
                         self.close(false);
                         self.before = before;
                         if let Some((was, is)) = was.zip(self.screen(at.monitor).and_then(|s| s.resting_island(&self.st, i))) {
-                            x = crate::layout::follow_island(x, was, is);
+                            point = crate::layout::follow_island(self.st.cfg.bar.edge, point, was, is);
                         }
                     }
                 }
-                self.open_menu(What::Menu(m), at.monitor, x, at.y)
+                self.open_menu(What::Menu(m), at.monitor, point.0, point.1)
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -425,7 +426,7 @@ impl App {
                 match note {
                     _ if home => self.open(What::Home, Some(at.monitor), None),
                     Some(notify::Note { click: Some(Click::Open(l)), .. }) => self.act(Act::Url(l), at),
-                    Some(notify::Note { click: Some(Click::Tell(words)), aumid, app, .. }) if !aumid.is_empty() => self.clicked(aumid, &app, words),
+                    Some(notify::Note { click: Some(Click::Tell(words)), aumid, app, .. }) if !aumid.is_empty() => self.hand_over(aumid, &app, words),
                     Some(n) if n.tray.as_ref().is_some_and(tray::balloon_clicked) => {
                         // Not every program listens. Then its window has to do.
                         let front = wins::foreground();
@@ -802,7 +803,7 @@ impl App {
         }
     }
     /// A click on a notification whose program finds the right place by itself, and comes to the front there.
-    fn clicked(&mut self, aumid: String, app: &str, words: String) {
+    fn hand_over(&mut self, aumid: String, app: &str, words: String) {
         let id = self.st.sender_of(&aumid, app);
         let front = wins::foreground();
         self.expect();
@@ -897,7 +898,14 @@ impl App {
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
-            let (x, y, place) = screen.on_desktop((at.x, at.y), at.from);
+            let mut point = (at.x, at.y);
+            if screen.edge.upright() && matches!(at.slot, Slot::Bar(_)) {
+                // Programs open their menus at that point, above or below it. This way it is beside the bar.
+                let s = Seat { off: crate::layout::strip(&self.st), ..screen.seat(rect(at.x, at.y, 0.0, 0.0)) };
+                let r = screen.edge.place((screen.ctx.w, screen.ctx.h), s);
+                point = (r.x, r.y);
+            }
+            let (x, y, place) = screen.on_desktop(point, at.from);
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || self.shown.panel.is_none() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));

@@ -21,7 +21,7 @@ const TITLE: f32 = 140.0;
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = high(st, i);
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, down: false };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -30,7 +30,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c) = (ui.st, ui.ctx, ui.c);
     whole_button(ui, i);
     let sh = ui.p.shared();
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: high(st, i) }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: high(st, i), down: false }, st, ctx, i);
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {

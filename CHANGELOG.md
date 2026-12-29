@@ -162,6 +162,11 @@ Not released yet. This is what is in so far; more is on its way.
 - With many accounts, the panel can put those of one service together in short lines (off by default).
 - The pill can tell when a session of GitHub Copilot or OpenCode is done or has a question, and a click opens it. OpenChamber is included
   (Settings → Notifications, off by default).
+- The bar can stand upright at the left or the right edge of the screen: Settings → Bar → Place on the screen. The islands stand below each
+  other there, at the top, in the middle or at the bottom, and no text is turned.
+- On an upright bar the pill is short. When it has something to tell, it lies down over the windows for a moment and moves nothing. Point at
+  music, a timer, the next event or an agent to read all of it.
+- Panels, menus and the previews of windows open beside an upright bar and come out of the island they belong to.
 
 ### Better
 

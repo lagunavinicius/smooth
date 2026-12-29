@@ -20,7 +20,10 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(
+    /// Where on the screen the bar is. At the left and the right it stands upright.
+    Edge { Bottom, Top, Left, Right }
+);
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -97,7 +100,7 @@ choice!(
 );
 choice!(
     /// Where an AI account is shown.
-    Seat { Bar, Panel, Hidden }
+    Showing { Bar, Panel, Hidden }
 );
 choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
@@ -784,7 +787,7 @@ impl Bar {
     /// Does the music hang by itself at the top? With the bar at that edge the pill is there already
     /// and keeps the music.
     pub fn music_apart(&self) -> bool {
-        self.music_top && self.edge == Edge::Bottom
+        self.music_top && self.edge != Edge::Top
     }
     /// Is anybody asked for the words of a song? Only the player at the top has room for them.
     pub fn lyrics_wanted(&self) -> bool {
@@ -798,9 +801,14 @@ impl Bar {
             self.edge
         }
     }
-    /// What is chosen for an island. `None`: it does as the bar does.
+    /// What is chosen for an island. `None`: it does as the bar does. An upright bar has neither summaries nor details: what
+    /// was chosen for them counts again when it lies.
     pub fn rest_of(&self, i: Island) -> Option<Rest> {
-        Rest::of(&self.rest, i)
+        Rest::of(&self.rest, i).filter(|r| *r == Rest::Full || self.can_shrink(i))
+    }
+    /// Is the edge it hangs on one where it can be something small?
+    pub fn can_shrink(&self, i: Island) -> bool {
+        !self.edge_of(i).upright()
     }
     /// Does an island shrink to something at the edge of the screen while nobody needs it?
     pub fn hides(&self, i: Island) -> bool {
@@ -925,6 +933,11 @@ impl Bar {
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
 
+    /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
+    /// are so high that hardly an island would keep its place.
+    pub fn panels_float(&self) -> bool {
+        self.floating_panels || self.edge.upright()
+    }
     /// How far an icon really grows: big ones have less room before they lie on their neighbours.
     pub fn grows(&self) -> f32 {
         self.growth.min(47.0 / self.icon_size)
@@ -1162,7 +1175,7 @@ pub struct Ai {
     pub grouped: bool,
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
-    pub accounts: BTreeMap<String, Seat>,
+    pub accounts: BTreeMap<String, Showing>,
 }
 
 impl General {
@@ -1827,6 +1840,10 @@ mod tests {
         // With the bar up there as well it stays in the pill.
         c.bar.edge = Edge::Top;
         assert!(!c.bar.music_apart());
+        for side in [Edge::Left, Edge::Right] {
+            c.bar.edge = side;
+            assert!(c.bar.music_apart() && c.bar.edge_of(Island::Music) == Edge::Top);
+        }
         c.bar.edge = Edge::Bottom;
         c.bar.music_top = false;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
@@ -1860,6 +1877,14 @@ mod tests {
         assert_eq!(c.bar.strip(58.0), 36.0);
         assert!(c.bar.gives_way(false));
         c.bar.rest.insert(Island::Status, Rest::Detail);
+        // At the side of the screen they are whole, and what was chosen is kept.
+        let kept = c.bar.rest.clone();
+        for side in [Edge::Left, Edge::Right] {
+            let side = Bar { edge: side, ..c.bar.clone() };
+            assert!(side.islands().all(|i| side.rest_of(i).is_none()) && !side.gives_way(false) && side.strip(58.0) == 58.0);
+            assert_eq!((side.rest_of(Island::Music), &side.rest), (Some(Rest::Full), &kept));
+            assert!(Bar { rest: BTreeMap::from([(Island::Music, Rest::Detail)]), ..side }.any_hides(), "the music is still at the top");
+        }
         // Nobody has to hear of windows that move while everything stays what it is.
         for (rest, moves) in [(Some(Rest::Full), false), (Some(Rest::Detail), false), (Some(Rest::Summary), true), (None, true)] {
             c.bar.rest.remove(&Island::Music);
@@ -2197,7 +2222,7 @@ mod tests {
         assert_eq!(c.bar.order, [Island::Tray, Island::Status, Island::Apps, Island::Pill]);
         assert_eq!(c.bar.pins, Some(vec!["a".into(), "b".into()]));
         let c = Config::parse("[ai.accounts]\nclaude = \"hidden\"\ncodex = \"somewhere\"\n");
-        assert_eq!(c.ai.accounts, BTreeMap::from([("claude".into(), Seat::Hidden)]));
+        assert_eq!(c.ai.accounts, BTreeMap::from([("claude".into(), Showing::Hidden)]));
         // Nothing in it makes sense, or it is only whole with all its parts.
         assert_eq!(Config::parse("[bar]\norder = [\"x\", 1]\n").bar.order, Bar::default().order);
         assert_eq!(Config::parse("[weather.town]\nname = \"Rome\"\nregion = \"\"\nlat = \"x\"\nlon = 1.0\n").weather.town, None);

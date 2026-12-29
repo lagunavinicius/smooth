@@ -23,7 +23,7 @@ use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -635,7 +635,8 @@ pub struct Making {
     /// Set to call it off.
     pub stop: Arc<AtomicBool>,
 }
-/// The pill of one screen is pointed at while it shows music, and has keys for it.
+/// The pill of one screen is pointed at while it shows music, and has keys for it. On an upright bar it lies down for the
+/// pointer whatever it shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Keys {
     pub monitor: isize,
@@ -816,6 +817,10 @@ pub struct State {
     pub louder: Option<(String, f32)>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
+    /// Until then the pill of an upright bar lies down for what has begun, see `pill_news`.
+    pub told_until: Option<Instant>,
+    /// The screen where a panel is open in the place an upright pill would lie down in.
+    pub no_place: Cell<Option<isize>>,
     /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
     pub light: Option<(f32, Instant)>,
     /// Something from another program is held over the bar.
@@ -1026,6 +1031,8 @@ impl State {
             prompt: None,
             louder: None,
             song_until: None,
+            told_until: None,
+            no_place: Cell::new(None),
             light: None,
             carrying: false,
             hint: None,
@@ -1456,7 +1463,13 @@ impl State {
             Pill::Code
         } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
             Pill::Media
-        } else if self.at_work().is_some() {
+        } else {
+            self.pill_rest()
+        }
+    }
+    /// What it shows when nothing has just happened. That can last for hours.
+    pub fn pill_rest(&self) -> Pill {
+        if self.at_work().is_some() {
             Pill::Making
         } else if self.timer.is_some() {
             Pill::Timer
@@ -1466,7 +1479,7 @@ impl State {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > now) {
+        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
         } else {
             Pill::Idle
@@ -1496,6 +1509,25 @@ impl State {
     /// When silent music leaves the pill to what the user has chosen to see there. The greeting has always waited for its end.
     pub fn gives_way(&self) -> Option<Instant> {
         self.silent.filter(|_| self.cfg.pill.at_rest != AtRest::Greeting).map(|t| t + SILENCE)
+    }
+    /// What the pill of an upright bar tells in full once, and then in short. `None`: nothing, or something that says so itself.
+    pub fn pill_news(&self) -> Option<String> {
+        match self.pill_rest() {
+            Pill::Making => self.at_work().map(|m| format!("making{}", m.id)),
+            Pill::Timer => self.timer.as_ref().map(|t| format!("timer{}{}", t.focus, t.total)),
+            Pill::Agents => self.busy_agents().first().map(|a| format!("{}{}", a.id, a.phase.waits())),
+            Pill::Next(start, title) => Some(format!("{start}{title}")),
+            Pill::Media => Some("music".into()),
+            _ => None,
+        }
+    }
+    /// Whether the pill of an upright bar lies down over the windows to say all it has to say. What goes on for longer has
+    /// done so when it was new, and does it again while it is pointed at.
+    pub fn pill_lies(&self, monitor: isize) -> bool {
+        let (what, now) = (self.pill(monitor), Instant::now());
+        let news = [self.told_until, self.song_until.filter(|_| what == Pill::Media)].into_iter().flatten().any(|t| t > now);
+        let more = what != self.pill_rest() || news || self.keys.is_some_and(|k| k.monitor == monitor);
+        self.cfg.bar.edge.upright() && what != Pill::Idle && more && self.no_place.get() != Some(monitor)
     }
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
@@ -1843,6 +1875,36 @@ pub mod tests {
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         os::media::Track { app: app.into(), ..song(playing) }
+    }
+    #[test]
+    fn the_pill_of_an_upright_bar_lies_down_only_to_tell() {
+        use smooth_core::config::Edge;
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.music_top = false;
+        st.track = Some(track("player", true));
+        let soon = Some(Instant::now() + Duration::from_secs(60));
+        st.volume_until = soon;
+        assert!(!st.pill_lies(1), "it always does on the others");
+        for edge in [Edge::Left, Edge::Right] {
+            (st.cfg.bar.edge, st.volume_until) = (edge, soon);
+            assert!(st.pill_lies(1) && st.pill_lies(2));
+            // A panel is open there, on one of the screens.
+            st.no_place.set(Some(1));
+            assert!(!st.pill_lies(1) && st.pill_lies(2));
+            (st.volume_until, st.no_place) = (None, Cell::new(None));
+            assert!(!st.pill_lies(1), "music can go on for hours");
+            st.told_until = soon;
+            assert!(st.pill_lies(1));
+            (st.told_until, st.keys) = (None, Some(Keys { monitor: 2, width: 200.0, hold: false }));
+            assert!(!st.pill_lies(1) && st.pill_lies(2), "where it is pointed at");
+            st.keys = None;
+        }
+        let playing = st.pill_news();
+        assert!(playing.is_some());
+        st.track = None;
+        assert_eq!((st.pill_news(), st.pill_lies(1)), (None, false));
+        assert_ne!(playing, st.pill_news());
     }
     #[test]
     fn the_pill_keeps_the_song_until_the_next_one() {

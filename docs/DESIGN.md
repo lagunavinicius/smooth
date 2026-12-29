@@ -29,7 +29,7 @@ shell    state, views, input, and the loop that ties them together
 
 Each monitor has a pair of windows:
 
-- the **showing** window has no redirection bitmap, holds the tree of visuals and lets every click through. It is as high as the bar, and
+- the **showing** window has no redirection bitmap, holds the tree of visuals and lets every click through. It is as deep as the bar, and
   covers the screen only while something is open or moving, so that programs that let you pick a window find yours;
 - the **input** window is invisible and has a region cut to the islands and panels, so clicks elsewhere reach whatever is below.
 
@@ -350,7 +350,8 @@ reaches it), whether the pointer called it back, whether something of it is open
   The thin line that can be left in its place keeps the window there, though never next to something full screen,
   nor while the pill is there or its mark, which stand in the same place.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
-  from there. It leaves once the pointer is 80 units away. At the top, the thread ends before the buttons of a window in the right corner.
+  from there. It leaves once the pointer is 80 units away. At the top and at the right, the thread leaves out the corner with the buttons of a
+  window.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
   unseen while the mouse turns the view. On the screens a game leaves free the bar still takes clicks.
 - In Xbox mode every screen counts as covered by a game, and the bar reserves no space. Windows says when that mode begins and ends.
@@ -410,7 +411,7 @@ What can be chosen for an island is written down once, as rows (`island::rows` i
 
 ## The island of the music
 
-With the bar at the lower edge, music has an island of its own in the middle of the upper one (`Island::Music`, `views/music.rs`), and the pill
+Unless the bar is at the upper edge, music has an island of its own in the middle of that (`Island::Music`, `views/music.rs`), and the pill
 leaves it alone (`Bar::music_apart`, `State::pill`). With the bar at the upper edge, or the switch off, the pill shows music as before.
 `Bar::edge_of` and `layout::music` are the only places that say where it goes.
 
@@ -460,6 +461,21 @@ one of them at most). `core/layout.rs` places them.
 - Out in a corner of the screen a click means the island next to it.
 - Which row an island is in is one of its choices (`Part::Place`), so its page and its menu have it. The music hangs by itself and is in none.
 - An island that hides does so in any row. While one is dragged it is whole, and what is only a detail counts with the width of its island.
+
+## An upright bar
+
+At the left or the right edge the bar is as narrow as it is high elsewhere, and its rows stand below each other. There is one translator for this,
+`Edge` with its `Seat` in `core/layout.rs`: a place is so far along the edge, so long, so far from it and so deep. Everything about the bar is said in
+these words and turned into `x` and `y` at the end, so there is one bar and not four. Another edge begins all windows anew (`App::start_over`).
+
+- Text is never turned. `Flow` in `views/bar.rs` puts the parts of an island next to each other or below each other, and where that is not enough
+  the upright form stands next to the lying one. Meters are always compact there, and names next to icons are left out.
+- The pill has a short form in the column. When it has something to tell it lies down into the screen, in the form it has everywhere, over the
+  windows (`State::pill_lies`), and none of its neighbours moves. What lasts, such as music or a timer, lies there for 3.5 seconds when it is new and
+  while the pointer is on it. Where a panel is open, the short form has to do.
+- The column cannot grow into a panel, so all panels open beside it. They unfold from their island and go back into it.
+- There are neither summaries nor details in the column (`Bar::rest_of`): both live from lying low at the edge of a row. What was chosen stays in the
+  file and counts again when the bar lies. The music keeps its island at the upper edge, whatever side the bar is on.
 
 ## Moving windows
 
