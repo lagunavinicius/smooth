@@ -98,7 +98,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         };
         add(new, list);
     }
-    add(vec![Item::new(island::glyph(i), tr("All settings of this island"), Act::Open(What::Settings(Page::Island(i))))], false);
+    add(vec![Item::new(island::glyph(i), tr("All settings of this island"), Act::Open(What::Settings(Page::of(i))))], false);
     v
 }
 /// One of the choices for an island.
@@ -190,7 +190,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)));
             }
             v.extend([
-                i(g::TILES, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
+                i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -378,7 +378,7 @@ mod tests {
             for &island in Island::ALL {
                 let page = island::rows(&st, island);
                 let mut menu: Vec<Item> = items(&st, 0, &Menu::Island(island)).into_iter().flatten().collect();
-                assert!(menu.iter().any(|i| matches!(i.act, Act::Open(What::Settings(Page::Island(x))) if x == island)), "{island:?}");
+                assert!(menu.iter().any(|i| matches!(i.act, Act::Open(What::Settings(p)) if p == Page::of(island))), "{island:?}");
                 let slides = |v: &[Item]| v.iter().filter(|i| i.slide.is_some() && matches!(i.act, Act::Slide(_))).count();
                 assert_eq!(slides(&menu), page.iter().filter(|r| matches!(r, Row::Slide { .. })).count());
                 let parts: Vec<Menu> = menu.iter().filter_map(|i| if let Act::Open(What::Menu(m @ Menu::Part(..))) = &i.act { Some(m.clone()) } else { None }).collect();
@@ -406,7 +406,7 @@ mod tests {
         let st = super::super::engine::tests::state();
         for &island in Island::ALL {
             let v = items(&st, 0, &Menu::Island(island));
-            let last = v.iter().position(|i| i.as_ref().is_some_and(|i| matches!(i.act, Act::Open(What::Settings(Page::Island(_)))))).unwrap();
+            let last = v.iter().position(|i| i.as_ref().is_some_and(|i| matches!(i.act, Act::Open(What::Settings(p)) if p == Page::of(island)))).unwrap();
             assert!(v[last + 1].is_none(), "{island:?}");
             let below: Vec<_> = v[last..].iter().flatten().skip(1).map(|i| i.label.as_str()).collect();
             assert_eq!(below, ["What is on the bar", "Settings", "Task Manager", "Restart Explorer", "Quit"], "{island:?}");

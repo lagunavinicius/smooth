@@ -118,9 +118,12 @@ pub enum Page {
     General,
     Look,
     Bar,
+    /// All islands, and the way to the page of each.
     Islands,
     /// All about one of them.
     Island(Island),
+    /// The icons on the bar, their windows and the switching between them. This is the page of the island with the apps.
+    Apps,
     Home,
     Search,
     Alerts,
@@ -132,7 +135,19 @@ pub enum Page {
 }
 impl Page {
     /// Those that are listed at the side.
-    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    /// The page of an island. The one of the apps is listed at the side.
+    pub fn of(i: Island) -> Page {
+        match i {
+            Island::Apps => Page::Apps,
+            _ => Page::Island(i),
+        }
+    }
+    /// All of them, each one once.
+    pub fn every() -> impl Iterator<Item = Page> {
+        Page::ALL.into_iter().chain(Island::ALL.iter().map(|i| Page::of(*i)).filter(|p| *p != Page::Apps))
+    }
     /// The page this one was opened from, where the way back leads.
     pub fn up(self) -> Option<Page> {
         matches!(self, Page::Island(_)).then_some(Page::Islands)
@@ -166,6 +181,8 @@ pub enum Field {
     Clips,
     /// And in the wallpapers of Wallpaper Engine.
     Wallpapers,
+    /// The search in the settings.
+    Find,
 }
 
 #[derive(Clone, Debug, PartialEq)]

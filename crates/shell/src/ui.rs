@@ -26,7 +26,6 @@ pub mod g {
     pub const PAUSE: char = '\u{F8AE}';
     pub const NEXT: char = '\u{F8AD}';
     pub const MUSIC: char = '\u{EC4F}';
-    pub const TILES: char = '\u{ECA5}';
     pub const SHUFFLE: char = '\u{E8B1}';
     pub const REPEAT: char = '\u{E8EE}';
     pub const REPEAT_ONE: char = '\u{E8ED}';
@@ -71,6 +70,8 @@ pub mod g {
     pub const PERSON: char = '\u{E77B}';
     pub const BRUSH: char = '\u{E771}';
     pub const APPS: char = '\u{E71D}';
+    pub const BAR: char = '\u{E90E}';
+    pub const ISLANDS: char = '\u{F246}';
     pub const INFO: char = '\u{E946}';
     pub const LINK: char = '\u{E71B}';
     pub const SHIELD: char = '\u{EA18}';

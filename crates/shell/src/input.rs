@@ -696,6 +696,7 @@ impl App {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Widget(Island::Wallpaper) => self.st.engine.some().then_some(Field::Wallpapers),
+            What::Settings(_) => Some(Field::Find),
             _ => None,
         }
     }
@@ -860,7 +861,7 @@ impl App {
             VK_ESCAPE if menu => return self.leave_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Wallpapers) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Wallpapers | Field::Find) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -904,8 +905,8 @@ impl App {
                 self.key_used = true;
                 return self.press_focus(false);
             }
-            // As in the settings of Windows. Esc closes, as everywhere here.
-            VK_BACK if !menu && self.st.field.is_none() => {
+            // As in the settings of Windows, while nothing is typed there to delete. Esc closes, as everywhere here.
+            VK_BACK if !menu && self.st.field.is_none_or(|f| f == Field::Find && self.st.draft(f).is_empty()) => {
                 if let Some(What::Settings(p)) = self.panel() {
                     let p = *p;
                     if let Some(up) = p.up() {

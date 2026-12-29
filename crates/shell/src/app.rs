@@ -1938,7 +1938,8 @@ impl App {
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
-        if fresh || was {
+        // Choosing the page that is there already ends a search for a setting.
+        if fresh || was || matches!(what, What::Settings(_)) {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
@@ -2017,6 +2018,7 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));

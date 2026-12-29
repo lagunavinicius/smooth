@@ -219,6 +219,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.prompt = Some(1);
             What::Island(Island::Pill)
         }
+        "find" => {
+            st.drafts.insert(Field::Find, TextBox::new("wi"));
+            st.field = Some(Field::Find);
+            What::Settings(Page::General)
+        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)
