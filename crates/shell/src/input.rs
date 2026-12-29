@@ -654,9 +654,10 @@ impl App {
         if matches!(s.act, Act::Tray(_)) {
             self.tray_hover.rest();
         }
-        // An open panel says more than the bubble, which would lie on top of it.
-        let inside = self.panel().and_then(|p| crate::overlay::grows_from(&self.st, p)).is_some_and(|i| slot == Slot::Bar(i));
-        if matches!(slot, Slot::Bar(_)) && (!self.soft || inside) && self.shown.panel.is_some() {
+        // An open panel says more than the bubble of an island, which would lie on top of it. One that has grown out of its
+        // island is in the place of that, and what is in it still has something to say.
+        let own = self.panel().and_then(|w| crate::overlay::grows_from(&self.st, w));
+        if matches!(slot, Slot::Bar(i) if own != Some(i)) && !self.soft && self.shown.panel.is_some() {
             return;
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
@@ -2335,7 +2336,7 @@ impl App {
             }
         });
     }
-    pub fn dropped(&mut self, h: isize, load: Load, at: (i32, i32), files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, load: Load, at: (i32, i32), files: Vec<String>, pictures: Vec<Vec<u8>>, text: Option<String>) {
         use smooth_core::stash::StashKind;
         let (offer, goal) = self.index(h).map_or((Offer::default(), None), |n| {
             let (x, y) = self.screens[n].desktop_point(at.0, at.1);
@@ -2362,6 +2363,8 @@ impl App {
         }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
+        } else if !pictures.is_empty() {
+            crate::jobs::bring(&self.link, pictures, text);
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));
         }

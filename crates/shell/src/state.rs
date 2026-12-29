@@ -125,6 +125,8 @@ pub enum Menu {
     /// The question before a page of the settings starts over, or with About all of them.
     Reset(Page),
     Stash(u64),
+    /// Whoever sent a notification, or only flashed.
+    Sender(String, bool),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
     /// The virtual desktops.
@@ -338,6 +340,8 @@ pub enum Act {
     Admin(String),
     /// Something the app itself offers in its menu: a program and what it is given.
     Jump(String, String),
+    /// A file, to be opened by the app whose menu it was in.
+    Document(String, String),
     NewWindow(String),
     Pin(String),
     Unpin(String),
@@ -370,6 +374,10 @@ pub enum Act {
     CloseDesktop,
     TaskView,
     EmptyRecycleBin,
+    /// Say nothing more about that app, or only not when it flashes; or do it again.
+    Hush(String, bool),
+    /// Let go of the drive with that number, so that it can be pulled out.
+    Eject(u32),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -469,6 +477,8 @@ pub enum Act {
     Unlist(String),
     Copy(String),
     Town(Town),
+    /// The weather is to be that of where the computer is.
+    Here,
     Set(Change),
     Autostart(bool),
     /// Copy this program to the user's programs and go on from there.
@@ -569,6 +579,8 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
+    /// The same, but it only flashed.
+    Flash,
     /// A thread of T3 Code.
     Thread(String),
     /// A file that was downloaded.
@@ -746,6 +758,8 @@ pub struct State {
     pub attention: HashSet<isize>,
     /// Windows on show of which Windows has no picture.
     pub refused: HashSet<isize>,
+    /// Apps whose icon in the notification area blinks, with that icon.
+    pub blinking: HashMap<String, os::tray::Icon>,
     /// Apps that were closed, the last one first.
     pub closed: Vec<String>,
     /// The windows in the order they came.
@@ -759,6 +773,8 @@ pub struct State {
     pub tasks: Vec<Task>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
+    /// It runs without a window, but with an icon in the notification area.
+    pub in_tray: bool,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -789,6 +805,9 @@ pub struct State {
     pub night: Option<bool>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// The drives that can be pulled out, and the numbers of those that somebody wants to.
+    pub drives: Vec<os::drives::Drive>,
+    pub ejecting: Vec<u32>,
     /// What the keyboard types; without any layouts while nobody wants to know.
     pub keyboard: os::keyboard::Now,
     pub keyboard_until: Option<Instant>,
@@ -982,6 +1001,7 @@ impl State {
             active: 0,
             attention: Default::default(),
             refused: Default::default(),
+            blinking: Default::default(),
             closed: vec![],
             opened: vec![],
             badges: Default::default(),
@@ -990,6 +1010,7 @@ impl State {
             agents: None,
             tasks: vec![],
             jumps: vec![],
+            in_tray: false,
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
@@ -1013,6 +1034,8 @@ impl State {
             all_dark: false,
             night: None,
             plans: vec![],
+            drives: vec![],
+            ejecting: vec![],
             in_use: Default::default(),
             keyboard: Default::default(),
             keyboard_until: None,
@@ -1203,6 +1226,11 @@ impl State {
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         self.sender_of(&n.aumid, &n.app)
+    }
+    /// Is nothing to be said about it?
+    pub fn mutes(&self, n: &os::notify::Note) -> bool {
+        let muted = &self.cfg.alerts.muted;
+        muted.contains(&n.aumid) || !muted.is_empty() && muted.contains(&self.sender(n))
     }
     pub fn sender_of(&self, id: &str, name: &str) -> String {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
@@ -1588,7 +1616,11 @@ impl State {
             [] => !t.windows.is_empty() && self.app_by(a.by).is_some_and(|p| p.id == t.id),
             _ => self.window(a).is_some_and(|w| t.windows.contains(&w.hwnd)),
         };
-        t.windows.iter().any(|w| self.attention.contains(w)) || self.agents.iter().flatten().any(|a| a.phase.waits() && here(a))
+        self.blinking.contains_key(&t.id) || t.windows.iter().any(|w| self.attention.contains(w)) || self.agents.iter().flatten().any(|a| a.phase.waits() && here(a))
+    }
+    /// Does any of those on the bar there, or one that only has an icon in the notification area?
+    pub fn alerts(&self, monitor: isize) -> bool {
+        !self.blinking.is_empty() || self.tasks_on(monitor).iter().any(|t| self.alert(t))
     }
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {
@@ -1682,7 +1714,7 @@ pub mod tests {
     }
     #[test]
     fn a_message_is_known_again_by_its_words_and_its_sender() {
-        let st = with(["Mail", "Chat"].map(|id| os::apps::App { id: id.into(), name: id.into(), ..Default::default() }).into());
+        let mut st = with(["Mail", "Chat"].map(|id| os::apps::App { id: id.into(), name: id.into(), ..Default::default() }).into());
         let note = |id, aumid: &str, body: &str, at| os::notify::Note {
             id,
             app: String::new(),
@@ -1699,6 +1731,9 @@ pub mod tests {
         let balloon = note(0, "Mail", "there", 100);
         let filed = [note(1, "Mail", "there", 101), note(2, "Some.Program", "there", 100), note(3, "Chat", "there", 100), note(4, "Mail", "you", 100), note(5, "Mail", "there", 90)];
         assert_eq!(filed.map(|n| st.same_message(&balloon, &n)), [true, true, false, false, false]);
+        // An app is quiet with all of its senders, and one that is in no list goes by its own name.
+        st.cfg.alerts.muted = vec!["Mail".into(), "Some.Program".into()];
+        assert_eq!(["Mail", "Mail.Work", "Some.Program", "Chat"].map(|a| st.mutes(&note(1, a, "", 0))), [true, true, true, false]);
     }
     #[test]
     fn only_what_changes_on_the_island_counts() {

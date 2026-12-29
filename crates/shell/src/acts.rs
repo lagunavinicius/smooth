@@ -17,7 +17,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
 use smooth_core::{feeds, quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -33,6 +33,7 @@ pub struct At {
 
 /// Open an address, a file or a program, or what stands in for it. Takes a while, so call it on its own thread.
 pub fn launch(tools: &Tools, target: &str) {
+    vault::lend(target);
     if let Some((t, words)) = Tool::of(target, std::path::Path::new(target).is_dir()) {
         // One that is gone leaves the work to Windows again.
         if let Some(p) = tools.chosen(t).filter(|p| std::path::Path::new(p).is_file()) {
@@ -60,6 +61,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::StashDelete(_)
             | Act::EndProgram(_)
             | Act::Set(_)
+            | Act::Hush(..)
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
@@ -187,6 +189,7 @@ impl App {
                     util::run(&exe, &args, false);
                 });
             }
+            Act::Document(id, file) => self.open_files(id, vec![file]),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
@@ -296,6 +299,27 @@ impl App {
                 self.expect();
                 self.close(false);
                 util::thread("empty bin", util::empty_recycle_bin);
+            }
+            Act::Hush(id, flash) => {
+                if self.st.toast.as_ref().is_some_and(|t| self.st.sender(&t.note) == id) {
+                    self.st.toast = None;
+                    self.dirty |= topic::NOTES;
+                }
+                self.set(|c| {
+                    let list = if flash { &mut c.alerts.no_flash } else { &mut c.alerts.muted };
+                    if list.contains(&id) {
+                        list.retain(|x| *x != id);
+                    } else {
+                        list.push(id);
+                    }
+                });
+            }
+            Act::Eject(n) => {
+                if let Some(d) = self.st.drives.iter().find(|d| d.number == n && !self.st.ejecting.contains(&n)).cloned() {
+                    self.st.ejecting.push(n);
+                    self.dirty |= topic::POWER;
+                    jobs::eject(&self.link, d);
+                }
             }
             Act::CloseWindow(h) => self.close_window(h),
 
@@ -678,9 +702,12 @@ impl App {
                 self.close(false);
                 let tools = self.st.cfg.tools.clone();
                 // How to select a file is different in every program, so another one shows the folder.
-                util::thread("open", move || match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
-                    Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
-                    _ => util::reveal(&p),
+                util::thread("open", move || {
+                    vault::lend(&p);
+                    match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
+                        Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
+                        _ => util::reveal(&p),
+                    }
                 });
             }
             Act::Copy(t) => {
@@ -694,6 +721,7 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
+            Act::Here => jobs::here(&self.link),
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -775,7 +803,12 @@ impl App {
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
         if w.is_empty() {
-            return self.launch(id.to_string(), false);
+            let own = self.st.cfg.bar.by_tray.iter().any(|x| x == id);
+            let icon = self.st.blinking.get(id).cloned().or_else(|| own.then(|| self.icon_behind(id)).flatten());
+            return match icon {
+                Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i),
+                _ => self.launch(id.to_string(), false),
+            };
         }
         self.turn_to(id, &w);
     }
@@ -822,10 +855,29 @@ impl App {
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     pub fn show(&mut self, id: &str) {
+        match self.st.blinking.get(id).cloned() {
+            Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i),
+            _ => self.bring_any(id),
+        }
+    }
+    /// The window of it that comes first, or a new one.
+    pub fn bring_any(&mut self, id: &str) {
         self.bring(id, smooth_core::tasks::to_show(&self.windows_behind(id), self.st.active));
     }
+    /// Bring back a program that runs without a window: a click on its icon in the notification area. If nothing comes of
+    /// it, it is started like any other.
+    fn call_back(&mut self, id: &str, i: &tray::Icon) {
+        let front = wins::foreground();
+        self.expect();
+        self.close(false);
+        self.starts(id);
+        let (x, y) = self.pointer();
+        tray::click(i, tray::Click::Left, x, y, windows::Win32::Foundation::RECT { left: x, top: y, right: x + 1, bottom: y + 1 });
+        self.unanswered = Some((id.into(), front));
+        self.later(Tick::Answer, 1000);
+    }
     /// The windows of whoever said something, on whatever screen they are.
-    fn windows_behind(&self, id: &str) -> Vec<isize> {
+    pub fn windows_behind(&self, id: &str) -> Vec<isize> {
         // A program that is not in the app list goes by its path, but its messages have the name it gives itself.
         let of = |mine: &dyn Fn(&str) -> bool| self.st.wins.iter().filter(|w| mine(&w.aumid) || self.st.owner.get(&w.hwnd).is_some_and(|o| mine(o))).map(|w| w.hwnd).collect::<Vec<_>>();
         let all = of(&|o| o == id);

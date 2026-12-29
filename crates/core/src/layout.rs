@@ -68,6 +68,18 @@ impl Edge {
     }
 }
 
+/// Left, top, right and bottom, in pixels.
+pub type Sides = [i32; 4];
+
+/// Where a maximised window belongs once the room for windows is another one. It reaches beyond the room by its own border,
+/// `most` at most and the same on every side. `None` for one that does not fill the old room, such as one that has followed
+/// already.
+pub fn follow_room(window: Sides, old: Sides, new: Sides, most: i32) -> Option<Sides> {
+    let beyond = [old[0] - window[0], old[1] - window[1], window[2] - old[2], window[3] - old[3]];
+    let (least, largest) = (*beyond.iter().min()?, *beyond.iter().max()?);
+    (old != new && least >= 0 && largest <= most && largest - least <= 2).then(|| std::array::from_fn(|i| window[i] + new[i] - old[i]))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item<K> {
     pub kind: K,
@@ -307,6 +319,20 @@ mod tests {
         assert_eq!(above_keyboard(screen, (0, 1920, 2880, 2700)), 1920);
         assert_eq!(above_keyboard(screen, (2880, 1100, 5760, 1920)), 1920);
         assert_eq!(above_keyboard((-1920, -200, 0, 880), (-1920, 500, 0, 880)), 700);
+    }
+    #[test]
+    fn a_maximised_window_follows_the_room() {
+        let (all, taskbar, bar) = ([0, 0, 2560, 1440], [0, 0, 2560, 1392], [0, 0, 2560, 1382]);
+        assert_eq!(follow_room([-8, -8, 2568, 1400], taskbar, all, 20), Some([-8, -8, 2568, 1448]));
+        assert_eq!(follow_room([-8, -8, 2568, 1448], all, bar, 20), Some([-8, -8, 2568, 1390]));
+        assert_eq!(follow_room([0, 0, 2560, 1392], taskbar, bar, 20), Some(bar), "without a border");
+        // To the other side of the screen, and on a screen to the left of the main one.
+        assert_eq!(follow_room([-1928, 352, 8, 1390], [-1920, 360, 0, 1382], [-1920, 418, 0, 1440], 20), Some([-1928, 410, 8, 1448]));
+        // It is there already, it is not that large, it was never the size of the room, or nothing has changed.
+        assert_eq!(follow_room([-8, -8, 2568, 1400], bar, taskbar, 20), None);
+        assert_eq!(follow_room([100, 100, 900, 700], taskbar, all, 20), None);
+        assert_eq!(follow_room([-8, -8, 1288, 1400], taskbar, all, 20), None);
+        assert_eq!(follow_room([-8, -8, 2568, 1400], taskbar, taskbar, 20), None);
     }
     #[test]
     fn who_is_away_keeps_the_place() {

@@ -314,7 +314,6 @@ pub struct Overlay {
     /// How long they take to appear then.
     thumbs_fade: Duration,
     strip: Option<Strip>,
-    strip_at: Option<Instant>,
     strip_tries: Tries,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
@@ -424,7 +423,6 @@ impl Overlay {
             thumbs_for: vec![],
             thumbs_fade: Duration::ZERO,
             strip: None,
-            strip_at: None,
             strip_tries: Tries::default(),
             bar: vec![],
             carriers: vec![],
@@ -563,25 +561,17 @@ impl Overlay {
             return;
         }
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, self.edge, height);
-        self.strip_at = Some(Instant::now());
     }
     /// Reserve the strip again if Explorer dropped it from this screen's work area. As a new one, since the old one may still
     /// be on Explorer's list without counting.
     pub fn check_strip(&mut self, st: &State) {
-        if self.strip.is_none() {
-            return;
-        }
-        let now = Instant::now();
-        if smooth_platform::taskbar::waiting() {
-            // The second in which nothing is said about it starts with the answer.
-            self.strip_at = Some(now);
-        }
-        if self.strip_at.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(1)) {
+        // With several screens Explorer takes seconds for all of them. A strip it has not come to yet is not lost.
+        if self.strip.is_none() || !smooth_platform::taskbar::calm(Duration::from_secs(1)) {
             return;
         }
         let height = self.strip_height(st);
         let Some(work) = smooth_platform::taskbar::work_area(self.m.id) else { return };
-        if self.strip_tries.again(smooth_platform::taskbar::strip_uncovered(work, &self.m, self.edge, height), now) {
+        if self.strip_tries.again(smooth_platform::taskbar::strip_uncovered(work, &self.m, self.edge, height), Instant::now()) {
             self.strip = None;
             self.reserve(st, true);
         }
@@ -653,7 +643,6 @@ impl Overlay {
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
-        self.strip_at = None;
         self.strip_tries = Tries::default();
     }
 
@@ -742,8 +731,7 @@ impl Overlay {
             return self.line.as_ref().map_or(Ok(()), |l| l.0.hide(time));
         }
         // The island that would turn amber is away, so the line does.
-        let alert = st.tasks_on(self.m.id).iter().any(|t| st.alert(t));
-        let color = if alert { st.pal.warn } else { st.pal.accent.alpha(0.8) };
+        let color = if st.alerts(self.m.id) { st.pal.warn } else { st.pal.accent.alpha(0.8) };
         if self.line.is_none() {
             let f = Frame::new(&self.gfx, (self.m.w as f32, self.m.h as f32), 0.0, color)?;
             self.bars.Children()?.InsertAtBottom(&f.visual)?;

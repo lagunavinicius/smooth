@@ -441,6 +441,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "quick-drives" => {
+            let disk = |letter, label: &str, free: u64| os::stats::Disk { letter, label: label.into(), free: free << 30, total: 256 << 30, busy: 0.0 };
+            st.drives = vec![os::drives::Drive { number: 2, disks: vec![disk('E', "Holiday", 28)] }, os::drives::Drive { number: 3, disks: vec![disk('F', "Backup", 81), disk('G', "Photos", 40)] }];
+            st.ejecting = vec![3];
+            What::Quick(Quick::Main)
+        }
         "quick-all" => {
             st.cfg.quick.tiles = smooth_core::config::Tile::ALL.to_vec();
             st.cfg.quick.percent = true;
@@ -539,6 +545,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Weather
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-recent" => {
+            let files = [r"C:\Work\Garden.txt", r"C:\One\Letter.txt", r"C:\Two\Letter.txt"].map(String::from).to_vec();
+            st.jumps = vec![smooth_core::jumps::Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) }];
+            What::Menu(Menu::App("Notes".into()))
+        }
+        "settings-town" => {
+            st.cfg.weather.town = None;
+            What::Settings(Page::Feeds)
+        }
+        "menu-sender" => What::Menu(Menu::Sender("Notes".into(), true)),
+        "menu-tray" => {
+            (st.in_tray, st.cfg.bar.by_tray) = (true, vec!["Notes".into()]);
+            What::Menu(Menu::App("Notes".into()))
+        }
         "menu-limits" => What::Menu(Menu::Part(Island::Ai, Part::Limits)),
         "menu-engine" => What::Menu(Menu::Engine),
         "search-settings" => {

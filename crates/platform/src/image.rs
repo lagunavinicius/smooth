@@ -6,6 +6,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Premultiplied BGRA.
@@ -233,15 +234,33 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
     }
 }
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
-    encode(&wic()?, path, p, true, None)
+    Ok(std::fs::write(path, png(p)?)?)
+}
+/// As a PNG file has it.
+pub fn png(p: &Pixels) -> Result<Vec<u8>> {
+    unsafe {
+        let s = SHCreateMemStream(None).ok_or(Error::from(E_OUTOFMEMORY))?;
+        encode(&wic()?, &s, p, true, None)?;
+        let mut n = 0;
+        s.Seek(0, STREAM_SEEK_END, Some(&mut n))?;
+        s.Seek(0, STREAM_SEEK_SET, None)?;
+        let mut out = vec![0; n as usize];
+        s.Read(out.as_mut_ptr() as _, n as u32, None).ok()?;
+        Ok(out)
+    }
 }
 /// As PNG or as JPG, over the file that is there.
-pub(crate) fn encode(f: &IWICImagingFactory, path: &std::path::Path, p: &Pixels, png: bool, profile: Option<IWICColorContext>) -> Result<()> {
+pub(crate) fn encode_file(f: &IWICImagingFactory, path: &std::path::Path, p: &Pixels, png: bool, profile: Option<IWICColorContext>) -> Result<()> {
     unsafe {
         let s = f.CreateStream()?;
         s.InitializeFromFilename(&crate::util::wide(path), GENERIC_WRITE.0)?;
+        encode(f, &s, p, png, profile)
+    }
+}
+fn encode(f: &IWICImagingFactory, s: &IStream, p: &Pixels, png: bool, profile: Option<IWICColorContext>) -> Result<()> {
+    unsafe {
         let e = f.CreateEncoder(if png { &GUID_ContainerFormatPng } else { &GUID_ContainerFormatJpeg }, std::ptr::null())?;
-        e.Initialize(&s, WICBitmapEncoderNoCache)?;
+        e.Initialize(s, WICBitmapEncoderNoCache)?;
         let mut fr = None;
         e.CreateNewFrame(&mut fr, std::ptr::null_mut())?;
         let fr = fr.ok_or(Error::from(E_FAIL))?;
@@ -513,7 +532,7 @@ mod tests {
             c.InitializeFromFilename(w!(r"C:\Windows\System32\spool\drivers\color\sRGB Color Space Profile.icm")).unwrap();
             for png in [true, false] {
                 let at = std::env::temp_dir().join(format!("smooth-{}-{png}", std::process::id()));
-                encode(&f, &at, &Pixels { w: 2, h: 2, bgra: vec![255; 16] }, png, Some(c.clone())).unwrap();
+                encode_file(&f, &at, &Pixels { w: 2, h: 2, bgra: vec![255; 16] }, png, Some(c.clone())).unwrap();
                 let found = profile(&f, &largest(&open(&f, &at.to_string_lossy()).unwrap()).unwrap());
                 let _ = std::fs::remove_file(at);
                 assert!(found.is_some());

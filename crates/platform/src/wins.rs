@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
 use crate::Post;
 use smooth_core::config::Profile;
-use smooth_core::layout::land;
+use smooth_core::layout::{follow_room, land, Sides};
 use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -331,6 +331,35 @@ pub fn activate(h: isize) {
 pub fn front(h: isize) {
     // Bring its open dialog, if there is one.
     crate::util::foreground(unsafe { GetLastActivePopup(hwnd(h)) });
+}
+
+/// Move what is maximised to the room there is now, for each screen: its number, the old room and the new one. Windows does that by
+/// itself, but not always, and not always all the way. What is full screen stays as it is.
+pub fn follow(rooms: &[(isize, Sides, Sides)]) {
+    for h in all() {
+        unsafe {
+            let mut r = RECT::default();
+            let filled = IsWindowVisible(h).as_bool() && IsZoomed(h).as_bool() && !IsIconic(h).as_bool();
+            if !filled || pid(h) == GetCurrentProcessId() || GetWindowRect(h, &mut r).is_err() || fullscreen(h.0 as isize).is_some() {
+                continue;
+            }
+            let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let Some((_, old, new)) = rooms.iter().find(|x| x.0 == monitor.0 as isize) else { continue };
+            if !GetMonitorInfoW(monitor, &mut m).as_bool() {
+                continue;
+            }
+            let (now, s) = ([r.left, r.top, r.right, r.bottom], m.rcMonitor);
+            let most = 20 * GetDpiForWindow(h).max(96) as i32 / 96;
+            // On the way from one room to the other all of the screen is free for a moment. Whoever covers that without a border
+            // may do so on purpose.
+            let between = || (now[0] < s.left).then(|| follow_room(now, [s.left, s.top, s.right, s.bottom], *new, most)).flatten();
+            if let Some([x, y, right, bottom]) = follow_room(now, *old, *new, most).or_else(between) {
+                // It stays maximised and keeps the size it goes back to.
+                let _ = SetWindowPos(h, None, x, y, right - x, bottom - y, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            }
+        }
+    }
 }
 
 /// Let whoever wants to come to the front, as far as this is ours to give.

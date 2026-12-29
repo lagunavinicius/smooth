@@ -69,6 +69,8 @@ pub enum Ev {
     Clipboard,
     Settings(u32),
     Display,
+    /// A drive was plugged in or pulled out.
+    Plugged,
     /// Woke up from sleep.
     Resumed,
     /// The screen went on or off, or the session was locked or unlocked.
@@ -90,8 +92,8 @@ pub enum Ev {
     Call(Call),
     /// Something dragged over a window, at a point of the desktop; `None` when it leaves.
     Drag(isize, crate::drop::Load, Option<(i32, i32)>),
-    /// Let go there: files, or else text.
-    Drop(isize, crate::drop::Load, (i32, i32), Vec<String>, Option<String>),
+    /// Let go there: files, or else pictures that are none yet, or else text.
+    Drop(isize, crate::drop::Load, (i32, i32), Vec<String>, Vec<Vec<u8>>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
 }
@@ -345,6 +347,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             // Another contrast theme, after the setting itself.
             WM_SYSCOLORCHANGE => push(Ev::Settings(0)),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
+            // Windows tells every window about a letter that comes or goes, and about much else.
+            WM_DEVICECHANGE if matches!(w.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) => push(Ev::Plugged),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {

@@ -418,6 +418,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.hide",
             "bar.edge_glow",
             "bar.line",
+            "bar.on_alert",
             "bar.reserve_space",
             "bar.distance",
             "bar.backing",
@@ -473,7 +474,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.remind_minutes",
             "home.ring",
         ],
-        Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime"],
+        Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
         Page::Search => &[
             "search.engine",
             "search.files",
@@ -717,6 +718,7 @@ fn bar(l: &mut List) {
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
+        l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);
     }
     l.section(tr("Layout"));
     let layout = |to: Layout| -> Change { Rc::new(move |c: &mut Config| c.bar.arrange(to)) };
@@ -827,6 +829,7 @@ fn quick(l: &mut List) {
             tile(l, *t, None);
         }
     }
+    l.toggle(tr("Sticks and disks to eject"), tr("A line for each one, only while it is plugged in"), st.cfg.quick.drives, |c| c.quick.drives ^= true);
     l.section(tr("Sliders"));
     l.toggle(tr("Show percentages"), "", st.cfg.quick.percent, |c| c.quick.percent ^= true);
     l.toggle(tr("One brightness slider for all screens"), "", st.cfg.quick.all_screens, |c| c.quick.all_screens ^= true);
@@ -938,14 +941,18 @@ fn alerts(l: &mut List) {
     l.section(tr("From other programs"));
     for id in &cfg.alerts.muted {
         let k = id.clone();
-        l.button(&st.app_name(id), tr("Muted"), tr("Unmute"), Act::Set(Rc::new(move |c| c.alerts.muted.retain(|x| *x != k))));
+        l.button(&st.app_name(id), tr("New ones wait quietly in the home panel"), tr("Remove"), Act::Set(Rc::new(move |c| c.alerts.muted.retain(|x| *x != k))));
+    }
+    for id in &cfg.alerts.no_flash {
+        let k = id.clone();
+        l.button(&st.app_name(id), tr("Ignore when it flashes"), tr("Remove"), Act::Set(Rc::new(move |c| c.alerts.no_flash.retain(|x| *x != k))));
     }
     if st.notes_denied {
         l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
     }
     if cfg.alerts.in_pill {
         l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
-        l.toggle(tr("When a window flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
+        l.toggle(tr("When a window or a tray icon flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
     }
 }
 
@@ -1107,6 +1114,9 @@ fn feeds(l: &mut List) {
             l.field(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), Field::Town, tr("Search for a town"));
             for t in st.towns.iter().take(6) {
                 l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
+            }
+            if st.towns.is_empty() {
+                l.button(tr("Where I am"), tr("Asks Windows once, to about a kilometre"), tr("Choose"), Act::Here);
             }
         }
     }
@@ -1314,12 +1324,14 @@ mod tests {
             "bar.profiles",
             "bar.tray_pins",
             "bar.tray_order",
+            "bar.by_tray",
             "bar.tray_hidden",
             "pill.words",
             "pill.quiet",
             "search.own",
             "search.hidden",
             "alerts.muted",
+            "alerts.no_flash",
             "weather.town",
             "feeds.github",
             "feeds.calendars",

@@ -215,7 +215,7 @@ impl Job {
             let (stem, ending) = (drops::stem(path, false), if png { ".png" } else { ".jpg" });
             let (part, file) = Part::new(self, Path::new(path), &stem, ending)?;
             drop(file);
-            image::encode(&image::wic()?, &part.path, &p, png, colours)?;
+            image::encode_file(&image::wic()?, &part.path, &p, png, colours)?;
             self.going()?;
             Ok(part.finish(&stem, ending)?)
         };

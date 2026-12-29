@@ -169,6 +169,18 @@ Not released yet. This is what is in so far; more is on its way.
 - Panels, menus and the previews of windows open beside an upright bar and come out of the island they belong to.
 - With more than one graphics card you can choose which one its island shows (Settings → Islands → Card to show). Automatic, the busiest
   one, stays the default.
+- USB sticks, cards and external disks have a line in the quick settings while they are plugged in, to open or eject them. If Windows
+  refuses because something on them is still open, the pill says so.
+- An app whose icon blinks in the notification area turns amber on the bar, and the pill names it if it is to do so for windows that flash.
+  If the app has no window, a click opens it by that icon instead of starting it a second time.
+- For an app that only runs in the notification area, its menu on the bar offers *Open by its tray icon*, for when a click starts a second
+  one.
+- The hidden bar can come out when a program wants attention, and stay until you have looked (*Settings → Bar*, off at first).
+- A right click on a message, in the pill or in the home panel, keeps its app quiet from then on. If a window or an icon only flashed, that
+  alone can be ignored.
+- The files an app opened last are in its menu on the bar, also when the app leaves that to Windows, as Notepad does.
+- The weather can be that of where you are: Windows is asked once, and only to about a kilometre.
+- A tile in the quick settings for what a second screen shows, as with Win+P (off at first).
 
 ### Better
 
@@ -255,6 +267,10 @@ Not released yet. This is what is in so far; more is on its way.
 - The words of songs are found for titles like "Video Games" and for VEVO channels.
 - Updates are fetched only from the address of the release; no other program is asked for them any more.
 - A click on a notification can no longer open a search on another computer or a troubleshooter of Windows.
+- The clipboard list and every picture that is copied from now on are encrypted on the disk for your Windows account. What is there already is
+  kept, but an older version of Smooth would start with an empty list.
+- A picture dragged from a web page onto the pill is kept as a picture, not only as its address.
+- The README says what Smooth can see of keys, sound, the screen and the files of other programs.
 
 ### Fixed
 
@@ -268,6 +284,8 @@ Not released yet. This is what is in so far; more is on its way.
 - Two apps with the same launcher no longer share a button, and a pinned app no longer gets a second one when it is opened.
 - With a hidden bar at the top, the close button of a maximized window can be clicked again.
 - Maximized windows no longer end up below the bar after Explorer was restarted.
+- Windows that are maximized already always follow when Smooth starts or ends and when the bar moves to another edge. At times Windows left them
+  as they were: with a gap at the edge, or under the bar.
 - Panels and menus open where their island is going to be, not where it was a moment ago.
 - After a menu of the bar closes you can go on typing in the window you were in, and a click on an app brings its window back also when it was
   minimized a moment ago.
@@ -340,6 +358,10 @@ Not released yet. This is what is in so far; more is on its way.
 - A typed timer has one button to start it, not two.
 - Comments inside a notification are no longer shown as its text.
 - The numbers of the AI limits have no gap behind them.
+- Maximised windows and the icons on the desktop no longer jump several times after the start, until the bar has the space it keeps free.
+- Volume keys together with Ctrl, Shift or Alt reach the programs that have them as a shortcut again.
+- The menu of a single window no longer offers what belongs to the app whose menu was open before.
+- Buttons and icons in a panel say their names again when the pointer rests on them.
 
 ## 0.6.0
 
