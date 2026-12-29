@@ -9,6 +9,7 @@ pub mod date;
 pub mod drops;
 pub mod edit;
 pub mod feeds;
+pub mod habits;
 pub mod i18n;
 pub mod ics;
 pub mod layout;

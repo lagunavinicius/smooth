@@ -88,10 +88,10 @@ unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
     }
 }
 
-/// For pasting, so secrets are read too.
-pub fn read(owner: isize) -> Option<Clip> {
+/// Only the text, for a field of ours. Whoever pastes means it, so secrets are read too, and a picture is not even looked at.
+pub fn read_text(owner: isize) -> Option<String> {
     let _open = Open::new(owner)?;
-    read_open()
+    unsafe { text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)) }
 }
 
 /// A window for a thread to read with. Windows lets everyone in who names the same window, or none at

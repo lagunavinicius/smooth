@@ -135,7 +135,8 @@ Four things learned the hard way:
 - the dispatcher queue controller must live as long as its thread;
 - do not touch the compositor in a tick that changes nothing, because every touch makes it draw a frame.
 
-Slow work (files, network, icons, sound, media) lives on other threads and answers with messages.
+Slow work (files, network, icons, sound, media) lives on other threads and answers with messages. What the user keeps is written by
+one thread, in order (`Writer` in `core/store.rs`), and the program waits for it only at its end.
 
 ## Keys
 
@@ -353,17 +354,29 @@ Smooth sends nothing to a device behind a receiver of its own. Each maker has an
 and the same bytes can change a setting on the next model. BatteryHub knows them. It is started only from the folder its installer
 wrote down, at most every five minutes, and has 20 seconds and one megabyte for its answer; after none it is left alone for an hour.
 
+## Search
+
+`core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters
+with gaps, and least of all one slip of the fingers. Accents do not count in any language. Commands that end a session and the titles of windows
+only match what was typed right. `core/habits.rs` lifts what was chosen before for the same letters.
+
+Pages of the settings and tools of Windows are one short table in `shell/search.rs`, with more words for each in every language. Windows keeps a
+longer list for its own search, but it took 17 seconds to read the first time and is full of things this computer does not have.
+Shortcuts on the desktop count as apps when they start a program and the Start menu does not have it. The names of files that programs keep for
+themselves, such as `node_modules`, are left out.
+
 ## Limits and faces
 
 Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
 `~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
 line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
-account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. Numbers, bars and rings say what is left, unless the settings ask for what is used.
+account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. When its `desktop-settings.json` says that it
+works in WSL, `wsl.exe` reads the same files there, every five minutes at most and only while that distribution runs: looking must not start it. Numbers, bars and rings say what is left, unless the settings ask for what is used.
 
 The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
 database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for
 titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
-understand is the same as none.
+understand is the same as none. One inside WSL is not read: SQLite cannot lock it from Windows, and without the lock it could be damaged.
 
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`. Everything is read from there: it is opened read-only, with the SQLite that comes with Windows, and only when its size or time, or that
@@ -436,6 +449,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 |---|---|
 | `config.toml` | settings; read again when somebody else changes it; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
+| `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
 | `unfinished` | where files are that are being made from dropped ones |
 | `taskbar.txt` | there only while the taskbar is hidden |

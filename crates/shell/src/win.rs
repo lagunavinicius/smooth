@@ -524,9 +524,9 @@ pub fn there() -> bool {
 pub fn call(c: Call) -> Option<u32> {
     unsafe {
         let h = FindWindowW(HOST, &home()).ok()?;
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
     }
 }

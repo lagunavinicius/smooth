@@ -77,20 +77,19 @@ impl Pixels {
 pub(crate) fn wic() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
-/// The most pixels a picture may have in memory, 134 million. At four bytes each that is half a gigabyte, and while a
-/// picture is turned it is there twice. A file of a few bytes can claim to be any size.
-const LIMIT: u64 = 1 << 27;
+/// The most pixels one picture may have, which is half a gigabyte. A file of a few bytes can claim to be any size.
+const MOST_PIXELS: u64 = 128 << 20;
 pub(crate) fn fits(w: u32, h: u32) -> bool {
-    w as u64 * h as u64 <= LIMIT
+    w as u64 * h as u64 <= MOST_PIXELS
 }
-/// Memory for a picture. One that is too large is an error and not the end of the program.
-fn room(n: usize) -> Result<Vec<u8>> {
-    let mut v = vec![];
-    // WIC cannot copy more at once.
-    if n > u32::MAX as usize || v.try_reserve_exact(n).is_err() {
+/// Room for so many pixels, or an error where the program would otherwise end.
+fn room(w: u32, h: u32) -> Result<Vec<u8>> {
+    let mut b = vec![];
+    if !fits(w, h) || b.try_reserve_exact(w as usize * h as usize * 4).is_err() {
         return Err(E_OUTOFMEMORY.into());
     }
-    Ok(v)
+    b.resize(w as usize * h as usize * 4, 0);
+    Ok(b)
 }
 fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<Pixels> {
     unsafe {
@@ -107,14 +106,9 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
             s.Initialize(&src, w, h, WICBitmapInterpolationModeFant)?;
             src = s.cast()?;
         }
-        if !fits(w, h) {
-            return Err(E_OUTOFMEMORY.into());
-        }
+        let mut bgra = room(w, h)?;
         let c = f.CreateFormatConverter()?;
         c.Initialize(&src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let n = w as usize * h as usize * 4;
-        let mut bgra = room(n)?;
-        bgra.resize(n, 0u8);
         c.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
         Ok(Pixels { w, h, bgra })
     }
@@ -206,11 +200,10 @@ fn turn(p: Pixels, orientation: u16) -> Result<Pixels> {
     };
     let (nw, nh) = if orientation > 4 { (h, w) } else { (w, h) };
     let old = p.bgra.as_chunks::<4>().0;
-    let mut bgra = room(p.bgra.len())?;
-    for r in 0..nh as isize {
-        for c in 0..nw as isize {
-            bgra.extend(old[(from as isize + r * y + c * x) as usize]);
-        }
+    let mut bgra = room(nw as u32, nh as u32)?;
+    for (i, q) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (r, c) = ((i / nw) as isize, (i % nw) as isize);
+        *q = old[(from as isize + r * y + c * x) as usize];
     }
     Ok(Pixels { w: nw as u32, h: nh as u32, bgra })
 }
@@ -444,22 +437,6 @@ mod tests {
         assert_eq!((t.w, t.h), (16, 16));
         assert_eq!(t.bgra.as_chunks::<4>().0.iter().filter(|q| q[3] == 255).count(), 8 * 16);
     }
-    #[test]
-    fn a_photo_is_turned_the_way_it_was_held() {
-        let of = |w: u32, s: &[u8]| Pixels { w, h: s.len() as u32 / w, bgra: s.iter().flat_map(|v| [*v; 4]).collect() };
-        // The same letter, stored in the eight ways a camera can be held.
-        let upright = of(2, b"abcdef");
-        for (o, w, s) in [(1, 2, b"abcdef"), (2, 2, b"badcfe"), (3, 2, b"fedcba"), (4, 2, b"efcdab"), (5, 3, b"acebdf"), (6, 3, b"bdface"), (7, 3, b"fdbeca"), (8, 3, b"ecafdb")] {
-            assert!(turn(of(w, s), o).unwrap() == upright, "{o}");
-        }
-        assert!(turn(upright.clone(), 77).unwrap() == upright);
-    }
-    #[test]
-    fn a_picture_without_room_for_it_is_an_error() {
-        // Ending the program over it would end the whole interface.
-        assert!(room(1 << 40).is_err() && room(usize::MAX / 2).is_err());
-        assert_eq!(room(8).unwrap().capacity(), 8);
-    }
     /// A picture of a few bytes that says it is this big, and has nothing in it.
     fn claims(w: u32, h: u32) -> Vec<u8> {
         let crc = |b: &[u8]| !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 }));
@@ -475,11 +452,32 @@ mod tests {
     }
     #[test]
     fn a_small_file_cannot_ask_for_all_the_memory() {
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        assert_eq!(decode(&claims(300, 200), 0).map(|p| (p.w, p.h, p.bgra.len())).unwrap(), (300, 200, 240_000));
-        for (w, h) in [(12_000, 12_000), (34_000, 32_000)] {
-            assert!(decode(&claims(w, h), 0).is_err(), "{w}x{h}");
+        std::thread::spawn(|| {
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
+            assert_eq!(decode(&claims(300, 200), 0).map(|p| (p.w, p.h, p.bgra.len())).unwrap(), (300, 200, 240_000));
+            // The first was 1.6 GB, the second more than CopyPixels can be told.
+            for (w, h) in [(20_000, 20_000), (34_000, 32_000)] {
+                assert!(decode(&claims(w, h), 0).is_err(), "{w}x{h}");
+            }
+        })
+        .join()
+        .unwrap();
+    }
+    #[test]
+    fn a_photo_is_turned_the_way_it_was_held() {
+        let of = |w: u32, s: &[u8]| Pixels { w, h: s.len() as u32 / w, bgra: s.iter().flat_map(|v| [*v; 4]).collect() };
+        // The same letter, stored in the eight ways a camera can be held.
+        let upright = of(2, b"abcdef");
+        for (o, w, s) in [(1, 2, b"abcdef"), (2, 2, b"badcfe"), (3, 2, b"fedcba"), (4, 2, b"efcdab"), (5, 3, b"acebdf"), (6, 3, b"bdface"), (7, 3, b"fdbeca"), (8, 3, b"ecafdb")] {
+            assert!(turn(of(w, s), o).unwrap() == upright, "{o}");
         }
+        assert!(turn(upright.clone(), 77).unwrap() == upright);
+    }
+    #[test]
+    fn a_picture_without_room_for_it_is_an_error() {
+        // Ending the program over it would end the whole interface.
+        assert!(room(u32::MAX, u32::MAX).is_err() && room(20_000, 20_000).is_err());
+        assert_eq!(room(2, 1).unwrap().len(), 8);
         // Three large screens next to each other are nothing unusual.
         assert!(fits(3 * 7680, 4320) && !fits(u32::MAX, u32::MAX));
     }

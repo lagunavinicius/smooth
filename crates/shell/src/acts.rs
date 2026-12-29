@@ -10,7 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::{quickadd, Rect};
+use smooth_core::{feeds, quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
@@ -125,7 +125,7 @@ impl App {
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
+                let mut v = crate::views::start::pinned(&self.st).to_vec();
                 v.retain(|p| *p != id);
                 if on {
                     v.push(id);
@@ -311,13 +311,14 @@ impl App {
             Act::Submit(f) => self.submit(f),
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
+                    self.chose(&h);
                     self.act(h.act, at);
                 }
             }
 
             Act::Session(s) => {
                 self.close(false);
-                self.save();
+                self.save_now();
                 match s {
                     Session::Lock => util::session::lock(),
                     Session::Sleep => util::session::sleep(),
@@ -492,7 +493,7 @@ impl App {
                 // Windows usually starts it again by itself.
                 std::thread::sleep(Duration::from_secs(3));
                 if taskbar::explorer_bars().is_empty() {
-                    util::run("explorer.exe", "", false);
+                    util::run(&util::explorer(), "", false);
                 }
             }),
         }
@@ -590,6 +591,15 @@ impl App {
     }
     fn copy_code(&self, t: &str) -> bool {
         self.run.hands_off || clipboard::write_secret(self.link_host(), t)
+    }
+    /// Remember what was picked for what was typed.
+    pub fn chose(&mut self, h: &Hit) {
+        if let Some(what) = crate::search::habit(h) {
+            let typed = self.st.draft(Field::Search).to_string();
+            self.st.habits.learn(&typed, what, util::now());
+            self.unsaved.habits = true;
+            self.after(Tick::Save, 500);
+        }
     }
     fn todos_changed(&mut self) {
         self.unsaved.todos = true;
@@ -696,8 +706,7 @@ impl App {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {
-                // A pasted address of the profile is fine too.
-                let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
+                let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
             }
             _ => {}
@@ -712,7 +721,10 @@ impl App {
         let hex = c.hex();
         if taken {
             self.copy(&hex);
-            self.keep(StashKind::Text(hex.clone()));
+            // Our own copies do not come by like those of others.
+            if self.st.cfg.feeds.clipboard {
+                self.keep(StashKind::Text(hex.clone()));
+            }
             self.say(tr("Copied"), &hex);
         } else {
             self.cursor_tip(hex, x, y);

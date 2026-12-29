@@ -8,6 +8,7 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::habits::Habits;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -521,6 +522,7 @@ pub struct State {
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
+    pub habits: Habits,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
@@ -622,6 +624,7 @@ impl State {
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),
+            habits: Default::default(),
             accounts: vec![],
             found: Default::default(),
             github: vec![],

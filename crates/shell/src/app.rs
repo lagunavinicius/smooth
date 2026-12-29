@@ -126,6 +126,13 @@ const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
+const CONFIG: &str = "config.toml";
+const TODOS: &str = "todos.json";
+const OWN: &str = "events.json";
+const STASH: &str = "stash.json";
+const SCREEN: &str = "screen.json";
+const HABITS: &str = "habits.json";
+
 /// What must be written to disk.
 #[derive(Default)]
 pub struct Unsaved {
@@ -134,6 +141,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub habits: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -193,6 +201,7 @@ pub struct App {
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
+    writer: store::Writer,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
@@ -314,8 +323,8 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
-        let config_at = written(&file("config.toml"));
-        let cfg = Config::load(&file("config.toml"));
+        let config_at = written(&file(CONFIG));
+        let cfg = Config::load(&file(CONFIG));
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -324,10 +333,11 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
-        st.todos = store::load(&file("todos.json"));
-        st.own = store::load(&file("events.json"));
-        st.stash = store::load(&file("stash.json"));
-        st.screen = store::load(&file("screen.json"));
+        st.todos = store::load(&file(TODOS));
+        st.own = store::load(&file(OWN));
+        st.stash = store::load(&file(STASH));
+        st.screen = store::load(&file(SCREEN));
+        st.habits = store::load(&file(HABITS));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -344,6 +354,10 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        let writer = {
+            let link = link.clone();
+            store::Writer::new(move |p| link.send(Msg::NotSaved(p.to_path_buf())))
+        };
         let mut a = App {
             gfx,
             st,
@@ -358,6 +372,7 @@ impl App {
             dirty: topic::ALL,
             timers: vec![],
             unsaved: Unsaved::default(),
+            writer,
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
@@ -418,6 +433,7 @@ impl App {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
         }
+        crate::clips::sweep(&a.st.stash);
         a.look();
         a.windows();
         a.build()?;
@@ -661,8 +677,15 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Minute => {
+                let was_day = self.st.now.div_euclid(86_400);
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
+                if self.st.now.div_euclid(86_400) != was_day {
+                    self.dirty |= topic::GITHUB;
+                    if !self.st.cfg.feeds.github.is_empty() {
+                        self.later(Tick::Github, 0);
+                    }
+                }
                 self.power();
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -804,7 +827,9 @@ impl App {
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
-                    self.after(Tick::Github, 60 * 60_000);
+                    // On the bar it is looked at all the time.
+                    let minutes = if self.st.cfg.bar.order.contains(&Island::Github) { 15 } else { 60 };
+                    self.after(Tick::Github, minutes * 60_000);
                 }
             }
             Tick::Limits => {
@@ -961,7 +986,7 @@ impl App {
             }
             Ev::Ending => {
                 self.screen_time();
-                self.save();
+                self.save_now();
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
@@ -1179,6 +1204,7 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
+            Msg::NotSaved(p) => self.not_saved(&p),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -1316,8 +1342,10 @@ impl App {
                 self.dirty |= topic::AGENDA;
             }
             Msg::Github(_, v) => {
-                st.github = v;
-                self.dirty |= topic::GITHUB;
+                if st.github != v {
+                    st.github = v;
+                    self.dirty |= topic::GITHUB;
+                }
             }
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
@@ -1401,7 +1429,8 @@ impl App {
         };
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
-            c => Color::parse(c),
+            // The file can say any colour, also one that would be lost on dark glass.
+            c => Color::parse(c).map(|c| if dark { smooth_core::color::readable(c) } else { c }),
         };
         let accent = accent.unwrap_or(self.st.accent);
         self.motion = Motion {
@@ -2572,9 +2601,14 @@ impl App {
     /// Take over what somebody else wrote into the settings file, and leave the file as it is. What was changed in the program
     /// and is not written yet comes first.
     fn reread(&mut self) {
-        let path = file("config.toml");
+        let path = file(CONFIG);
+        if self.unsaved.config || written(&path) == self.config_at {
+            return;
+        }
+        // Not what is about to be replaced by our own newer one.
+        self.writer.finish();
         let at = written(&path);
-        if at.is_none() || at == self.config_at || self.unsaved.config {
+        if at.is_none() {
             return;
         }
         let Ok(text) = std::fs::read_to_string(&path) else { return self.after(Tick::Reread, 1000) };
@@ -2587,23 +2621,25 @@ impl App {
 
     pub fn save(&mut self) {
         let u = std::mem::take(&mut self.unsaved);
-        let st = &self.st;
+        let (st, to) = (&self.st, &self.writer);
         let mut ok = true;
         if u.config {
-            ok &= st.cfg.save(&file("config.toml")).is_ok();
-            self.config_at = written(&file("config.toml"));
+            ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes())).is_ok();
         }
         if u.todos {
-            ok &= store::save(&file("todos.json"), &st.todos).is_ok();
+            ok &= to.save(file(TODOS), &st.todos).is_ok();
         }
         if u.own {
-            ok &= store::save(&file("events.json"), &st.own).is_ok();
+            ok &= to.save(file(OWN), &st.own).is_ok();
         }
         if u.stash {
-            ok &= store::save(&file("stash.json"), &st.stash).is_ok();
+            ok &= to.save(file(STASH), &st.stash).is_ok();
         }
         if u.screen {
-            ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+            ok &= to.save(file(SCREEN), &st.screen).is_ok();
+        }
+        if u.habits {
+            ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
@@ -2611,13 +2647,32 @@ impl App {
             self.later(Tick::Save, 30_000);
         }
     }
+    /// The same for a file that could not be written on the other thread.
+    fn not_saved(&mut self, path: &Path) {
+        let u = &mut self.unsaved;
+        match path.file_name().and_then(|n| n.to_str()) {
+            Some(CONFIG) => u.config = true,
+            Some(TODOS) => u.todos = true,
+            Some(OWN) => u.own = true,
+            Some(STASH) => u.stash = true,
+            Some(SCREEN) => u.screen = true,
+            Some(HABITS) => u.habits = true,
+            _ => return,
+        }
+        self.after(Tick::Save, 30_000);
+    }
+    /// Save, and wait for the disk: the program or the computer may be gone in a moment.
+    pub fn save_now(&mut self) {
+        self.save();
+        self.writer.finish();
+    }
 
     pub fn quit(&mut self) {
         self.quit = true;
     }
     fn leave(&mut self) {
         self.screen_time();
-        self.save();
+        self.save_now();
         self.st.making.iter().for_each(|m| m.stop.store(true, Relaxed));
         audio::stop_listening();
         keys::stop();

@@ -9,6 +9,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use smooth_platform::util;
 
 struct Item {
     glyph: char,
@@ -192,7 +193,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
+                i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
@@ -211,10 +212,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::System => {
-            // In full, so that nothing of the same name elsewhere is started, and not from the environment, which programs can change.
-            let windows = smooth_platform::util::windows_dir();
-            let tool = |name| Act::Url(format!(r"{windows}\System32\{name}"));
-            let terminal = if st.app(TERMINAL).is_some() { TERMINAL.into() } else { format!(r"{windows}\System32\WindowsPowerShell\v1.0\powershell.exe") };
+            // In full, so that nothing of the same name elsewhere is started.
+            let tool = |name| Act::Url(util::system(name));
+            let terminal = if st.app(TERMINAL).is_some() { TERMINAL.into() } else { util::system(r"WindowsPowerShell\v1.0\powershell.exe") };
             vec![
                 i(g::APPS, tr("Installed apps"), Act::Url("ms-settings:appsfeatures".into())),
                 i(g::BOLT, tr("Power settings"), Act::Url("ms-settings:powersleep".into())),
@@ -229,7 +229,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::SPEED, tr("Task Manager"), tool("taskmgr.exe")),
                 i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-                i(g::FOLDER, tr("File Explorer"), Act::Url(format!(r"{windows}\explorer.exe"))),
+                i(g::FOLDER, tr("File Explorer"), Act::Url(util::explorer())),
                 i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
                 i(g::WINDOW, tr("Run"), Act::RunDialog),
                 None,

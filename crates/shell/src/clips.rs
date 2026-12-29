@@ -16,7 +16,7 @@ use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::rect;
-use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
+use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
 use smooth_platform::convert::{Failed, Why};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, wins};
@@ -99,6 +99,25 @@ fn outcome(files: &[String], failed: &[Failed]) -> Option<(String, String)> {
         return Some((clips::names(&small), tr("Already small").into()));
     }
     Some((tr("That did not work").into(), left.unwrap_or_default()))
+}
+
+/// What would stay forever: pictures whose list was lost, and files that were only half written.
+pub fn sweep(stash: &Stash) {
+    // Nothing at all on the list can also mean that it could not be read this time.
+    let names = (!stash.items.is_empty()).then(|| smooth_core::stash::names(&stash.items));
+    util::thread("sweep", move || {
+        smooth_core::store::tidy(&util::data_dir());
+        let Some(names) = names else { return };
+        for p in smooth_core::stash::strays(&file("stash"), &names, &file("stash.bad"), std::time::SystemTime::now()) {
+            for f in std::fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()) {
+                if f.extension().is_some_and(|e| e == "png" || e == "tmp") {
+                    let _ = std::fs::remove_file(f);
+                }
+            }
+            // A folder with anything else in it stays.
+            let _ = if p.is_dir() { std::fs::remove_dir(&p) } else { std::fs::remove_file(&p) };
+        }
+    });
 }
 
 impl App {

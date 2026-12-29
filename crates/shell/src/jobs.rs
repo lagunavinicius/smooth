@@ -61,6 +61,8 @@ pub enum Msg {
     Dragged,
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
+    /// A file that could not be written.
+    NotSaved(PathBuf),
     Icon(String, Option<Pixels>),
     /// Which dropped files are done, the new ones, and what did not work.
     Made(u64, Vec<String>, Vec<Failed>),
@@ -268,9 +270,15 @@ pub fn apps(link: &Link) {
         // Quick to read, so the bar does not wait for the list of apps to have its pins.
         link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
-        for g in os::apps::steam() {
+        let games = os::apps::steam();
+        fn key(a: &os::apps::App) -> (&str, &str) {
+            (&a.id, &a.name)
+        }
+        let shortcuts = smooth_core::tasks::steam_shortcuts(v.iter().map(key), games.iter().map(key));
+        for (g, shortcut) in games.into_iter().zip(shortcuts) {
             // Keep the Start shortcut and let the manifest supply the game folder.
-            if let Some(a) = v.iter_mut().find(|a| smooth_core::tasks::same_steam_game(&a.id, &a.name, &g.id, &g.name)) {
+            if let Some(i) = shortcut {
+                let a = &mut v[i];
                 if a.id == g.id && a.place.is_empty() {
                     a.place = g.place;
                 }
@@ -278,7 +286,7 @@ pub fn apps(link: &Link) {
                 v.push(g);
             }
         }
-        v.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
+        v.sort_by_cached_key(|a| smooth_core::search::plain(&a.name));
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
@@ -400,9 +408,14 @@ pub fn weather(link: &Link, t: &Town) {
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
     let lang = smooth_core::i18n::language_code().split('-').next().unwrap_or("en");
-    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
-    let (link, turn) = (link.clone(), TOWNS.next());
-    thread("towns", move || link.send(Msg::Towns(turn, os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    let (link, turn, names) = (link.clone(), TOWNS.next(), feeds::town_names(name));
+    thread("towns", move || {
+        let ask = |name: &String| {
+            let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=50&language={lang}&name={}", smooth_core::search::encode(name));
+            Some(feeds::towns(&os::web::get(&url).ok()?, name)).filter(|t| !t.is_empty())
+        };
+        link.send(Msg::Towns(turn, names.iter().find_map(ask).unwrap_or_default()));
+    });
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
@@ -465,13 +478,6 @@ pub struct Found {
     pub own: Vec<usize>,
 }
 
-/// Where T3 Code keeps the state of its providers, one file for each.
-fn t3_files() -> Option<Vec<PathBuf>> {
-    let dir = std::fs::read_dir(os::agents::root()?.join("caches")).ok()?;
-    let mut v: Vec<_> = dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
-    v.sort();
-    Some(v)
-}
 pub fn agents(link: &Link) {
     let link = link.clone();
     thread("agents", move || {
@@ -488,7 +494,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         let claude = app.is_some();
         let mut all = vec![];
         if cfg.claude {
-            all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
+            all.extend(os::util::read(&f).and_then(|t| usage::claude(&t, age(&f)?)));
             all.extend(app.and_then(claude_app));
         }
         let home = cfg.codex.then(codex_home).flatten();
@@ -496,8 +502,8 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if let Some(home) = &home {
             all.extend(codex(home.join("sessions"), codex_since));
         }
-        let files = t3_files();
-        let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
+        let files = os::agents::limits(cfg.t3);
+        let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
@@ -508,7 +514,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
                 true => usage::own(&fetched(s), s, os::util::now()),
-                false => std::fs::read_to_string(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
+                false => os::util::read(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
             };
             found.own.push(own.len());
             all.extend(own);
@@ -527,16 +533,32 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         }
     });
 }
+/// A page that was asked for before.
+struct Page {
+    url: String,
+    text: String,
+    /// When it came. `None` while somebody is still waiting for it.
+    at: Option<Instant>,
+}
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
-    static KEPT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
-    let mut kept = KEPT.lock().unwrap();
-    if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
-        return k.2.clone();
+    static KEPT: Mutex<Vec<Page>> = Mutex::new(vec![]);
+    kept(&KEPT, url, || os::web::get(url).unwrap_or_default())
+}
+/// Nobody waits for a page that somebody else is fetching: a server may take very long, and the other limits have nothing to do with it.
+fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> String) -> String {
+    {
+        let mut pages = pages.lock().unwrap();
+        match pages.iter_mut().find(|p| p.url == url) {
+            Some(p) if p.at.is_none_or(|t| t.elapsed().as_secs() < 290) => return p.text.clone(),
+            Some(p) => p.at = None,
+            None => pages.push(Page { url: url.into(), text: String::new(), at: None }),
+        }
     }
-    let text = os::web::get(url).unwrap_or_default();
-    kept.retain(|k| k.0 != url);
-    kept.push((url.into(), Instant::now(), text.clone()));
+    let text = get();
+    if let Some(p) = pages.lock().unwrap().iter_mut().find(|p| p.url == url) {
+        (p.text, p.at) = (text.clone(), Some(Instant::now()));
+    }
     text
 }
 type Dated = (std::time::SystemTime, PathBuf);
@@ -564,7 +586,7 @@ fn claude_app(f: Dated) -> Option<Plan> {
     static KEPT: Mutex<Option<(Dated, String)>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap();
     if kept.as_ref().is_none_or(|k| k.0 != f) {
-        let text = std::fs::read_to_string(&f.1).ok()?;
+        let text = os::util::read(&f.1)?;
         *kept = Some((f, text));
     }
     usage::claude_app(&kept.as_ref()?.1, os::util::now())
@@ -584,16 +606,26 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     let days = newest(&root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
     let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.truncate(5);
-    usage::newest_codex(&files, since, |f| {
+    files.truncate(12);
+    // Nothing has to be read again while none of them has grown.
+    type Seen = (Option<i64>, Vec<(PathBuf, u64)>);
+    static KEPT: Mutex<Option<(Seen, Option<Plan>)>> = Mutex::new(None);
+    let seen = (since, files.iter().map(|(_, f)| (f.clone(), f.metadata().map_or(0, |m| m.len()))).collect());
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((_, plan)) = kept.as_ref().filter(|k| k.0 == seen) {
+        return plan.clone();
+    }
+    let plan = usage::newest_codex(&files, since, |f| {
         // The limits are repeated all the time, so the end of the file is enough.
         let mut f = std::fs::File::open(f).ok()?;
         let len = f.metadata().ok()?.len();
         f.seek(SeekFrom::Start(len.saturating_sub(512 << 10))).ok()?;
         let mut b = vec![];
-        f.read_to_end(&mut b).ok()?;
+        f.take(512 << 10).read_to_end(&mut b).ok()?;
         Some(b)
-    })
+    });
+    *kept = Some((seen, plan.clone()));
+    plan
 }
 
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
@@ -671,5 +703,25 @@ mod tests {
         assert_eq!(found, Some(expected));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn a_slow_server_holds_up_nobody_else() {
+        let pages = Mutex::new(vec![]);
+        kept(&pages, "slow", || {
+            // While this one is still on its way.
+            assert_eq!(kept(&pages, "quick", || "b".into()), "b");
+            assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "");
+            "a".into()
+        });
+        for (url, text) in [("slow", "a"), ("quick", "b")] {
+            assert_eq!(kept(&pages, url, || unreachable!("asked for again too soon")), text);
+        }
+        // Once it is old it is fetched again, and until then the last answer counts.
+        pages.lock().unwrap()[0].at = Instant::now().checked_sub(std::time::Duration::from_secs(300));
+        let text = kept(&pages, "slow", || {
+            assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "a");
+            "c".into()
+        });
+        assert_eq!(text, "c");
     }
 }

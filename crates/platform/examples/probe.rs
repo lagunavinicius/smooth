@@ -88,7 +88,7 @@ fn main() {
             }
             "clip" => println!(
                 "{}",
-                match clipboard::read(0) {
+                match clipboard::read_changed(0, -1, &mut 0) {
                     Some(clipboard::Clip::Text(t)) => format!("text, {} characters", t.chars().count()),
                     Some(clipboard::Clip::Files(f)) => format!("{} files", f.len()),
                     Some(clipboard::Clip::Image(p)) => format!("{p:?}"),
