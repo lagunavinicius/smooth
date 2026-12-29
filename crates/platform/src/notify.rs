@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
-use smooth_core::toast::{asks, click, face, lines, session, source, Click, Face};
+use smooth_core::toast::{asks, click_named, face, lines, session, source, tag_words, Click, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Notifications::INotificationActivationCallback;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
@@ -109,7 +110,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         if boot.parse::<i64>().is_ok_and(|b| b != 0 && b.saturating_add(300 * SECOND) < booted) {
             continue;
         }
-        let tag = tags.iter().find(|t| t[0] == id).map(|t| format!("{}/{}", t[2], t[1]));
+        let named = tags.iter().find(|t| t[0] == id);
         let id: u32 = id.parse().ok()?;
         // Without that table there is still the text.
         let values = if xml.contains('{') { db.rows(VALUES, id as i64).unwrap_or_default() } else { vec![] };
@@ -119,7 +120,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         out.push(Note {
             id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
-            click: session(&sender, &group).map(Click::Open).or_else(|| click(&xml)),
+            click: session(&sender, &group).map(Click::Open).or_else(|| click_named(&xml, named.map_or("", |t| &t[1]))),
             aumid: sender,
             title,
             body: lines.join("\n"),
@@ -128,7 +129,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             source: source(&xml, &values),
             asks: asks(&xml),
             tray: None,
-            tag,
+            tag: named.map(|t| format!("{}/{}", t[2], t[1])),
         });
     }
     Some(out)
@@ -181,9 +182,19 @@ fn quiet(m: &ToastNotificationManagerForUser) -> bool {
 }
 
 /// Tell a program which of its notifications was clicked, so that it can go to the right place, as the banners of Windows
-/// do. It is started if it does not run. `false` when it named nobody to tell.
-pub fn clicked(aumid: &str, words: &str) -> bool {
-    crate::apps::listener(aumid).is_some_and(|class| tell(&class, aumid, words).is_ok())
+/// do. It is started if it does not run. `false` when it named nobody to tell, or would not know what is meant.
+pub fn clicked(aumid: &str, click: &Click) -> bool {
+    let Some(class) = crate::apps::listener(aumid) else { return false };
+    let words = match click {
+        Click::Tell(words) => words.clone(),
+        Click::Named(tag) if by_name(&class) => tag_words(tag).unwrap_or_default(),
+        _ => return false,
+    };
+    !words.is_empty() && tell(&class, aumid, &words).is_ok()
+}
+/// Whether this class goes by the names of notifications. Electron writes this about each that it registers.
+fn by_name(class: &GUID) -> bool {
+    crate::util::reg_text(HKEY_CURRENT_USER, &format!(r"Software\Classes\CLSID\{{{class:?}}}"), "").is_some_and(|name| name == "Electron Notification Activator")
 }
 fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
     unsafe {
@@ -394,6 +405,7 @@ mod tests {
         }
         let tagged = notes(&db, 1000, 500 * SECOND, &[]).unwrap();
         assert_eq!(tagged.iter().map(|n| n.tag.as_deref()).collect::<Vec<_>>(), [Some("b/a"), None, None, None]);
+        assert_eq!(tagged.iter().map(|n| n.click.clone()).collect::<Vec<_>>(), [Some(Click::Named("a".into())), None, None, None], "its program knows it by that name alone");
         for sql in [
             c"CREATE TEMP TABLE NotificationData (NotificationId, Key, Value)",
             c"INSERT INTO NotificationData VALUES (1, 'who', 'Jan'), (3, 'who', 'Ola')",
