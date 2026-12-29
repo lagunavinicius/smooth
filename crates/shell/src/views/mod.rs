@@ -93,6 +93,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Part(i, p)) => format!("{}, {}", settings::island_name(*i), island::part_name(*p)),
         What::Menu(Menu::End(p)) => menu::ending(st, p),
         What::Menu(Menu::Reset(p)) => settings::reset(*p).0.into(),
+        What::Menu(Menu::Gather) => tr("Put all islands back in their places?").into(),
         What::Menu(Menu::Keyboard) => tr("Keyboard language").into(),
         What::Menu(Menu::Desktops) => tr("Virtual desktops").into(),
         What::Menu(_) => tr("Menu").into(),

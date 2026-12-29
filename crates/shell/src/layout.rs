@@ -1183,6 +1183,14 @@ mod tests {
                 assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "{what:?} {r:?} on {w}x{h}");
                 assert!(r.y >= apps.bottom() || r.bottom() <= apps.y, "{what:?} {r:?} covers {apps:?}");
             }
+            // By itself it has one line more, the way back. It is on the screen wherever that is.
+            for anchor in Anchor::ALL {
+                st.cfg.bar.places = [(Island::Apps, Place { anchor, x: 0.0, y: 0.0 })].into();
+                let (x, y) = start(&st, &sh, ctx).unwrap();
+                let own = whole(&st, &sh, ctx, Island::Apps);
+                let r = at(&st, ctx, Some((Island::Apps, own)), x, y, crate::views::size(&st, &sh, ctx, &What::Menu(Menu::Island(Island::Apps))));
+                assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "{anchor:?} {r:?} on {w}x{h}");
+            }
         }
     }
     #[test]

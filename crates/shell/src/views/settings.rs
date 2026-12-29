@@ -768,11 +768,14 @@ fn islands(l: &mut List) {
     }
     l.section(tr("On the bar"));
     if !bar.locked {
-        l.note(tr("Drag islands along the bar to arrange them."));
+        l.note(tr("Drag islands along the bar to arrange them, or away from it to put them anywhere."));
     }
     l.note(tr("A right-click on an island shows its choices too."));
     for i in bar.listed() {
         l.island(i, bar.has(i), island::state(bar, i));
+    }
+    if !bar.places.is_empty() {
+        l.button(tr("All islands back to their places"), tr("Those you dragged somewhere else"), tr("Put back"), Act::Open(What::Menu(Menu::Gather)));
     }
 }
 

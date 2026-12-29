@@ -298,6 +298,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let does = Act::Set(std::rc::Rc::new(move |c| *c = c.reset(&keys)));
             vec![says(QUESTION, what.into()), says(NOTE, tr("What you pinned, hid or named stays").into()), None, bad(g::RESTART, tr("Reset"), does), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
+        Menu::Gather => {
+            let does = Act::Set(std::rc::Rc::new(|c: &mut Config| c.bar.places.clear()));
+            let kept = says(NOTE, tr("What you chose for them stays").into());
+            vec![says(QUESTION, tr("Put all islands back in their places?").into()), kept, None, i(g::RESTART, tr("Put back"), does), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
         Menu::End(p) => {
             let lost = says(NOTE, tr("What is not saved in it is lost").into());
             vec![says(QUESTION, ending(st, p)), lost, None, bad(g::STOP, tr("End task"), Act::EndProgram(p.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
@@ -328,6 +333,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
+                Some(toggle(st.cfg.bar.locked, tr("Lock the layout"), Act::Set(std::rc::Rc::new(|c: &mut Config| c.bar.locked ^= true)))),
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -505,7 +511,7 @@ fn height(items: &[Option<Item>], row: f32) -> f32 {
 fn row_height(st: &State, ctx: Ctx, items: &[Option<Item>]) -> f32 {
     let count = items.iter().flatten().count().max(1) as f32;
     let room = ctx.h - crate::layout::strip(st) - 26.0 - (items.len() as f32 - count) * GAP;
-    (room / count).floor().clamp(20.0, ROW)
+    (room / count).floor().clamp(18.0, ROW)
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
@@ -632,7 +638,9 @@ mod tests {
                 }
                 let slides = menu.iter().filter(|i| i.slide.is_some() && matches!(i.act, Act::Slide(_))).count();
                 assert_eq!(slides, page.iter().filter(|r| matches!(r, Row::Slide { .. })).count());
-                let (page, menu) = (after(&st.cfg, acts(&page).into_iter()), after(&st.cfg, menu.iter().map(|i| &i.act)));
+                // The lock is for all of them and stands with what is about the program.
+                let own = menu.iter().filter(|i| i.label != "Lock the layout");
+                let (page, menu) = (after(&st.cfg, acts(&page).into_iter()), after(&st.cfg, own.map(|i| &i.act)));
                 assert!(page.len() == menu.len() && page.iter().all(|c| menu.contains(c)), "{island:?}: {} on the page, {} in the menu", page.len(), menu.len());
             }
         }
@@ -654,8 +662,37 @@ mod tests {
             let last = v.iter().position(|i| i.as_ref().is_some_and(|i| matches!(i.act, Act::Open(What::Settings(p)) if p == Page::of(island)))).unwrap();
             assert!(v[last + 1].is_none(), "{island:?}");
             let below: Vec<_> = v[last..].iter().flatten().skip(1).map(|i| i.label.as_str()).collect();
-            assert_eq!(below, ["What is on the bar", "Settings", "Task Manager", "Restart Explorer", "Quit"], "{island:?}");
+            assert_eq!(below, ["What is on the bar", "Lock the layout", "Settings", "Task Manager", "Restart Explorer", "Quit"], "{island:?}");
         }
+    }
+    #[test]
+    fn the_layout_can_be_locked_from_every_island() {
+        let mut st = super::super::engine::tests::state();
+        for (on, &island) in [false, true].into_iter().flat_map(|on| Island::ALL.iter().map(move |i| (on, i))) {
+            st.cfg.bar.locked = on;
+            let lock = items(&st, HERE, &Menu::Island(island)).into_iter().flatten().find(|i| i.label == "Lock the layout").unwrap();
+            assert!(lock.role == Role::Toggle(on), "{island:?}");
+            let Act::Set(f) = lock.act else { panic!() };
+            let mut c = st.cfg.clone();
+            f(&mut c);
+            assert_eq!(c.bar.locked, !on);
+        }
+    }
+    #[test]
+    fn all_islands_go_back_only_after_a_question() {
+        let mut st = super::super::engine::tests::state();
+        let at = smooth_core::place::Place { anchor: smooth_core::place::Anchor::Left, x: 0.0, y: 0.0 };
+        st.cfg.bar.places = [Island::Pill, Island::Music, Island::Github].map(|i| (i, at)).into();
+        st.cfg.bar.rest.insert(Island::Pill, smooth_core::stand::Rest::Full);
+        let v = items(&st, HERE, &Menu::Gather);
+        // A second click where the first one was hits only the question.
+        assert!(matches!(v[0].as_ref().unwrap().act, Act::None));
+        let does: Vec<_> = v.iter().flatten().filter_map(|i| if let Act::Set(f) = &i.act { Some(f) } else { None }).collect();
+        assert_eq!(does.len(), 1);
+        let mut c = st.cfg.clone();
+        does[0](&mut c);
+        assert!(c.bar.places.is_empty(), "also of one that is switched off");
+        assert_eq!((&c.bar.rest, &c.bar.order), (&st.cfg.bar.rest, &st.cfg.bar.order));
     }
     #[test]
     fn the_tools_of_windows_start_by_their_full_path() {

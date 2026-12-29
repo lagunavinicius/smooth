@@ -124,6 +124,8 @@ pub enum Menu {
     RecycleBin,
     /// The question before a page of the settings starts over, or with About all of them.
     Reset(Page),
+    /// The one before every island that stands by itself goes back to where it belongs.
+    Gather,
     Stash(u64),
     /// Whoever sent a notification, or only flashed.
     Sender(String, bool),
