@@ -275,6 +275,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-system" => What::Menu(Menu::System),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "menu-islands" => What::Menu(Menu::Islands),
         "menu-rest" => What::Menu(Menu::Rest(Island::Status)),
         "menu-island" => What::Menu(Menu::Island(Island::Status)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),

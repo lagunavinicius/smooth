@@ -1502,6 +1502,7 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
+        keys::ISLANDS.store(on && self.st.cfg.bar.any_hides(), Relaxed);
         if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
@@ -2449,6 +2450,9 @@ impl App {
             self.called = None;
             self.reserve();
             self.look_around();
+        }
+        if was.bar.any_hides() != now.bar.any_hides() {
+            self.take_keys();
         }
         if was.bar.lyrics_wanted() != now.bar.lyrics_wanted() {
             // Who switches it off does not want to be remembered either.

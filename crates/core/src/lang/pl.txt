@@ -323,6 +323,7 @@ Summary = Podsumowanie
 Only a detail = Tylko detal
 A line over windows = Kreska nad oknami
 Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail. = Wskaż podsumowanie lub detal, a wyspa się wysunie. Tam, gdzie jest okno, podsumowanie staje się detalem.
+The islands of the bar = Wyspy na pasku
 Magnify icons = Powiększaj ikony
 Middle-click to close an app = Zamykaj aplikację środkowym przyciskiem myszy
 Closes all its windows instead of opening a new one = Zamyka wszystkie jej okna zamiast otwierać nowe

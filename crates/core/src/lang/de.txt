@@ -324,6 +324,7 @@ Summary = Kurzfassung
 Only a detail = Nur ein Detail
 A line over windows = Ein Strich über Fenstern
 Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail. = Zeige auf eine Kurzfassung oder ein Detail, und die Insel kommt heraus. Liegt ein Fenster dort, wird die Kurzfassung zum Detail.
+The islands of the bar = Die Inseln der Leiste
 Magnify icons = Symbole vergrößern
 Middle-click to close an app = App mit Mittelklick schließen
 Closes all its windows instead of opening a new one = Schließt alle ihre Fenster, statt ein neues zu öffnen

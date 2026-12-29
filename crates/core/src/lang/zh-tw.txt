@@ -326,6 +326,7 @@ Summary = 摘要
 Only a detail = 只留一條細線
 A line over windows = 在視窗上方變為細線
 Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail. = 指向摘要或細線，區塊就會出現。有視窗的地方，摘要會變成細線。
+The islands of the bar = 工具列上的區塊
 Magnify icons = 放大圖示
 Middle-click to close an app = 按滑鼠中鍵關閉應用程式
 Closes all its windows instead of opening a new one = 關閉該應用程式的所有視窗，而不是開啟新視窗

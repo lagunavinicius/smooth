@@ -139,7 +139,7 @@ impl List<'_, '_, '_> {
     }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
-        let w = (widest + 52.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
+        let w = (widest + 64.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
         self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);
@@ -370,12 +370,16 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + X", tr("System tools")),
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
+                ("Win + T", tr("The islands of the bar")),
                 ("Win + V", tr("What you copied")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
                 ("Esc", tr("Close")),
             ] {
+                if k == "Win + T" && !cfg.bar.any_hides() {
+                    continue;
+                }
                 if let Some(q) = l.row(t, "", 190.0) {
                     let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
                     let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);

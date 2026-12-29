@@ -326,6 +326,7 @@ Summary = Resumen
 Only a detail = Solo un detalle
 A line over windows = Una línea sobre las ventanas
 Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail. = Señala un resumen o un detalle y la isla sale. Donde hay una ventana, el resumen se queda en un detalle.
+The islands of the bar = Las islas de la barra
 Magnify icons = Ampliar iconos
 Middle-click to close an app = Clic central para cerrar una aplicación
 Closes all its windows instead of opening a new one = Cierra todas sus ventanas en lugar de abrir una nueva

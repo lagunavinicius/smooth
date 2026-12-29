@@ -261,6 +261,10 @@ impl Bar {
     pub fn hides(&self, i: Island) -> bool {
         matches!(self.rest_of(i), Some(Rest::Summary | Rest::Detail))
     }
+    /// Does any island that is there?
+    pub fn any_hides(&self) -> bool {
+        self.order.iter().any(|i| self.hides(*i)) || self.music_apart() && self.hides(Island::Music)
+    }
     /// Is there anything left in the row that comes and goes with the bar?
     pub fn leaves(&self) -> bool {
         self.order.iter().any(|i| self.rest_of(*i).is_none())
@@ -581,7 +585,7 @@ mod tests {
     #[test]
     fn each_island_rests_as_it_was_told() {
         let c = Config::parse("[bar]\nmagnify = false\n");
-        assert!(c.bar.rest.is_empty() && c.bar.leaves() && c.bar.strip(58.0) == 58.0, "a file from before this choice");
+        assert!(!c.bar.any_hides() && c.bar.rest.is_empty() && c.bar.leaves() && c.bar.strip(58.0) == 58.0, "a file from before this choice");
         // One wrong entry costs neither the others nor the rest of the section.
         let mut c = Config::parse("[bar]\nmagnify = false\n[bar.rest]\npill = \"detail\"\ncpu = \"tiny\"\nmusic = \"full\"\ntray = \"summary\"\n");
         assert!(!c.bar.magnify);
@@ -593,7 +597,10 @@ mod tests {
         for i in c.bar.order.clone() {
             c.bar.rest.insert(i, Rest::Detail);
         }
-        assert!(!c.bar.leaves() && c.bar.strip(58.0) == 0.0);
+        assert!(!c.bar.leaves() && c.bar.any_hides() && c.bar.strip(58.0) == 0.0);
+        let only = |i: Island| Bar { rest: BTreeMap::from([(i, Rest::Detail)]), ..Default::default() };
+        assert!(only(Island::Music).any_hides() && !only(Island::Network).any_hides(), "it is not on the bar");
+        assert!(!Bar { edge: Edge::Top, ..only(Island::Music) }.any_hides(), "the pill has the music there");
         c.bar.rest.insert(Island::Status, Rest::Summary);
         assert_eq!(c.bar.strip(58.0), crate::stand::BRIEF);
         assert!(c.bar.gives_way(false));

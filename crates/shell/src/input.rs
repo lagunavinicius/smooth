@@ -1097,8 +1097,8 @@ impl App {
         };
         match k {
             Key::Win => toggle(self, What::Start, true),
-            Key::SystemMenu => {
-                let (here, menu) = (self.here(), What::Menu(Menu::System));
+            Key::SystemMenu | Key::Islands => {
+                let (here, menu) = (self.here(), What::Menu(if k == Key::Islands { Menu::Islands } else { Menu::System }));
                 if answer(self.shown.menu.as_ref().map(|p| (&p.what, p.monitor)), &menu, here, false) == Answer::Close {
                     return self.leave_menu();
                 }
@@ -1109,8 +1109,9 @@ impl App {
                 let before = self.before;
                 self.close(false);
                 self.before = before;
+                let title = crate::views::title(&self.st, &menu);
                 self.open_menu(menu, here, x, y);
-                crate::uia::announce(self, tr("System tools"));
+                crate::uia::announce(self, &title);
             }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),

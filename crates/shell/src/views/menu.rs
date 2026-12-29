@@ -114,6 +114,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             };
             rests(island).into_iter().map(line).collect()
         }
+        Menu::Islands => {
+            let order = st.cfg.bar.order.iter().copied().chain(st.music_shown().then_some(Island::Music));
+            // What the pill happens to say may be gone by the time it is chosen.
+            let open = |island| if island == Island::Pill { Some(Act::Toggle(What::Home)) } else { super::bar::main(st, island).map(|m| m.1) };
+            order.filter_map(|island| i(NONE, super::settings::island_name(island), open(island)?)).map(Some).collect()
+        }
         Menu::Island(island) => {
             let mut v = vec![];
             if st.update.newer().is_some() {
@@ -261,6 +267,17 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_island_can_be_reached_without_a_pointer() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::Music).collect();
+        st.track = Some(crate::state::tests::song(true));
+        let v: Vec<Item> = items(&st, 0, &Menu::Islands).into_iter().flatten().collect();
+        let names: Vec<_> = v.iter().map(|i| i.label.as_str()).collect();
+        assert!(names.len() == Island::ALL.len() && Island::ALL.iter().all(|i| names.contains(&super::super::settings::island_name(*i))), "{names:?}");
+        assert!(v.iter().all(|i| !matches!(i.act, Act::None)));
+    }
     #[test]
     fn every_choice_for_an_island_can_be_made_and_taken_back() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

@@ -82,6 +82,8 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
+    /// All of them, for those who have no pointer to find them with.
+    Islands,
     /// What a right-click on an island offers.
     Island(smooth_core::config::Island),
     /// What is to be seen of an island while nobody needs it.
