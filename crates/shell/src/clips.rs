@@ -16,6 +16,7 @@ use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::rect;
+use smooth_core::secrets::looks_secret;
 use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
 use smooth_platform::convert::{Failed, Why};
 use smooth_platform::image::Pixels;
@@ -121,6 +122,11 @@ pub fn sweep(stash: &Stash) {
 }
 
 impl App {
+    /// Is this text to be on the list?
+    fn remembers(&self, t: &str) -> bool {
+        let f = &self.st.cfg.feeds;
+        f.clipboard && !(f.skip_secrets && looks_secret(t))
+    }
     /// Something was copied somewhere.
     pub fn copied(&mut self, c: Copied) {
         // A code that was just offered is already there.
@@ -129,7 +135,7 @@ impl App {
                 return;
             }
         }
-        if !self.st.cfg.feeds.clipboard {
+        if !self.remembers(if let StashKind::Text(t) = &c.kind { t } else { "" }) {
             return;
         }
         let shot = c.picture.is_some_and(|p| p.shot);
@@ -198,6 +204,13 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
     }
+    /// Let go of what is more or older than the settings allow. Not at once when the setting changes:
+    /// whoever slips on the way to another choice has a moment to put it right.
+    pub fn expire_clips(&mut self) {
+        if let Some(gone) = self.st.stash.tidy(util::now(), self.st.cfg.feeds.forget_days) {
+            self.forget_pictures(gone);
+        }
+    }
     /// Large pictures come in one by one while somebody goes through the list.
     pub fn thin_out(&mut self) {
         let shot = self.st.shot.and_then(|s| Some(format!("{BIG}{}", self.st.stash.get(s.id)?.face()?)));
@@ -261,8 +274,15 @@ impl App {
         self.st.sort = s;
         self.first_clip();
     }
+    pub fn peek(&mut self) {
+        self.st.peek = !self.st.peek && !self.st.clips.is_empty();
+        // The list comes back where it was left.
+        self.reveal = true;
+        self.dirty |= topic::VIEW;
+    }
     /// Another list: begin at its top.
     pub fn first_clip(&mut self) {
+        self.st.peek = false;
         self.st.clips.clear();
         self.list_clips();
         self.st.selected = self.st.newest();
@@ -314,11 +334,14 @@ impl App {
                     VK_RETURN if ctrl => Act::StashCopy(id),
                     VK_RETURN => Act::Paste(id),
                     VK_P if ctrl => Act::StashPin(id),
+                    VK_SPACE if !ctrl && self.st.draft(Field::Clips).is_empty() => Act::Peek,
                     // These belong to the text of the search as long as they can do something there.
                     VK_C if ctrl && text.is_none_or(|t| t.selected().is_empty()) => Act::StashCopy(id),
                     VK_DELETE if text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => Act::StashDelete(id),
                     _ => return false,
                 };
+                // Not also a character for the search.
+                self.key_used = k == VK_SPACE;
                 self.act(act, self.keyboard());
                 return true;
             }
@@ -357,6 +380,21 @@ impl App {
             self.keep(k);
             self.close(true);
             self.say(tr("Copied"), "");
+        }
+    }
+    /// Text was read from a picture.
+    pub fn words(&mut self, found: Result<String, String>) {
+        match found {
+            Ok(t) if t.is_empty() => self.say(tr("No text in this picture"), ""),
+            Ok(t) => {
+                if self.copy(&t) {
+                    self.say(tr("Text copied"), &t.split_whitespace().take(30).collect::<Vec<_>>().join(" "));
+                    if self.remembers(&t) {
+                        self.keep(StashKind::Text(t));
+                    }
+                }
+            }
+            Err(e) => self.say(tr("Windows could not read this picture"), &e),
         }
     }
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.

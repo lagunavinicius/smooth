@@ -225,7 +225,12 @@ counts as the new window. One that waited before does not, but the pill says so 
 
 `core/stash.rs` keeps the list, `shell/clips.rs` does everything with it. Pictures are saved the way they were copied, each in a folder
 of its own, so that the file can have a name that says something wherever it is dragged to. The folder is named after the
-picture, so the same one is never there twice. There is room for 60 pictures and 150 other things; what is kept for good does not count.
+picture, so the same one is never there twice. There is room for 60 pictures and 150 other things, or for fewer or more if somebody wants that; what
+is kept for good does not count. What is to be forgotten after some days goes with the minute of the clock, so nothing runs for it.
+
+Text that looks like an access key, a token or a private key is not remembered (`core/secrets.rs`). The patterns are few and strict: a commit, an address
+or a page about passwords has to stay. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by
+`core/qr.rs`, at the lowest level of correction and up to 858 bytes: more would be too fine for the camera of a phone.
 
 Pasting is a short wait rather than an action. The thing goes on the clipboard, the window from before gets the keyboard back, and Ctrl+V is only
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
@@ -526,6 +531,19 @@ opens on the side that is on the desktop, or on the one chosen last.
 - The list keeps its order while somebody looks at it, whatever is shown by then.
 - Previews come from strangers and are often moving pictures: only the first one is decoded, small, and only for the rows near the view.
   `KEPT` of them stay. That has to be more than are painted at once, or they would push each other out forever.
+New ones show in the pill or on a card in a corner. The card lies below whatever is open, and login codes stay in the pill. Whether others see the
+screen is only asked when there is something to tell (`platform/privacy.rs`): Windows knows about presentations, screens that show the same, and programs that
+take the picture through it. Those that take it from the graphics card go unnoticed.
+
+All banners of Windows share one window. To hide them, it is moved below the screens each time it shows (`platform/wins.rs`). Windows gives it a new
+place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
+new notification explains.
+
+## Timers and events
+
+A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place and outlive an update. The sound at the end is
+the alarm of Windows, played once. Reminders go with the minute of the clock too, and one that was slept through is still told while its event has not begun. An event
+only gets a button to join when its text holds an `https` address of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
 
 ## Uninstalling
 
@@ -587,7 +605,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [top] [detail] [capsule] [music-bar] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [screen=1920x1080]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `menu-system`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
+  `month`, `calendar`, `notes`, `notes-many`, `note`, `menu-system`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
   `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `player-lyrics`, `bar-quiet`, `menu-idle`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…

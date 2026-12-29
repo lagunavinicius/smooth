@@ -174,6 +174,8 @@ fn status(st: &State) -> Vec<Row> {
     if clock && cfg.date != DateShows::Off {
         v.push(switch(tr("Date below the time"), "", cfg.two_lines, |c| c.status.two_lines ^= true));
     }
+    let items = [(tr("Home"), false), (tr("Calendar"), true)].map(|(label, how)| (label.to_string(), cfg.calendar == how, set(move |c| c.status.calendar = how)));
+    v.push(Row::Pick { part: Part::Click, sub: String::new(), items: items.into() });
     v.push(Row::Head(tr("Keyboard")));
     let items = [(tr("Automatic"), Shows::Auto), (tr("Always"), Shows::Always), (tr("Never"), Shows::Never)];
     let items = items.map(|(label, how)| (label.to_string(), cfg.keyboard == how, set(move |c| c.status.keyboard = how)));
@@ -364,6 +366,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Symbols => tr("What it shows"),
         Part::Battery => tr("Battery percentage"),
         Part::Date => tr("Date"),
+        Part::Click => tr("A click on the clock opens"),
         Part::Keyboard => tr("Keyboard language"),
         Part::AtRest => tr("The pill at rest"),
         Part::StartButton => tr("Start button"),
@@ -469,7 +472,7 @@ pub mod tests {
         let all: Vec<(&State, Vec<Row>)> = [&cases[0], &cases[3]].map(|st| (st, Island::ALL.iter().flat_map(|i| rows(st, *i)).collect())).into();
         let made: Vec<(&State, Config)> = all.iter().flat_map(|(st, all)| after(&st.cfg, acts(all).into_iter()).into_iter().map(|c| (*st, c))).collect();
         type Get = fn(&Config) -> String;
-        let old: [(&str, Get); 34] = [
+        let old: [(&str, Get); 35] = [
             ("start button", |c| format!("{:?}", c.bar.start_button)),
             ("menus of the apps", |c| format!("{}", c.bar.jumps)),
             ("new songs", |c| format!("{}", c.home.new_songs)),
@@ -492,6 +495,7 @@ pub mod tests {
             ("rings", |c| format!("{}", c.status.devices)),
             ("seconds", |c| format!("{}", c.status.seconds)),
             ("date", |c| format!("{:?}", c.status.date)),
+            ("click on the clock", |c| format!("{}", c.status.calendar)),
             ("two lines", |c| format!("{}", c.status.two_lines)),
             ("keyboard", |c| format!("{:?}", c.status.keyboard)),
             ("the pill at rest", |c| format!("{:?}", c.pill.at_rest)),

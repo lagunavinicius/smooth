@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::{bar, brief};
 use smooth_compose::painter::Shared;
 use smooth_compose::Sides;
-use smooth_core::config::{Bar, Edge, Island, Zone};
+use smooth_core::config::{Bar, Corner, Edge, Island, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, widen, Item, Placed};
 use smooth_core::stand::{runs, slices, Rest, Run, Stand, BRIEF, END, HIGH, LONG, NEAR};
 use smooth_core::{rect, Rect};
@@ -137,7 +137,7 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // A panel that grows out of the pill brings it back while it is open.
-    if st.pill_away() && grown.is_none_or(|g| g.0 != Island::Pill) {
+    if st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill) {
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
@@ -196,7 +196,7 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
         let (how, h) = match grown {
             Some((i, s)) if i == p.kind => (Stand::Out, s.1),
             _ if stands.of(st, p.kind) == Stand::Summary => (Stand::Summary, BRIEF),
-            _ if p.kind == Island::Pill => (Stand::Out, bar::pill_height(st)),
+            _ if p.kind == Island::Pill => (Stand::Out, bar::pill_height(st, ctx.monitor)),
             _ => (Stand::Out, bar::H),
         };
         (p.kind, stands_at(st, *ctx, p.kind, how, p.x, (p.w, h)))
@@ -270,17 +270,17 @@ pub fn to_the_edge(st: &State, ctx: Ctx, what: &What, r: Rect) -> Option<Rect> {
 }
 
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
-fn inset(st: &State) -> f32 {
-    st.cfg.bar.distance + bar::pill_height(st) + 10.0
+fn inset(st: &State, monitor: isize) -> f32 {
+    st.cfg.bar.distance + bar::pill_height(st, monitor) + 10.0
 }
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
-    ctx.h - if st.cfg.bar.floating_panels { inset(st) + MARGIN } else { 24.0 }
+    ctx.h - if st.cfg.bar.floating_panels { inset(st, ctx.monitor) + MARGIN } else { 24.0 }
 }
 /// The same island expands in place or anchors the floating widget.
 pub fn widget_owner(what: &What) -> Option<Island> {
     match what {
-        What::Weather => Some(Island::Status),
+        What::Weather | What::Calendar => Some(Island::Status),
         // More apps belongs to the overflow button. Keep the app icons available.
         What::Widget(i) if *i != Island::Apps => Some(*i),
         _ => None,
@@ -318,7 +318,7 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
 }
 
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let inset = inset(st);
+    let inset = inset(st, ctx.monitor);
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -354,6 +354,14 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
 /// The same place on an island that slides back because the panel next to it closes.
 pub fn follow_island(x: f32, was: Rect, is: Rect) -> f32 {
     is.x + (x - was.x).clamp(0.0, is.w)
+}
+/// A corner of the screen, clear of the bar.
+pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
+    let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
+    let top = matches!(c, Corner::TopLeft | Corner::TopRight);
+    let taken = top == (st.cfg.bar.edge == Edge::Top) || top && st.music_on(ctx.monitor);
+    let far = if taken { strip(st) + MARGIN } else { MARGIN };
+    rect(if left { MARGIN } else { ctx.w - s.0 - MARGIN }, if top { far } else { ctx.h - s.1 - far }, s.0, s.1)
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
@@ -419,8 +427,19 @@ mod tests {
                     source: Some(0),
                     sources: 1,
                 });
-                let note =
-                    smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: long.into(), body: long.into(), at: 0, face: None, link: None, source: None, tray: None };
+                let note = smooth_platform::notify::Note {
+                    id: 1,
+                    app: "Mail".into(),
+                    aumid: String::new(),
+                    title: long.into(),
+                    body: long.into(),
+                    at: 0,
+                    face: None,
+                    link: None,
+                    source: None,
+                    asks: false,
+                    tray: None,
+                };
                 st.toast = toast.then(|| Toast { note, until: Instant::now() + Duration::from_secs(600), to: To::Sender });
                 let pill = |v: Vec<(Island, Rect)>| v.into_iter().find(|p| p.0 == Island::Pill).unwrap().1;
                 let rest = pill(islands(&st, &sh, &mut ctx, None));
@@ -703,6 +722,18 @@ mod tests {
         assert!(shown(&st, Some((Island::Pill, (456.0, 700.0)))));
         st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
         assert!(shown(&st, None));
+    }
+    #[test]
+    fn a_card_in_a_corner_is_clear_of_the_bar() {
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            for c in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight] {
+                let r = corner(&st, ctx, c, (360.0, 90.0));
+                let (above, below) = if edge == Edge::Top { (strip(&st), 0.0) } else { (0.0, strip(&st)) };
+                assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.y >= above + MARGIN && r.bottom() <= ctx.h - below - MARGIN, "{edge:?} {c:?} {r:?}");
+            }
+        }
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {

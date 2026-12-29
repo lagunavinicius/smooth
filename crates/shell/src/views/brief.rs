@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, DiskShows, Island, Symbol};
-use smooth_core::date::{countdown, minutes, Date};
+use smooth_core::date::{minutes, Date};
 use smooth_core::i18n::{span, tr};
 use smooth_core::stand;
 
@@ -36,7 +36,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     f.gap(12.0);
     match i {
-        Island::Pill => pill(f, st),
+        Island::Pill => pill(f, st, ctx.monitor),
         Island::Music => song(f, st),
         Island::Status => {
             if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
@@ -151,9 +151,9 @@ fn song(f: &mut Flow, st: &State) {
     words(f, &t.title);
 }
 
-fn pill(f: &mut Flow, st: &State) {
+fn pill(f: &mut Flow, st: &State, monitor: isize) {
     let c = f.c;
-    match st.pill() {
+    match st.pill(monitor) {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             (AtRest::Weather, Some(w)) => {
                 f.text(sky_glyph(w.sky, w.day), 13.0, 400, c.text);
@@ -174,7 +174,8 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
             glyph(f, if t.focus { g::FOCUS } else { g::TIMER }, if t.paused.is_some() { c.dim } else { c.accent });
-            f.sized(&countdown(t.left().as_secs_f32().ceil() as i64), &countdown(t.total), 12.5, 600, c.text);
+            let (time, _) = t.shown();
+            f.sized(&time, &t.widest(), 12.5, 600, c.text);
         }
         Pill::Next(start, _) => {
             let min = (start - st.now + 59) / 60;
