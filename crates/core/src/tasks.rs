@@ -32,6 +32,28 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
 }
 
+/// Why a window that could have a place on the taskbar has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Aside {
+    /// Its program asked Windows to leave it out.
+    Asked,
+    /// Clicks go through it to whatever is below.
+    ClickThrough,
+}
+
+/// Whether a window has a place on the bar and in Alt+Tab. `always` are the apps that are shown whatever they ask for.
+pub fn shown(app: &str, aside: Option<Aside>, always: &[String]) -> bool {
+    aside.is_none() || always.iter().any(|a| a == app)
+}
+
+/// The apps with windows that are left out, each once. The order does not depend on which window is in front.
+pub fn left_out<'a>(windows: impl Iterator<Item = (&'a str, Option<Aside>)>) -> Vec<(String, Aside)> {
+    let mut out: Vec<_> = windows.filter(|w| !w.0.is_empty()).filter_map(|(app, aside)| Some((app.to_string(), aside?))).collect();
+    out.sort();
+    out.dedup_by(|b, a| a.0 == b.0);
+    out
+}
+
 /// Apps that had no window and have one now.
 pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &'a Task> {
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
@@ -389,6 +411,21 @@ mod tests {
         let now = [t("a", &[3]), t("b", &[1, 4]), t("c", &[]), t("d", &[5]), t("e", &[])];
         assert_eq!(opened(&before, &now).map(|t| t.id.as_str()).collect::<String>(), "ad");
         assert_eq!(opened(&now, &now).count(), 0);
+    }
+    #[test]
+    fn only_a_chosen_app_is_shown_against_its_will() {
+        let always = s(&["chat"]);
+        assert!(shown("notes", None, &always));
+        assert!(shown("chat", Some(Aside::Asked), &always) && shown("chat", Some(Aside::ClickThrough), &always));
+        assert!(!shown("notes", Some(Aside::Asked), &always));
+        assert!(!shown("chat", Some(Aside::Asked), &[]), "left out unless somebody says otherwise");
+    }
+    #[test]
+    fn apps_left_out_are_listed_once_and_stand_still() {
+        let w = [("game", Some(Aside::ClickThrough)), ("notes", None), ("chat", Some(Aside::ClickThrough)), ("", Some(Aside::Asked)), ("chat", Some(Aside::Asked))];
+        let list = left_out(w.into_iter());
+        assert_eq!(list, [("chat".to_string(), Aside::Asked), ("game".into(), Aside::ClickThrough)]);
+        assert_eq!(left_out(w.into_iter().rev()), list, "another window came to the front");
     }
     #[test]
     fn pins_first_then_open_ones() {

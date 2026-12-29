@@ -78,6 +78,9 @@ Glass that floats cannot come to hang on the edge, so what can be small (`Glass:
 to 4 units from there; when that will be is known from the springs, so the compositor gets all of the way at once and no timer waits for it. `motion::Fade` has the rules: 80 ms, never both
 whole, never little of both, and turned round at any moment it goes on from where it is. Without animations one simply follows the other.
 
+Windows draws a live backdrop again only where something in front of it changes. After a panel has closed, the islands could stay grey until the
+pointer passed over them, so they get a veil too faint to see for a moment (`Glass::freshen`).
+
 ## Movement
 
 `motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is
@@ -227,6 +230,13 @@ a new strip. It does so once Explorer has answered, and up to five times until a
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
+## Windows that are left out
+
+A program can take its window off the taskbar with `ITaskbarList::DeleteTab`, which also puts the property `ITaskList_Deleted` on it. Explorer
+goes by a list of its own that nobody can read, so the two may disagree. `wins.rs` says why a window should be left out, and `shown` in
+`core/tasks.rs` decides: it stays out unless its app is in `always_show`. The same goes for windows that let clicks through. Tool windows and
+windows that belong to another one are never offered.
+
 ## Hiding
 
 What a screen shows of the bar is one of four things (`Side` in `shell/overlay.rs`): all of it, only the pill, only a panel in the middle
@@ -245,7 +255,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
-  front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
+  front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest,
+  or every 30 seconds while the screen is off or locked.
 
 ## Islands that hide
 

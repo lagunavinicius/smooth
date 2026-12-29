@@ -82,20 +82,21 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         let list = matches!(row, Row::Pick { part, .. } if behind(part).is_none());
         let new = match row {
             Row::There { title, on, off, act, .. } => vec![if on { Item::new(g::HIDE, off, act) } else { Item::new(g::ADD, title, act) }],
-            Row::Switch { title, on, act, .. } => vec![Item { role: Role::Toggle(on), ..Item::new(if on { g::CHECK } else { NONE }, title, act) }],
+            // All of them are behind one line.
+            Row::Do { part: Some(p), .. } | Row::Switch { part: Some(p), .. } => {
+                let glyph = if p == Part::Always { g::WINDOW } else { g::HIDE };
+                let new = !opened.contains(&p);
+                opened.push(p);
+                new.then(|| Item::new(glyph, island::part_name(p), Act::Open(What::Menu(Menu::Part(i, p))))).into_iter().collect()
+            }
+            Row::Switch { title, on, act, .. } => vec![toggle(on, &title, act)],
             Row::Pick { part, .. } => match behind(part) {
                 Some(glyph) => vec![Item::new(glyph, island::part_name(part), Act::Open(What::Menu(Menu::Part(i, part))))],
                 None => std::iter::once(Item::new(HEAD, island::part_name(part), Act::None)).chain(choices(st, i, part)).collect(),
             },
             Row::Slide { title, value, slide, .. } => vec![Item { slide: Some(value), ..Item::new(g::SHRINK, title, Act::Slide(slide)) }],
-            // All of them are behind one line.
-            Row::Do { part: Some(p), .. } if opened.contains(&p) => vec![],
-            Row::Do { part: Some(p), .. } => {
-                opened.push(p);
-                vec![Item::new(g::HIDE, island::part_name(p), Act::Open(What::Menu(Menu::Part(i, p))))]
-            }
             Row::Do { title, act, .. } => vec![Item::new(g::PIN, &title, act)],
-            Row::Lead { .. } | Row::Note(_) => vec![],
+            Row::Lead { .. } | Row::Note(_) | Row::Head(_) => vec![],
         };
         add(new, list);
     }
@@ -116,10 +117,19 @@ fn choices(st: &State, i: Island, part: Part) -> Vec<Item> {
                 }
                 v.push(Item { detail: label.into(), ..Item::new(NONE, &title, act) });
             }
+            Row::Switch { part: Some(p), title, on, act, .. } if p == part => {
+                if v.is_empty() {
+                    v.push(Item::new(HEAD, island::part_name(part), Act::None));
+                }
+                v.push(Item { detail: island::part_name(part).into(), ..toggle(on, &title, act) });
+            }
             _ => {}
         }
     }
     v
+}
+fn toggle(on: bool, label: &str, act: Act) -> Item {
+    Item { role: Role::Toggle(on), ..Item::new(if on { g::CHECK } else { NONE }, label, act) }
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item::new(glyph, label, act));

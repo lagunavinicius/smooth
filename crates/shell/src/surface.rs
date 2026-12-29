@@ -749,11 +749,7 @@ impl Page {
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
-        let near = |f: &Frame, r: Rect| {
-            spring.filter(|_| {
-                f.at().is_some_and(|a| (a.w - r.w).abs() < 1.0 && (a.cx() - r.cx()).abs().min((a.cy() - r.cy()).abs()) < 1.0 && (a.cx() - r.cx()).hypot(a.cy() - r.cy()) < r.w.max(r.h) * 1.6)
-            })
-        };
+        let near = |f: &Frame, r: Rect| spring.filter(|_| f.at().is_some_and(|a| hover_neighbors(a, r)));
         match glow {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
@@ -880,7 +876,7 @@ pub struct Surface {
 }
 
 /// Labels and previews come and go with the pointer.
-fn fleeting(what: &What) -> bool {
+pub fn fleeting(what: &What) -> bool {
     matches!(what, What::Tip(_) | What::Windows(_))
 }
 /// What lies behind it. Each live backdrop that opens above the bar or closes again makes all of the bar flash, so what comes
@@ -942,19 +938,26 @@ impl Surface {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
             let mut next = Page::new(cx, &self.glass)?;
-            // The selection frame crosses over from the old page.
-            if let Some(at) = ring {
-                let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.pal.accent)?;
-                f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
-                next.root.Children()?.InsertAtTop(&f.visual)?;
-                next.size = px(r, cx.scale);
-                self.glass.pin(&next.root, next.size.w, next.size.h)?;
-                self.glass.pin(&next.above, next.size.w, next.size.h)?;
-                next.ring = Some(f);
-            }
-            next.paint(cx, &self.glass, what, r, false)?;
+            let mut fill = || -> Result<()> {
+                // The selection frame crosses over from the old page.
+                if let Some(at) = ring {
+                    let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.pal.accent)?;
+                    f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
+                    next.root.Children()?.InsertAtTop(&f.visual)?;
+                    next.size = px(r, cx.scale);
+                    self.glass.pin(&next.root, next.size.w, next.size.h)?;
+                    self.glass.pin(&next.above, next.size.w, next.size.h)?;
+                    next.ring = Some(f);
+                }
+                next.paint(cx, &self.glass, what, r, false)
+            };
+            // Half a page must not stay behind.
+            fill().inspect_err(|_| next.remove(&self.glass))?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
-            if !into.is_zero() {
+            let enter = || -> Result<()> {
+                if into.is_zero() {
+                    return Ok(());
+                }
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
                     fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
@@ -962,10 +965,14 @@ impl Surface {
                     v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
                     zoom(v, Some(0.95), 1.0, into * 3)?;
                 }
-            }
+                Ok(())
+            };
+            // The pages change places even if they do not move: one of them would stay for good.
+            let entered = enter();
             let was = std::mem::replace(&mut self.page, next);
-            was.leave(out)?;
+            let left = was.leave(out);
             self.old.push((was, Instant::now() + out));
+            entered.and(left)?;
         } else if sized || other || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
@@ -980,12 +987,12 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
-        next.paint(cx, &self.glass, &self.what, self.rect, false)?;
+        next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
-            b.resume(cx, &self.what, old.scroll)?;
+            b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;
         }
         if let (Some(b), Some(old)) = (&mut next.day, &self.page.day) {
-            b.resume(cx, &self.what, old.scroll)?;
+            b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;
         }
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         Ok(())
@@ -1008,6 +1015,13 @@ impl Surface {
     }
 }
 
+fn hover_neighbors(a: Rect, r: Rect) -> bool {
+    // Rounding both edges in px can give equal logical slots widths one pixel apart.
+    let dx = (a.cx() - r.cx()).abs();
+    let dy = (a.cy() - r.cy()).abs();
+    (a.w - r.w).abs() <= 1.0 && dx.min(dy) < 1.0 && dx.hypot(dy) < r.w.max(r.h) * 1.6
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1016,6 +1030,16 @@ mod tests {
         let live = |what: What| matches!(behind(&Backdrop::Live, &what), Backdrop::Live);
         assert!(!live(What::Tip("Editor".into())) && !live(What::Windows("editor".into())));
         assert!(live(What::Island(smooth_core::config::Island::Apps)) && live(What::Start) && live(What::Menu(crate::state::Menu::System)));
+    }
+    #[test]
+    fn tray_hover_slides_in_both_directions_at_110_dpi() {
+        let [a, b, c] = [5.0, 37.0, 69.0].map(|x| px(rect(x, 0.0, 32.0, 32.0), 110.0 / 96.0));
+        for (from, to) in [(a, b), (b, a), (b, c), (c, b)] {
+            assert!(hover_neighbors(from, to));
+        }
+        assert!(!hover_neighbors(a, c));
+        assert!(!hover_neighbors(a, b.offset(0.0, 2.0)));
+        assert!(!hover_neighbors(a, rect(b.x, b.y, a.w + 2.0, b.h)));
     }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {

@@ -211,8 +211,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     looks.again();
                 }
                 Ok(Cmd::Clear) => {
-                    let _ = l.ClearNotifications();
-                    gone.extend(last.iter().map(|n| n.id));
+                    // `ClearNotifications` finds nothing unless the program was installed as a package.
+                    for n in &last {
+                        let _ = l.RemoveNotification(n.id);
+                        gone.insert(n.id);
+                    }
                     looks.again();
                 }
                 Ok(Cmd::Look) => looks.again(),

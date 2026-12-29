@@ -9,6 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Shape, Solid, Thumbs};
+use smooth_core::color::Color;
 use smooth_core::config::{Bar, Edge, Island};
 use smooth_core::layout::Placed;
 use smooth_core::stand::{self, Follows, Rest, Run, Stand};
@@ -323,8 +324,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&desk)?;
         pin(&desk, st.cfg.bar.edge, m.h)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
-        let glow = st.pal.accent;
-        let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
+        let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), Self::glow(st))?;
         desk.Children()?.InsertAtTop(&touch.visual)?;
         desk.Children()?.InsertAtTop(&bars)?;
         desk.Children()?.InsertAtTop(&panels)?;
@@ -346,7 +346,7 @@ impl Overlay {
             bars,
             panels,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), st.cfg.bar.edge == Edge::Top)?,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -398,6 +398,9 @@ impl Overlay {
             0.55
         }
     }
+    fn glow(st: &State) -> Color {
+        st.pal.accent.alpha(0.55)
+    }
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
@@ -427,13 +430,18 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), st.cfg.bar.edge == Edge::Top)?;
+        let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
-            s.redo(&cx, &self.style)?;
+        // As in `refresh`, one that fails does not keep the others from it.
+        for (i, s) in &mut self.bar {
+            done = done.and(s.redo(&cx, &style_at(&self.style, st, *i)));
+        }
+        for s in [&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten() {
+            done = done.and(s.redo(&cx, &self.style));
         }
         self.target = None;
-        Ok(())
+        done.and(self.touch.tint(Self::glow(st)))
     }
 
     /// How high the strip is that is kept free of windows, in pixels. What is only a curve needs none.
@@ -595,11 +603,20 @@ impl Overlay {
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
 
+        // One island that cannot be painted must not take the others with it: each one stays known, or it could never be
+        // taken away again. The first thing that went wrong is told at the end.
+        let mut failed = Ok(());
+        let mut note = |r: Result<()>| {
+            if failed.is_ok() {
+                failed = r;
+            }
+        };
+        let mut shut = false;
         // Glass is made for what an island can become, so one that is told to rest in another way, or in another colour, gets a new
         // one.
         let (mut old, turned): (Vec<_>, Vec<_>) = std::mem::take(&mut self.bar).into_iter().partition(|b| self.joints.contains(&(b.0, layout::joint(st, b.0))));
         for (i, s) in turned {
-            part(&mut self.carriers, &mut self.leaving, motion, i, s)?;
+            note(part(&mut self.carriers, &mut self.leaving, motion, i, s));
         }
         for (((i, r), shared), (_, joint)) in places.iter().zip(shared).zip(&joints) {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or_else(|| self.looks.what(st, *i));
@@ -608,59 +625,76 @@ impl Overlay {
                     let (_, mut s) = old.remove(k);
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = s.what.closed() && !what.closed();
+                    shut |= !s.what.closed() && what.closed();
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
-                    s.update(&cx, &what, *r, dirty, spring)?;
-                    s.glass.sides(shared, spring)?;
-                    s.glass.mark(mark(*i), shared, spring, motion.swap())?;
-                    if opens || held {
-                        s.glass.lift(0.0, motion.feedback())?;
-                        // Panels lie above the other islands.
-                        if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
-                            self.bars.Children()?.Remove(&c.visual)?;
-                            self.bars.Children()?.InsertAtTop(&c.visual)?;
+                    let mut update = || -> Result<()> {
+                        // It is raised in any case: when painting is tried again, it counts as open already.
+                        let painted = s.update(&cx, &what, *r, dirty, spring);
+                        s.glass.sides(shared, spring)?;
+                        s.glass.mark(mark(*i), shared, spring, motion.swap())?;
+                        if opens || held {
+                            s.glass.lift(0.0, motion.feedback())?;
+                            // Panels lie above the other islands.
+                            if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
+                                self.bars.Children()?.Remove(&c.visual)?;
+                                self.bars.Children()?.InsertAtTop(&c.visual)?;
+                            }
                         }
-                    }
-                    if *i == Island::Apps {
-                        s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
-                    }
+                        if *i == Island::Apps {
+                            s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
+                        }
+                        painted
+                    };
+                    note(update());
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, foot(st.cfg.bar.edge_of(*i)))?;
+                    let style = style_at(&self.style, st, *i);
                     let top = st.cfg.bar.edge_of(*i) == Edge::Top;
-                    let up = if top { 1.0 } else { -1.0 };
-                    match joint {
-                        Joint::Plain => {}
-                        Joint::Black => s.glass.join(up, self.scale, Solid::Black, &self.style, &st.pal)?,
-                        Joint::Small => s.glass.shrink(up, self.scale, &self.style, &st.pal)?,
+                    let make = || -> Result<(Surface, Carrier)> {
+                        let s = Surface::new(&cx, &style, size, &what, *r, foot(st.cfg.bar.edge_of(*i)))?;
+                        let up = if top { 1.0 } else { -1.0 };
+                        match joint {
+                            Joint::Plain => {}
+                            Joint::Black => s.glass.join(up, self.scale, Solid::Black, &style, &st.pal)?,
+                            Joint::Small => s.glass.shrink(up, self.scale, &style, &st.pal)?,
+                        }
+                        s.glass.sides(shared, None)?;
+                        s.glass.mark(mark(*i), shared, None, Duration::ZERO)?;
+                        let c = Carrier::new(&self.gfx, &s.glass)?;
+                        self.bars.Children()?.InsertAtTop(&c.visual)?;
+                        Ok((s, c))
+                    };
+                    match make() {
+                        Ok((s, c)) => {
+                            note(if first || !self.shows(*i) {
+                                c.stow().and_then(|_| s.glass.show())
+                            } else {
+                                let from = match (layout::lift(st, self.ctx, *i, *r) == 0.0, top) {
+                                    (true, true) => (r.cx(), r.y),
+                                    (true, false) => (r.cx(), r.bottom()),
+                                    _ => r.center_point(),
+                                };
+                                s.glass.pop_in((from.0 * self.scale, from.1 * self.scale), motion.popover())
+                            });
+                            self.carriers.push((*i, c));
+                            self.bar.push((*i, s));
+                        }
+                        Err(e) => note(Err(e)),
                     }
-                    s.glass.sides(shared, None)?;
-                    s.glass.mark(mark(*i), shared, None, Duration::ZERO)?;
-                    let c = Carrier::new(&self.gfx, &s.glass)?;
-                    self.bars.Children()?.InsertAtTop(&c.visual)?;
-                    if first || !self.shows(*i) {
-                        c.stow()?;
-                        s.glass.show()?;
-                    } else {
-                        let from = match (layout::lift(st, self.ctx, *i, *r) == 0.0, top) {
-                            (true, true) => (r.cx(), r.y),
-                            (true, false) => (r.cx(), r.bottom()),
-                            _ => r.center_point(),
-                        };
-                        s.glass.pop_in((from.0 * self.scale, from.1 * self.scale), motion.popover())?;
-                    }
-                    self.carriers.push((*i, c));
-                    self.bar.push((*i, s));
                 }
             }
         }
+        if shut {
+            self.freshen();
+        }
         for (i, s) in old {
-            part(&mut self.carriers, &mut self.leaving, motion, i, s)?;
+            note(part(&mut self.carriers, &mut self.leaving, motion, i, s));
         }
         self.joints = joints;
 
@@ -693,35 +727,45 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    note(s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) }));
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
-                    let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
-                    self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    let make = || -> Result<Surface> {
+                        let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                        self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                        Ok(s)
+                    };
+                    let s = match make() {
+                        Ok(s) => s,
+                        Err(e) => {
+                            note(Err(e));
+                            continue;
+                        }
+                    };
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if anchor.1 == 1.0 { r.bottom() } else { r.y }),
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    note(s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time));
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    note(s.glass.pop_out(motion.popover().mul_f32(0.8)));
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
             }
         }
-        self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
+        note(self.haul(st, motion, shown.cargo.as_ref(), dirty));
         if self.cargo.is_none() {
             self.pictures(motion);
         }
         self.mask(st);
-        Ok(())
+        failed
     }
 
     /// Take the settings along with the pointer, without a spring. Returns how far from the middle they are now.
@@ -762,15 +806,17 @@ impl Overlay {
                 // At once: it takes the place of what the pointer was on.
                 let s = Surface::new(&cx, &self.style, size, what, *r, (0.0, 0.0))?;
                 self.panels.Children()?.InsertAtTop(&s.glass.root)?;
-                s.glass.show()?;
+                let shown = s.glass.show();
                 self.cargo = Some(s);
+                shown?;
             }
             (Some(_), None) => {
                 let s = self.cargo.take().unwrap();
-                s.glass.pop_out(motion.popover())?;
+                let gone = s.glass.pop_out(motion.popover());
                 self.leaving.push((s, None));
                 self.thumbs.clear();
                 self.thumbs_for.clear();
+                gone?;
             }
             (None, None) => {}
         }
@@ -1264,6 +1310,14 @@ impl Overlay {
         (to != then).then(|| now + left)
     }
 
+    /// What was open is gone, but the blur of the islands may still be the one from before.
+    fn freshen(&self) {
+        if matches!(self.style.backdrop, Backdrop::Live) {
+            for (_, s) in &self.bar {
+                let _ = s.glass.freshen();
+            }
+        }
+    }
     /// Finish what was scheduled. Returns when to look again.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
@@ -1275,12 +1329,15 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             soon(s.tick(now));
         }
+        let mut gone = false;
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);
             soon(t);
             // A surface on its way out lives until its glass is hidden.
             let keep = s.glass.leaving();
             if !keep {
+                // What comes and goes all the time has no blur of its own.
+                gone |= !crate::surface::fleeting(&s.what);
                 let _ = match c {
                     Some(c) => self.bars.Children().and_then(|k| k.Remove(&c.visual)),
                     None => self.panels.Children().and_then(|k| k.Remove(&s.glass.root)),
@@ -1288,6 +1345,9 @@ impl Overlay {
             }
             keep
         });
+        if gone {
+            self.freshen();
+        }
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
             self.thumbs_for.clear();
@@ -1353,10 +1413,18 @@ fn alone(bar: &Bar, stands: &BTreeMap<Island, Stand>) -> bool {
 }
 /// An island has no place here any more, or gets another glass: it fades with whatever carries it.
 fn part(carriers: &mut Vec<(Island, Carrier)>, leaving: &mut Vec<(Surface, Option<Carrier>)>, motion: Motion, i: Island, s: Surface) -> Result<()> {
-    s.glass.pop_out(motion.popover())?;
+    let gone = s.glass.pop_out(motion.popover());
     let c = carriers.iter().position(|c| c.0 == i).map(|k| carriers.remove(k).1);
     leaving.push((s, c));
-    Ok(())
+    gone
+}
+
+/// The shadow falls towards the edge an island belongs to.
+fn style_at(bar: &GlassStyle, st: &State, i: Island) -> GlassStyle {
+    match st.cfg.bar.edge_of(i) == st.cfg.bar.edge {
+        true => bar.clone(),
+        false => bar.mirrored(),
+    }
 }
 
 /// `left, top, right, bottom, radius` in pixels of the screen.

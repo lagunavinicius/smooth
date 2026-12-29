@@ -121,6 +121,9 @@ struct TrayMenu {
     focus: MenuFocus,
 }
 
+/// How often painting is tried again after it failed, with twice the time in between each time: a minute in all. After
+/// that it waits for something that has everything painted.
+const PAINT_AGAIN: u32 = 8;
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
 /// How long the pointer rests on something, in milliseconds, before it opens after having called it.
@@ -272,6 +275,8 @@ pub struct App {
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
     failed: u32,
+    /// How often in a row not everything could be painted.
+    unpainted: u32,
     pub tray_click: Option<(usize, Instant)>,
     pub tray_hover: tray::Hover,
     /// Apps being started, how many windows each had before, and how many hops are left.
@@ -427,6 +432,7 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
+            unpainted: 0,
             tray_click: None,
             tray_hover: Default::default(),
             starting: vec![],
@@ -576,6 +582,7 @@ impl App {
         let was = self.st.lyrics.beside && self.panel() == Some(&What::Music);
         self.st.lyrics.beside = crate::lyrics::beside(was, &self.st.words());
         let mut failed = false;
+        let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
@@ -585,12 +592,23 @@ impl App {
                 s.recover_thumbs();
             }
             self.restyle();
+            (failed, whole) = (false, true);
             for s in &mut self.screens {
-                let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
+                failed |= s.refresh(&self.st, self.motion, &self.shown, topic::ALL).is_err();
             }
         }
         if self.screens.iter_mut().fold(false, |any, s| std::mem::take(&mut s.moved) | any) {
             self.after(Tick::Look, 0);
+        }
+        if !failed {
+            // Others may have been painted while the one that failed was not asked.
+            if whole {
+                self.unpainted = 0;
+            }
+        } else if self.unpainted < PAINT_AGAIN {
+            // What has changed is forgotten by now, and a page may be half done, so everything starts over.
+            self.after(Tick::Restyle, 250 << self.unpainted);
+            self.unpainted += 1;
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
@@ -774,7 +792,7 @@ impl App {
                 for s in &mut self.screens {
                     s.check_strip(&self.st);
                 }
-                self.after(Tick::Look, 2000);
+                self.after(Tick::Look, self.pause());
             }
             Tick::Call => {
                 let over = self.on_island();
@@ -866,7 +884,7 @@ impl App {
                     self.agents_at = now;
                     jobs::agents(&self.link);
                 }
-                self.after(Tick::Agents, 2000);
+                self.after(Tick::Agents, self.pause());
             }
             Tick::Agents => {
                 (self.agents_at, self.st.agents) = (None, None);
@@ -991,12 +1009,19 @@ impl App {
                 self.dirty |= topic::CLOCK;
                 if on {
                     self.after(Tick::Display, 1500);
+                    self.after(Tick::Look, 0);
+                    if self.st.cfg.alerts.agents != Agents::Off {
+                        self.after(Tick::Agents, 0);
+                    }
                 }
             }
             Ev::Power => {
                 if self.power() {
                     self.refresh_power();
                 }
+            }
+            Ev::Plan => {
+                let _ = self.to.power.send(power::Pick::Refresh);
             }
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
@@ -1029,6 +1054,8 @@ impl App {
 
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
+        /// The title or the icon of a window is another one.
+        const REDRAW: u32 = 6;
         const FLASH: u32 = 0x8006;
         if code == FLASH && self.pass_to(h) {
             return;
@@ -1054,7 +1081,19 @@ impl App {
                 }
             }
         }
-        self.after(Tick::Windows, 40);
+        // Some programs count in their title, many times a second. A window that is not known yet cannot wait: it may have
+        // had no title until now.
+        let only_words = code == REDRAW && self.st.owner.contains_key(&h);
+        self.after(Tick::Windows, if only_words { 500 } else { 40 });
+    }
+    /// How long until the next look at something that does not say when it changes. While nobody can see the screen that
+    /// is seldom, but not never.
+    fn pause(&self) -> u64 {
+        if self.visible {
+            2000
+        } else {
+            30_000
+        }
     }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
@@ -1698,13 +1737,13 @@ impl App {
 
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
-        let list = self.lister.list();
+        let all = self.lister.list();
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
         let pins = st.pins().to_vec();
         let mut owner = HashMap::new();
-        for w in &list {
+        for (w, _) in &all {
             let was = st.owner.get(&w.hwnd).map_or("", |o| o);
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
             let id = own.unwrap_or_else(|| {
@@ -1718,6 +1757,16 @@ impl App {
             });
             owner.insert(w.hwnd, id);
         }
+        let left_out = smooth_core::tasks::left_out(all.iter().map(|(w, aside)| (owner[&w.hwnd].as_str(), *aside)));
+        for id in owner.values() {
+            if id.contains(":\\") && !st.apps.iter().any(|a| a.id == *id) && !st.names.contains_key(id) {
+                st.names.insert(id.clone(), util::file_stem(id));
+                jobs::describe(&self.link, id.clone());
+            }
+        }
+        let list: Vec<wins::Win> = all.into_iter().filter(|(w, aside)| smooth_core::tasks::shown(&owner[&w.hwnd], *aside, &st.cfg.bar.always_show)).map(|w| w.0).collect();
+        // From here on the others do not exist.
+        owner.retain(|h, _| list.iter().any(|w| w.hwnd == *h));
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
@@ -1726,18 +1775,17 @@ impl App {
             self.pins_were.clone_from(&pins);
         }
         let tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
-        for id in owner.values() {
-            if id.contains(":\\") && !st.apps.iter().any(|a| a.id == *id) && !st.names.contains_key(id) {
-                st.names.insert(id.clone(), util::file_stem(id));
-                jobs::describe(&self.link, id.clone());
-            }
-        }
         for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\") && st.icons.borrow().contains_key(&t.id)) {
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
         if tasks != st.tasks || list != st.wins {
             self.dirty |= topic::APPS;
+        }
+        if left_out != st.left_out {
+            // The settings list them.
+            st.left_out = left_out;
+            self.dirty |= topic::VIEW;
         }
         st.attention.retain(|h| owner.contains_key(h));
         let prompt = list.iter().map(|w| w.hwnd).find(|h| wins::waiting_prompt(*h));
@@ -2668,7 +2716,7 @@ impl App {
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
-        if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
+        if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show {
             self.windows();
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {

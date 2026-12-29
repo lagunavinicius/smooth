@@ -5,6 +5,7 @@ use crate::ui::g;
 use smooth_core::config::{AppsOn, Bar, Config, DiskShows, Edge, Island, MusicColor};
 use smooth_core::i18n::tr;
 use smooth_core::stand::{has_summary, Rest};
+use smooth_core::tasks::Aside;
 use std::rc::Rc;
 
 /// One thing that can be chosen. How it looks is up to whoever shows it.
@@ -17,8 +18,10 @@ pub enum Row {
         off: &'static str,
         act: Act,
     },
+    /// Those that belong to a part can become many.
     Switch {
-        title: &'static str,
+        part: Option<Part>,
+        title: String,
         sub: &'static str,
         on: bool,
         act: Act,
@@ -50,6 +53,8 @@ pub enum Row {
         sub: &'static str,
     },
     Note(&'static str),
+    /// What the rows below it are about.
+    Head(&'static str),
 }
 
 pub fn glyph(i: Island) -> char {
@@ -97,6 +102,32 @@ fn set(f: impl Fn(&mut Config) + 'static) -> Act {
     Act::Set(Rc::new(f))
 }
 
+fn switch(title: &str, sub: &'static str, on: bool, f: impl Fn(&mut Config) + 'static) -> Row {
+    Row::Switch { part: None, title: title.into(), sub, on, act: set(f) }
+}
+
+/// The apps with windows that ask to be left out, each with a switch for showing them all the same.
+fn left_out(st: &State) -> Vec<Row> {
+    let shown = &st.cfg.bar.always_show;
+    // Those that were chosen stay in the list while they are closed, or they could not be switched off.
+    let closed = shown.iter().filter(|id| !st.left_out.iter().any(|a| a.0 == **id)).map(|id| (id, ""));
+    let open = st.left_out.iter().map(|(id, why)| match why {
+        Aside::Asked => (id, tr("Asks to be left out")),
+        Aside::ClickThrough => (id, tr("Lets clicks through")),
+    });
+    let apps = open.chain(closed).map(|(id, sub)| {
+        let (k, on) = (id.clone(), shown.contains(id));
+        let act = set(move |c| if on { c.bar.always_show.retain(|x| *x != k) } else { c.bar.always_show.push(k.clone()) });
+        Row::Switch { part: Some(Part::Always), title: st.app_name(id), sub, on, act }
+    });
+    let mut v: Vec<Row> = apps.collect();
+    if !v.is_empty() {
+        v.insert(0, Row::Head(part_name(Part::Always)));
+        v.insert(1, Row::Note(tr("Windows of these apps stay out of the bar and Alt+Tab, as in Windows. Switch on the ones you miss.")));
+    }
+    v
+}
+
 /// Whether an island is there. The pill, the apps and the clock always are.
 pub fn there(bar: &Bar, i: Island) -> Option<Row> {
     let on = bar.has(i);
@@ -136,21 +167,17 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
                 let items = items.map(|(label, on)| (label, bar.apps_on == on, set(move |c| c.bar.apps_on = on)));
                 v.push(Row::Pick { part: Part::OpenApps, sub: tr("On the bar of each screen"), items: items.into() });
             }
-            v.push(Row::Switch {
-                title: tr("Middle-click to close an app"),
-                sub: tr("Closes all its windows instead of opening a new one"),
-                on: bar.middle_click_closes,
-                act: set(|c| c.bar.middle_click_closes ^= true),
-            });
+            v.push(switch(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true));
             let value = (bar.icon_size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN);
             v.push(Row::Slide { title: tr("App icon size"), value, shown: format!("{} px", bar.icon_size as u32), slide: Slide::IconSize });
-            v.push(Row::Switch { title: tr("Magnify icons"), sub: "", on: bar.magnify, act: set(|c| c.bar.magnify ^= true) });
-            v.push(Row::Switch { title: tr("Show names while pointing"), sub: "", on: bar.labels, act: set(|c| c.bar.labels ^= true) });
+            v.push(switch(tr("Magnify icons"), "", bar.magnify, |c| c.bar.magnify ^= true));
+            v.push(switch(tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true));
             v.extend(bar.hidden_apps.iter().map(|id| {
                 let gone = id.clone();
                 let act = set(move |c| c.bar.hidden_apps.retain(|x| *x != gone));
                 Row::Do { part: Some(Part::Hidden), title: st.app_name(id), sub: tr("Hidden from the bar"), label: tr("Show again"), act }
             }));
+            v.extend(left_out(st));
         }
         Island::Disk if bar.has(i) => {
             let items = [(tr("Free space"), DiskShows::Free), (tr("Activity"), DiskShows::Activity)];
@@ -173,8 +200,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
                 let items = [(tr("Black"), MusicColor::Black), (tr("As the bar"), MusicColor::Bar)];
                 let items = items.map(|(label, on)| (label, bar.music_color == on, set(move |c| c.bar.music_color = on)));
                 v.push(Row::Pick { part: Part::Colour, sub: "", items: items.into() });
-                let act = set(|c| c.bar.lyrics ^= true);
-                v.push(Row::Switch { title: tr("Lyrics beside the player"), sub: tr("Sends title, artist and length of each song to lrclib.net"), on: bar.lyrics, act });
+                v.push(switch(tr("Lyrics beside the player"), tr("Sends title, artist and length of each song to lrclib.net"), bar.lyrics, |c| c.bar.lyrics ^= true));
             }
             v.push(Row::Lead { page: Page::Look, sub: tr("Colour from the album cover") });
         }
@@ -191,6 +217,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Disk => tr("On the disk island"),
         Part::OpenApps => tr("Open apps"),
         Part::Hidden => tr("Hidden from the bar"),
+        Part::Always => tr("Always show"),
     }
 }
 
@@ -207,6 +234,9 @@ pub mod tests {
             let bar = &mut st.cfg.bar;
             (bar.edge, bar.all_screens, bar.hidden_apps) = (edge, true, vec!["a".into(), "b".into()]);
             Island::ALL.iter().for_each(|i| bar.put(*i, on));
+            // One of them is open, one is not, and one was never chosen.
+            bar.always_show = vec!["c".into(), "d".into()];
+            st.left_out = vec![("d".into(), Aside::Asked), ("e".into(), Aside::ClickThrough)];
             v.push(st);
         }
         v
@@ -225,7 +255,7 @@ pub mod tests {
         let of = |r: &'a Row| match r {
             Row::There { act, .. } | Row::Switch { act, .. } | Row::Do { act, .. } => vec![act],
             Row::Pick { items, .. } => items.iter().map(|i| &i.2).collect(),
-            Row::Slide { .. } | Row::Lead { .. } | Row::Note(_) => vec![],
+            Row::Slide { .. } | Row::Lead { .. } | Row::Note(_) | Row::Head(_) => vec![],
         };
         rows.iter().flat_map(of).collect()
     }
@@ -278,7 +308,7 @@ pub mod tests {
         let all: Vec<Row> = Island::ALL.iter().flat_map(|i| rows(&st, *i)).collect();
         let made = after(&st.cfg, acts(&all).into_iter());
         type Get = fn(&Bar) -> String;
-        let old: [(&str, Get); 11] = [
+        let old: [(&str, Get); 12] = [
             ("colour of the music", |b| format!("{:?}", b.music_color)),
             ("music at the top", |b| format!("{}", b.music_top)),
             ("lyrics", |b| format!("{}", b.lyrics)),
@@ -288,6 +318,7 @@ pub mod tests {
             ("magnify", |b| format!("{}", b.magnify)),
             ("names", |b| format!("{}", b.labels)),
             ("hidden apps", |b| format!("{:?}", b.hidden_apps)),
+            ("windows left out", |b| format!("{:?}", b.always_show)),
             ("rest", |b| format!("{:?}", b.rest)),
             ("islands", |b| format!("{:?}", b.order)),
         ];

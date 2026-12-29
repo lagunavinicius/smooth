@@ -3,6 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
 use smooth_core::layout::land;
+use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -78,27 +79,25 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
 
 /// A window that is there to stay, and not a menu or the like?
 pub fn stays(h: isize) -> bool {
-    on_taskbar(hwnd(h))
+    on_taskbar(hwnd(h)) == Some(None)
 }
-/// Would the taskbar show it?
-fn on_taskbar(h: HWND) -> bool {
+/// Would the taskbar show it? `None` for what is no window of an app at all, otherwise whether something speaks against it.
+fn on_taskbar(h: HWND) -> Option<Option<Aside>> {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
-            return false;
+            return None;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
-        if click_through(ex) {
-            return false;
-        }
         let forced = ex.contains(WS_EX_APPWINDOW);
         if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
-            return false;
+            return None;
         }
-        // Apps may ask the taskbar to leave a window out.
-        if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() || cloaked(h) {
-            return false;
+        if cloaked(h) || matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return None;
         }
-        !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        // Apps may ask the taskbar to leave a window out (`ITaskbarList::DeleteTab`), and the mark for it may stay behind.
+        let asked = !GetPropW(h, w!("ITaskList_Deleted")).is_invalid();
+        Some(if asked { Some(Aside::Asked) } else { click_through(ex).then_some(Aside::ClickThrough) })
     }
 }
 
@@ -134,23 +133,23 @@ fn owner_of(h: HWND) -> Owner {
 }
 
 impl Lister {
-    /// Front to back.
-    pub fn list(&self) -> Vec<Win> {
+    /// Front to back, with those that are to be left out and why.
+    pub fn list(&self) -> Vec<(Win, Option<Aside>)> {
         let mut owners = self.owners.borrow_mut();
-        let out: Vec<Win> = all()
+        let out: Vec<(Win, Option<Aside>)> = all()
             .into_iter()
-            .filter(|h| on_taskbar(*h))
-            .filter_map(|h| {
+            .filter_map(|h| Some((h, on_taskbar(h)?)))
+            .filter_map(|(h, aside)| {
                 let t = title(id(h));
                 if t.is_empty() {
                     return None;
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
                 let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
-                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
+                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor }, aside))
             })
             .collect();
-        let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
+        let live: std::collections::HashSet<isize> = out.iter().map(|w| w.0.hwnd).collect();
         owners.retain(|h, _| live.contains(h));
         out
     }
@@ -782,6 +781,28 @@ mod tests {
         assert!(of(interim, Some(&format!(r"{}\system32\consent.exe", std::env::var("SystemRoot").unwrap()))), "Smooth runs as administrator");
         assert!(!of(interim, Some(r"C:\Users\me\consent.exe")), "somebody pretends");
         assert!(!of("Credential Dialog Xaml Host", None), "Windows asks for a password there");
+    }
+    #[test]
+    fn a_window_left_out_says_why() {
+        unsafe {
+            let window = |ex| CreateWindowExW(ex, w!("STATIC"), w!("aside"), WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let mark = w!("ITaskList_Deleted");
+            let plain = window(WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
+            assert_eq!(on_taskbar(plain), Some(None));
+            SetPropW(plain, mark, Some(HANDLE(1 as _))).unwrap();
+            assert_eq!(on_taskbar(plain), Some(Some(Aside::Asked)));
+            RemovePropW(plain, mark).unwrap();
+            assert_eq!(on_taskbar(plain), Some(None));
+            let glass = window(WS_EX_APPWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT);
+            assert_eq!(on_taskbar(glass), Some(Some(Aside::ClickThrough)));
+            let tool = window(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            SetPropW(tool, mark, Some(HANDLE(1 as _))).unwrap();
+            assert_eq!(on_taskbar(tool), None, "a helper, and nobody is asked about it");
+            RemovePropW(tool, mark).unwrap();
+            for w in [plain, glass, tool] {
+                DestroyWindow(w).unwrap();
+            }
+        }
     }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {

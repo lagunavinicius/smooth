@@ -264,7 +264,9 @@ impl List<'_, '_, '_> {
     /// One of the choices for an island.
     fn put(&mut self, i: Island, row: Row) {
         match row {
-            Row::There { title, sub, on, act, .. } | Row::Switch { title, sub, on, act } => self.switch(title, sub, on, act),
+            Row::There { title, sub, on, act, .. } => self.switch(title, sub, on, act),
+            Row::Switch { title, sub, on, act, .. } => self.switch(&title, sub, on, act),
+            Row::Head(s) => self.section(s),
             // Four of them side by side would not fit in every language.
             Row::Pick { part: Part::Rest, sub, items } => {
                 let label = items.iter().find(|x| x.1).map_or("", |x| x.0);

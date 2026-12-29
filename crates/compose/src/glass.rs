@@ -44,10 +44,12 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// How far down it falls; less than nothing is up.
+    shadow_drop: f32,
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, up: bool) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
@@ -58,7 +60,12 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        let drop = (reach * 0.18).round();
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, shadow_drop: if up { -drop } else { drop } })
+    }
+    /// For what lies at the other edge of the screen.
+    pub fn mirrored(&self) -> GlassStyle {
+        GlassStyle { shadow_drop: -self.shadow_drop, ..self.clone() }
     }
 }
 
@@ -140,6 +147,8 @@ pub struct Glass {
     pub(crate) props: CompositionPropertySet,
     pub(crate) backdrop: SpriteVisual,
     pub(crate) tint: SpriteVisual,
+    /// Hardly a trace of white, and only while the glass is drawn anew.
+    veil: SpriteVisual,
     pub(crate) shadow: SpriteVisual,
     pub(crate) rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -198,8 +207,10 @@ impl Glass {
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-        let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for v in [&backdrop, &tint] {
+        let (backdrop, tint, veil) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        veil.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 1, R: 255, G: 255, B: 255 })?)?;
+        veil.SetOpacity(0.0)?;
+        for v in [&backdrop, &tint, &veil] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
@@ -233,6 +244,7 @@ impl Glass {
             props,
             backdrop,
             tint,
+            veil,
             shadow,
             rim,
             content,
@@ -326,7 +338,7 @@ impl Glass {
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {}, 0)", r - s.shadow_drop)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
         if let Some(m) = &*self.mark.borrow() {
             m.glass.style(s, p)?;
@@ -424,6 +436,7 @@ impl Glass {
         self.backdrop.StartAnimation(h!("Offset"), &seam.expr(self, "Vector3(g.px - g.w * g.ax - j.wide, g.py - g.h * g.ay, 0)")?)?;
         self.backdrop.StartAnimation(h!("Size"), &seam.expr(self, "Vector2(g.w + 2 * j.wide, g.h)")?)?;
         self.tint.SetIsVisible(false)?;
+        self.veil.SetIsVisible(false)?;
         self.shadow.SetIsVisible(false)?;
         let brush = self.gfx.compositor.CreateColorBrush()?;
         brush.StartAnimation(h!("Color"), &self.ink(seam, high, low)?)?;
@@ -464,7 +477,7 @@ impl Glass {
         }
         self.trace(seam)?;
         // The shadow is that of all of it.
-        let (o, down) = (s.shadow_reach, (s.shadow_reach * 0.18).round());
+        let (o, down) = (s.shadow_reach, s.shadow_drop);
         self.shadow.StartAnimation(h!("Offset"), &expr(format!("Vector3(g.px - g.w * g.ax - {o} - {o} * {LEFT}, g.py - g.h * g.ay - {o} + {down}, 0)"))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(format!("Vector2(g.w + {o} * (2 + {LEFT} + {RIGHT}), g.h + {o} * 2)"))?)?;
         // A mark lies on the ground, and what still belongs together throws none on each other.
@@ -559,6 +572,11 @@ impl Glass {
         self.visible.set(false);
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
+    }
+    /// Have all of it drawn again for a moment. Windows keeps the blur it has until something in front of
+    /// it changes, even one that was made while other glass was open.
+    pub fn freshen(&self) -> Result<()> {
+        fade(&self.veil, Some(1.0), 0.0, Duration::from_millis(1500), Duration::ZERO)
     }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
