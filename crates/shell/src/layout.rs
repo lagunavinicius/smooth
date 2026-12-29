@@ -1653,6 +1653,15 @@ mod tests {
         });
     }
     #[test]
+    fn an_empty_tray_at_the_side_is_not_there() {
+        let sh = shared();
+        everywhere(|st, ctx, place| {
+            st.cfg.bar.show(Island::Tray, true);
+            (st.cfg.bar.places, st.tray) = ([(Island::Tray, place)].into(), vec![]);
+            assert!(all_apart(st, &sh, ctx, None, &Stands::default()).0.is_empty(), "{place:?}");
+        });
+    }
+    #[test]
     fn beside_an_upright_one_its_panels_open_into_the_screen() {
         let sh = shared();
         everywhere(|st, ctx, place| {
@@ -1673,6 +1682,7 @@ mod tests {
                 let r = crate::overlay::place_of(st, &sh, ctx, &panel);
                 let is = whole(st, &sh, ctx, i);
                 assert!(on_screen(ctx, r) && apart(r, is), "{i:?} {place:?} {r:?} {is:?}");
+                assert!(to_the_edge(st, &sh, ctx, &panel.what, r).is_none(), "what is between is the island");
                 assert!(edge.seat((ctx.w, ctx.h), r).off >= edge.seat((ctx.w, ctx.h), is).far() + 10.0, "{r:?} {is:?}");
                 (st.volume_until, st.no_place) = (None, Default::default());
             }
@@ -1767,14 +1777,17 @@ mod tests {
     #[test]
     fn it_stands_where_it_was_held() {
         let sh = shared();
-        for i in ALONE.into_iter().chain([Island::Music]) {
+        for (i, turns) in ALONE.into_iter().chain([Island::Music]).flat_map(|i| [(i, true), (i, false)]) {
             everywhere(|st, ctx, place| {
+                st.cfg.bar.set_turns(i, turns);
                 if place.x > 100.0 || i == Island::Music && st.cfg.bar.edge == Edge::Top {
                     return;
                 }
                 st.cfg.bar.music_top = true;
                 st.track = (i == Island::Music).then(|| crate::state::tests::song(true));
-                let size = Ground::new(st, &sh, ctx, i).sizes[1];
+                let ground = Ground::new(st, &sh, ctx, i);
+                assert_eq!(ground.sides.is_empty(), !turns, "one that is to lie is caught by no side");
+                let size = ground.sizes[1];
                 let to = place.lay(size, free(st, ctx)).center_point();
                 let (held, stands) = carry(st, &sh, ctx, i, &[(ctx.w / 2.0 + 200.0, ctx.h / 2.0), to]);
                 assert_eq!(held.w <= bar::PILL_H, st.cfg.bar.edge_of(i).upright(), "{i:?} {place:?} {held:?}");
