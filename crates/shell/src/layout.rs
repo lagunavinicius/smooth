@@ -255,9 +255,16 @@ pub fn to_the_edge(st: &State, ctx: Ctx, what: &What, r: Rect) -> Option<Rect> {
     })
 }
 
-/// Keep the whole row clear, even when a notification makes the pill taller.
+/// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
+fn inset(st: &State) -> f32 {
+    MARGIN + bar::pill_height(st) + 10.0
+}
+/// How tall a panel of an island can be.
+pub fn room(st: &State, ctx: Ctx) -> f32 {
+    ctx.h - if st.cfg.bar.floating_panels { inset(st) + MARGIN } else { 24.0 }
+}
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let inset = MARGIN + bar::pill_height(st) + 10.0;
+    let inset = inset(st);
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -305,7 +312,9 @@ pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
 mod tests {
     use super::*;
     use smooth_compose::Gfx;
-    use smooth_core::config::{Finish, MusicColor};
+    use smooth_core::config::{DiskShows, Finish, MusicColor};
+    use smooth_platform::power::Battery;
+    use smooth_platform::stats::{Disk, Stats};
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
@@ -351,7 +360,7 @@ mod tests {
                     can_repeat: false,
                     sources: 1,
                 });
-                let note = smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: long.into(), body: long.into(), at: 0, face: None, link: None };
+                let note = smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: long.into(), body: long.into(), at: 0, face: None, link: None, source: None };
                 st.toast = toast.then(|| Toast { note, until: Instant::now() + Duration::from_secs(600), to: To::Sender });
                 let pill = |v: Vec<(Island, Rect)>| v.into_iter().find(|p| p.0 == Island::Pill).unwrap().1;
                 let rest = pill(islands(&st, &sh, &mut ctx, None));
@@ -777,5 +786,21 @@ mod tests {
         assert!(above(&st, ctx, closed, tip, 8.0).y >= closed.bottom());
         assert!(at(&st, ctx, 700.0, 20.0, (200.0, 300.0)).y >= closed.bottom());
         assert_eq!((above(&st, ctx, low, tip, 8.0), at(&st, ctx, 700.0, 740.0, (200.0, 300.0)), at(&st, ctx, 700.0, 300.0, (200.0, 300.0))), was);
+    }
+    #[test]
+    fn a_full_load_moves_nothing() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order = vec![Island::Memory, Island::Cpu, Island::Disk, Island::Status, Island::Pill];
+        st.cfg.bar.disk = DiskShows::Activity;
+        let mut row = |percent: u8| {
+            let v = percent as f32 / 100.0;
+            st.stats = Stats { cpu: v, mem_used: percent as u64, mem_total: 100, disks: vec![Disk { busy: v, ..Default::default() }], ..Default::default() };
+            st.battery = Some(Battery { percent, charging: false, plugged: true, saver: false, minutes: None });
+            islands(&st, &sh, &mut ctx, None)
+        };
+        let before = row(99);
+        assert_eq!(before.len(), 5);
+        assert_eq!(row(100), before);
     }
 }

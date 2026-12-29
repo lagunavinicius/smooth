@@ -85,15 +85,22 @@ pub fn weather(json: &str) -> Option<Weather> {
         .filter_map(|(i, t)| Some((Date::parse(t.as_str()?)?, f(&d["temperature_2m_min"][i]), f(&d["temperature_2m_max"][i]), sky(d["weather_code"][i].as_i64()?))))
         .collect();
     Some(Weather {
-        temp: f(&c["temperature_2m"]),
-        feels: f(&c["apparent_temperature"]),
-        wind: f(&c["wind_speed_10m"]),
-        humidity: f(&c["relative_humidity_2m"]),
+        temp: c["temperature_2m"].as_f64()? as f32,
+        feels: c["apparent_temperature"].as_f64()? as f32,
+        wind: c["wind_speed_10m"].as_f64()? as f32,
+        humidity: c["relative_humidity_2m"].as_f64()? as f32,
         sky: sky(c["weather_code"].as_i64()?),
         day: c["is_day"].as_i64() != Some(0),
         hours,
         days,
     })
+}
+
+/// The address to fetch a calendar from. `webcal` is what links call it that are meant for a calendar program.
+pub fn calendar(typed: &str) -> Option<String> {
+    let (scheme, rest) = typed.trim().split_once("://")?;
+    let secure = ["https", "webcal", "webcals"].iter().any(|s| scheme.eq_ignore_ascii_case(s));
+    (secure && !rest.is_empty()).then(|| format!("https://{rest}"))
 }
 
 /// The public contributions calendar of a GitHub profile: `(date, level 0-4, count)`, oldest first.
@@ -140,6 +147,16 @@ pub fn vdf<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
 mod tests {
     use super::*;
     #[test]
+    fn calendar_addresses() {
+        for t in ["https://a.example/B.ics?k=C", "webcal://a.example/B.ics?k=C", "webcals://a.example/B.ics?k=C", "Webcal://a.example/B.ics?k=C", " HTTPS://a.example/B.ics?k=C "] {
+            assert_eq!(calendar(t).as_deref(), Some("https://a.example/B.ics?k=C"), "{t}");
+        }
+        assert_eq!(calendar("https://a.example/?next=webcal://b").as_deref(), Some("https://a.example/?next=webcal://b"));
+        for t in ["", "http://a.example/b.ics", "a.example/b.ics", "https://", "webcal:// ", "ftp://a.example"] {
+            assert_eq!(calendar(t), None, "{t}");
+        }
+    }
+    #[test]
     fn picks_a_london() {
         let t = towns(
             r#"{"results":[{"name":"London","admin1":"England","country":"United Kingdom","latitude":51.5,"longitude":-0.1},{"name":"London","admin1":"Ontario","country":"Canada","latitude":42.9,"longitude":-81.2}]}"#,
@@ -157,6 +174,20 @@ mod tests {
         .unwrap();
         assert_eq!((w.sky, w.hours.len(), w.hours[0].0, w.days[0].3), (Sky::Rain, 2, 11, Sky::Storm));
         assert!(weather("{}").is_none());
+    }
+    #[test]
+    fn a_missing_observation_is_not_a_zero_reading() {
+        let mut data = serde_json::json!({
+            "current": {"time": "2026-12-24T11:15", "weather_code": 0, "temperature_2m": 0, "apparent_temperature": 0, "wind_speed_10m": 0, "relative_humidity_2m": 80},
+            "hourly": {"time": []},
+            "daily": {"time": []}
+        });
+        assert_eq!(weather(&data.to_string()).unwrap().temp, 0.0);
+        for field in ["temperature_2m", "apparent_temperature", "wind_speed_10m", "relative_humidity_2m"] {
+            let old = data["current"][field].take();
+            assert!(weather(&data.to_string()).is_none(), "{field}");
+            data["current"][field] = old;
+        }
     }
     #[test]
     fn reads_contributions() {

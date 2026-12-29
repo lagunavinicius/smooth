@@ -682,9 +682,19 @@ impl App {
             }
             return;
         }
+        if self.screens[n].surface(slot).is_some_and(|s| s.page.out.leaves.zip(s.local(x, y)).is_some_and(|(r, (x, y))| r.contains(x, y))) {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            if steps != 0 {
+                self.turned -= steps * 120;
+                self.st.day = self.st.leaf(-steps as i64);
+                self.dirty |= topic::VIEW;
+            }
+            return;
+        }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
-            let what = s.what.clone();
-            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
+            let (what, at) = (s.what.clone(), s.local(x, y));
+            s.page.scroll(cx, &what, at, -delta as f32 / 120.0 * NOTCH)
         });
         self.hover = None;
         self.point(n, Some((x, y)));
@@ -855,7 +865,7 @@ impl App {
         let Some((n, slot)) = self.front() else { return };
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
-            s.page.scroll(cx, &what, f32::MIN)
+            s.page.scroll(cx, &what, None, f32::MIN)
         });
     }
 
@@ -1159,6 +1169,9 @@ impl App {
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
+                if self.screen(self.here()).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
+                    self.st.month = false;
+                }
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
                     self.set_field(None);
                     self.st.tab = Tab::Notes;

@@ -2,6 +2,7 @@
 @tags = zh-TW|zh-HK|zh-MO|zh-Hant
 @plural = one
 @decimal = .
+@half_days = 上午{}|下午{}
 @long_date = {month}{day}日 {weekday}
 @month_year = {year}年{month}
 @months = 1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月
@@ -14,6 +15,7 @@
 @add_tomorrow = 明天, 明日
 @add_after_tomorrow = 後天
 @add_days = 星期一, 週一, 禮拜一 | 星期二, 週二, 禮拜二 | 星期三, 週三, 禮拜三 | 星期四, 週四, 禮拜四 | 星期五, 週五, 禮拜五 | 星期六, 週六, 禮拜六 | 星期日, 星期天, 週日, 禮拜日, 禮拜天
+@add_ordinals = 日, 號
 @add_am = 上午, 早上, 凌晨, 早晨
 @add_pm = 下午, 晚上, 傍晚, 中午
 @add_clock = 點, 點鐘, 時

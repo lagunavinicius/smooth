@@ -160,7 +160,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
                 (
-                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
+                    format!("{}: {}. {}", t.note.whole_sender(), t.note.title, t.note.body),
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
@@ -394,7 +394,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(8.0);
                     f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
                     f.gap(3.0);
-                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
+                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), 12.5, 400, c.dim);
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
@@ -415,15 +415,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
             gauge(f, v, g::MEMORY);
             f.gap(8.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            f.sized(&percent(v), &percent(1.0), 13.0, 600, c.text);
             f.gap(6.0);
-            f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
+            // As wide as with a digit after the point, which is not always there.
+            const GB: u64 = 1 << 30;
+            f.sized(&bytes(s.mem_used), &bytes(s.mem_total / GB * GB + GB * 4 / 5), 12.5, 400, c.dim);
         }
         Island::Cpu => {
             let v = st.stats.cpu;
             f.icon(g::CPU, 15.0, c.dim);
             f.gap(7.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            f.sized(&percent(v), &percent(1.0), 13.0, 600, c.text);
             f.gap(8.0);
             f.add(52.0, |ui, r| {
                 let mut h: Vec<f32> = st.cpu.iter().copied().collect();
@@ -447,7 +449,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 DiskShows::Activity => {
                     gauge(f, d.busy, g::DISK);
                     f.gap(8.0);
-                    f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
+                    f.sized(&percent(d.busy), &percent(1.0), 13.0, 600, c.text);
                 }
             }
         }
@@ -505,7 +507,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                f.sized(&percent(shown), &percent(1.0), 13.0, 600, c.text);
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);
@@ -793,9 +795,10 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
+            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+                ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, 11.0, r.w, 20.0), 13.5);
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
             f.gap(8.0);

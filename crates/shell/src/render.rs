@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [top] [detail] [capsule] [music-bar] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
+/// `what out.png [light] [top] [detail] [capsule] [music-bar] [12h] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -56,6 +56,9 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         if has("music-bar") {
             st.cfg.bar.music_color = MusicColor::Bar;
+        }
+        if has("12h") {
+            st.cfg.general.clock = smooth_core::config::Clock::H12;
         }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
@@ -646,6 +649,11 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         p.inner(rect(a.x, a.y - out.follow.unwrap_or(0.0), a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
                         p.unclip();
                     }
+                    if let Some((a, h)) = out.day {
+                        p.clip(a);
+                        p.inner(rect(a.x, a.y, a.w, h), |p| views::day(&mut Ui::new(p, &st, ctx)));
+                        p.unclip();
+                    }
                 })?;
                 os::image::save_png(&dir.join(file("")), &Pixels { w, h, bgra })?;
                 for k in st.wanted.borrow_mut().drain() {
@@ -756,6 +764,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 }
                 p.fill_gradient(rect(r.x, r.bottom() - soft, r.w, soft), 0.0, &[(0.0, ink.alpha(0.0)), (1.0, ink)], false);
             }
+            p.unclip();
+        }
+        if let Some((r, h)) = out.day {
+            p.clip(r);
+            p.inner(rect(r.x, r.y, r.w, h), |p| views::day(&mut Ui::new(p, st, ctx)));
             p.unclip();
         }
     });
@@ -1075,11 +1088,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         at: utc - ago,
         face: None,
         link: None,
+        source: None,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
         note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", 3000),
     ];
+    st.notes[0].source = Some("example.com".into());
     st.code = Some(Code { digits: "482913".into(), from: "Messages".into(), copied: false, until: Instant::now() + Duration::from_secs(60) });
     for (t, k) in [
         (500, StashKind::Text("https://www.rust-lang.org/learn".into())),

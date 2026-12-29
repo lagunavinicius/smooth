@@ -138,7 +138,7 @@ impl Island {
         Island::ShowDesktop,
         Island::Music,
     ];
-    /// The pill and the apps are the bar itself; the rest can be switched off.
+    /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
     }

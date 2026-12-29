@@ -1,6 +1,7 @@
 @name = Čeština
 @plural = czech
 @decimal = ,
+@half_days = {} dop.|{} odp.
 @long_date = {weekday} {day}. {month}
 @months = ledna|února|března|dubna|května|června|července|srpna|září|října|listopadu|prosince
 @months_nominative = Leden|Únor|Březen|Duben|Květen|Červen|Červenec|Srpen|Září|Říjen|Listopad|Prosinec

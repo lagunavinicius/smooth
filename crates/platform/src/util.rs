@@ -169,6 +169,10 @@ pub fn short_path(p: &std::path::Path) -> String {
 pub fn decimal_comma() -> bool {
     reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sDecimal").is_some_and(|d| d == ",")
 }
+/// Whether points part the thousands of a number there.
+pub fn thousand_points() -> bool {
+    reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sThousand").is_some_and(|d| d == ".")
+}
 
 /// Choices the user made in Windows that the shell follows.
 #[derive(Clone, Copy, Debug, PartialEq)]

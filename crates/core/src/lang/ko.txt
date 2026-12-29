@@ -1,6 +1,7 @@
 @name = 한국어
 @plural = one
 @decimal = .
+@half_days = 오전 {}|오후 {}
 @long_date = {month} {day}일 {weekday}
 @month_year = {year}년 {month}
 @months = 1월|2월|3월|4월|5월|6월|7월|8월|9월|10월|11월|12월
@@ -12,6 +13,7 @@
 @add_tomorrow = 내일
 @add_after_tomorrow = 모레
 @add_days = 월요일 | 화요일 | 수요일 | 목요일 | 금요일 | 토요일 | 일요일
+@add_ordinals = 일
 @add_am = 오전, 아침
 @add_pm = 오후, 저녁
 @add_clock = 시

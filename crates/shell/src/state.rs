@@ -813,18 +813,35 @@ impl State {
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
+    /// What there is on one day: events of the calendars, and own ones with their numbers.
+    fn planned(&self, day: Date) -> (impl Iterator<Item = &Event>, impl Iterator<Item = (usize, &OwnEvent)>) {
+        let (a, b) = (day.at(0), day.add(1).at(0));
+        (self.events.iter().filter(move |e| e.start < b && e.end.max(e.start + 1) > a), self.own.iter().enumerate().filter(move |(_, e)| e.start >= a && e.start < b))
+    }
+    /// How many that are, for the dots under a day. More than `most` are not counted.
+    pub fn count(&self, day: Date, most: usize) -> usize {
+        let (events, own) = self.planned(day);
+        events.map(drop).chain(own.map(drop)).take(most).count()
+    }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        let mut v: Vec<_> = self
-            .events
-            .iter()
-            .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
-            .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
+        let (events, own) = self.planned(day);
+        let mut v: Vec<_> = events.map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None)).collect();
+        v.extend(own.map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// The day so many leaves of the calendar further: months when a whole one is open, otherwise weeks.
+    pub fn leaf(&self, n: i64) -> Date {
+        if self.month {
+            self.day.add_months(n as i32)
+        } else {
+            self.day.add(n * 7)
+        }
+    }
+    pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
+        self.notes.iter().chain(self.toast.iter().map(|t| &t.note)).find(|n| n.id == id)
     }
     pub fn unread(&self) -> usize {
         self.notes.len()
@@ -929,15 +946,37 @@ pub mod tests {
         }
     }
     #[test]
+    fn the_calendar_turns_by_what_it_shows() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.day = Date::new(2026, 1, 31);
+        assert_eq!(st.leaf(-1), Date::new(2026, 1, 24));
+        st.month = true;
+        assert_eq!([st.leaf(1), st.leaf(-2)], [Date::new(2026, 2, 28), Date::new(2025, 11, 30)]);
+    }
+    #[test]
+    fn a_stale_notification_click_cannot_open_a_different_toast() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let note = |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None };
+        st.notes.push(note(1));
+        st.toast = Some(Toast { note: note(2), until: Instant::now(), to: To::Sender });
+        assert_eq!(st.note(1), Some(&note(1)));
+        assert_eq!(st.note(2), Some(&note(2)));
+        st.notes.clear();
+        assert_eq!(st.note(1), None);
+    }
+    #[test]
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
+        assert_eq!(st.count(d, 3), 0);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+        st.own = (0..5).map(|h| OwnEvent { title: "x".into(), start: d.at(h * 60) }).collect();
+        assert_eq!([st.count(d, 3), st.count(d, 9), st.count(d.add(1), 3), st.count(d.add(2), 3)], [3, 6, 1, 0]);
     }
     #[test]
     fn a_prompt_waits_in_the_pill_and_lets_what_is_short_go_first() {

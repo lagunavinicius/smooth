@@ -267,7 +267,7 @@ impl App {
                 }
             }
             Act::NoteOpen(id) => {
-                let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
+                let note = self.st.note(id).cloned();
                 self.dismiss(id);
                 match note {
                     Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
@@ -296,6 +296,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
+                // The one for a to-do may have to leave.
+                self.set_field(None);
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
@@ -626,6 +628,7 @@ impl App {
                         if f == Field::Todo {
                             self.st.day = day;
                         }
+                        self.written = Some(self.st.own.len() - 1);
                     }
                 }
                 clear(self);
@@ -653,10 +656,7 @@ impl App {
                 }
             }
             Field::Calendar => {
-                let url = text.replacen("webcal://", "https://", 1);
-                if url.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
-                } else if url.starts_with("https://") {
+                if let Some(url) = smooth_core::feeds::calendar(&text) {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
@@ -664,6 +664,8 @@ impl App {
                             c.feeds.calendars.push(url)
                         }
                     });
+                } else if !text.is_empty() {
+                    self.say(tr("Only addresses that start with https:// work"), "");
                 }
             }
             Field::Limits => {

@@ -275,6 +275,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
+pub use home::{crowded_out, day, day_row};
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     ui.c = palette(ui.st, w);

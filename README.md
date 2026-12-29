@@ -109,6 +109,10 @@ To keep a notification-area icon on the bar, open quick settings and choose *Pin
 You can also use *Settings → Islands → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 
+If a message shows twice, as a banner of Windows and in the pill, choose one of them under *Settings → Notifications*. To keep the pill,
+click *Open settings* beside *Windows shows its own banners too* and turn off the banners of that app, but leave its notifications in the
+notification center on: Smooth reads them there. To keep the banner, turn off *Show in the pill*.
+
 ## Your taskbar always comes back
 
 Replacing a part of the system is only acceptable if it can never leave you without one.

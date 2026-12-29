@@ -183,8 +183,12 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
-    /// The scrolled part goes there by itself: this height of it is at the top.
+    /// The same for the list of the day.
+    pub day: Option<(Rect, f32)>,
+    /// `body` goes there by itself: this height of it is at the top.
     pub follow: Option<f32>,
+    /// Where the wheel turns the leaves of the calendar.
+    pub leaves: Option<Rect>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
@@ -339,6 +343,11 @@ impl<'a, 'p> Ui<'a, 'p> {
         let s = self.spot(r, placeholder, 14.0, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
+        // A plus adds what was typed, like Enter. An input method has to finish its word first.
+        if glyph == Some(g::ADD) && self.st.drafts.get(&f).is_some_and(|t| !t.text.trim().is_empty() && !t.composing()) {
+            let side = r.h - 8.0;
+            self.spot(rect(r.x + 23.0, r.cy(), 0.0, 0.0).center(side, side), placeholder, side / 2.0, Act::Submit(f));
+        }
         self.edit(a, f, placeholder, size);
     }
     /// The text of a field, its selection, inline IME composition and caret.
@@ -397,6 +406,21 @@ impl<'a, 'p> Ui<'a, 'p> {
             },
         }
     }
+    /// The title of a notification, and the website it comes from. A website writes the title itself, but not its address, so
+    /// a long title never pushes that out.
+    pub fn headline(&self, title: &str, site: Option<&str>, r: Rect, size: f32) {
+        let Some(site) = site else { return self.text(title, r, size, 600, self.c.text) };
+        let wide = |s: &str| self.p.measure(s, 11.5, 400).ceil() + 2.0;
+        let w = wide(site).min(r.w * 0.5);
+        let mut site = site.to_string();
+        // The end of an address tells whose it is.
+        while wide(&site) > w && !site.contains(' ') && site.chars().count() > 2 {
+            site = format!("…{}", site.chars().skip(2).collect::<String>());
+        }
+        let t = (self.p.measure(title, size, 600).ceil() + 2.0).min(r.w - w - 8.0);
+        self.text(title, rect(r.x, r.y, t, r.h), size, 600, self.c.text);
+        self.text(&site, rect(r.x + t + 8.0, r.y + 1.0, w, r.h), 11.5, 400, self.c.dim);
+    }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
     pub fn sender(&self, n: &smooth_platform::notify::Note, r: Rect) {
         let app = if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(self.st.sender(n)) };
@@ -450,13 +474,77 @@ pub fn bytes(n: u64) -> String {
         n if n >= 1e6 => (n / 1048576.0, "MB"),
         _ => (n / 1024.0, "KB"),
     };
-    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+    let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { tenths(v) };
+    format!("{s} {}", smooth_core::i18n::tr(u))
+}
+/// With a digit after the point, unless that is a zero: `1.5`, but `80`.
+pub fn tenths(v: f64) -> String {
+    let s = format!("{v:.1}");
+    match s.strip_suffix(".0") {
+        Some(whole) => whole.into(),
+        None if smooth_core::i18n::decimal_comma() => s.replace('.', ","),
+        None => s,
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use smooth_core::edit::{Preedit, TextBox};
+    use windows::System::DispatcherQueueController;
+    use windows::Win32::System::WinRT::*;
+
+    /// Draws views out of sight, to see what they record.
+    pub struct Easel {
+        gfx: Rc<smooth_compose::Gfx>,
+        _queue: DispatcherQueueController,
+    }
+    impl Easel {
+        pub fn new() -> Self {
+            // The compositor wants a queue on its thread.
+            let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+            let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+            Self { gfx: smooth_compose::Gfx::new().unwrap(), _queue }
+        }
+        pub fn draw(&self, st: &State, ctx: Ctx, (w, h): (f32, f32), view: impl FnOnce(&mut Ui)) -> Out {
+            let mut out = Out::default();
+            let paint = |p: &mut Painter| {
+                p.inner(rect(0.0, 0.0, w, h), |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    view(&mut ui);
+                    out = ui.out;
+                })
+            };
+            self.gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, paint).unwrap();
+            out
+        }
+    }
+    pub fn state() -> State {
+        State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+    }
+    pub fn screen(h: f32) -> Ctx {
+        Ctx { apps: 0, monitor: 0, w: 1920.0, h }
+    }
+
+    #[test]
+    fn the_plus_adds_what_was_typed() {
+        let easel = Easel::new();
+        let mut st = state();
+        // Whether a click on the sign adds, and one on the text beside it.
+        let adds = |st: &State, glyph| {
+            let out = easel.draw(st, screen(1080.0), (300.0, 40.0), |ui| ui.field(rect(0.0, 0.0, 300.0, 40.0), Field::Agenda, "Add", Some(glyph), 13.0));
+            [23.0, 60.0].map(|x| out.spots.iter().rfind(|s| s.r.contains(x, 20.0)).is_some_and(|s| matches!(s.act, Act::Submit(Field::Agenda))))
+        };
+        assert_eq!(adds(&st, g::ADD), [false, false], "nothing to add yet");
+        st.drafts.insert(Field::Agenda, TextBox::new("  "));
+        assert_eq!(adds(&st, g::ADD), [false, false]);
+        st.drafts.insert(Field::Agenda, TextBox::new("lunch 13:00"));
+        assert_eq!(adds(&st, g::ADD), [true, false]);
+        assert_eq!(adds(&st, g::SEARCH), [false, false], "only a plus adds");
+        // An input method is not done with the word.
+        st.drafts.get_mut(&Field::Agenda).unwrap().preedit = Some(Preedit { text: "に".into(), cursor: 1 });
+        assert_eq!(adds(&st, g::ADD), [false, false]);
+    }
     #[test]
     fn the_keyboard_stops_once_in_a_song() {
         assert!(Role::Line(true).stops() && !Role::Line(false).stops() && !Role::Text.stops());

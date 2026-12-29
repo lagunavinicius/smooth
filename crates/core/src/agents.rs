@@ -104,8 +104,8 @@ pub fn agents(rows: &[Row]) -> Vec<Agent> {
     out
 }
 
-/// What the user may want to hear about since the last look. A thread seen for the first time is no news:
-/// it has only been renamed or opened again.
+/// What the user may want to hear about since the last look. That a thread seen for the first time is over is no news:
+/// it has only been renamed or opened again. That it waits for the user is.
 pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
     now.iter()
         .filter(|a| {
@@ -167,6 +167,7 @@ mod tests {
         assert_eq!(phases(&v("running", "1"), &v("interrupted", "1")), []);
         let asks = agents(&[Row { request: "user_input".into(), ..row("a", "running") }]);
         assert_eq!(phases(&v("running", "1"), &asks), [Phase::Question]);
+        assert_eq!(phases(&[], &asks), [Phase::Question], "it began and asked between two looks");
         assert_eq!(phases(&asks, &asks), []);
         assert!(!Phase::Done.wanted(Agents::Needed) && Phase::Done.wanted(Agents::All) && !Phase::Question.wanted(Agents::Off));
     }
