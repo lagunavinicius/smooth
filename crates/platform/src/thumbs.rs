@@ -3,15 +3,12 @@
 //! They come to the list of tasks (see `tray.rs`) as a block of memory both sides can see. How that looks is not documented,
 //! and any program may send one, so nothing in it is believed: it is copied once and read from the copy.
 use crate::image::{self, Pixels};
+use crate::shared::Block;
 use crate::util::{hwnd, text};
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::sync::Arc;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows::Win32::System::Memory::*;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -102,36 +99,10 @@ struct Told {
     flags: Option<i32>,
 }
 
-/// The copy of a block that another program shares with us.
+/// The copy of a block, as much of it as the buttons need.
 fn open(block: isize) -> Option<Vec<u8>> {
-    // From another process it comes under a number like this. Windows takes any other for an address and follows it, so
-    // a wrong one would end Smooth.
-    if !(0xC000..=0xFFFF).contains(&block) {
-        return None;
-    }
-    unsafe {
-        let p = SHLockShared(HANDLE(block as _), GetCurrentProcessId());
-        if p.is_null() {
-            return None;
-        }
-        let out = copy(p);
-        let _ = SHUnlockShared(p);
-        out
-    }
-}
-/// As much from here as the buttons need, if all of that is one piece. Its program can still write to it, so it is not
-/// touched directly.
-fn copy(from: *const c_void) -> Option<Vec<u8>> {
-    let mut m = MEMORY_BASIC_INFORMATION::default();
-    if unsafe { VirtualQuery(Some(from), &mut m, size_of_val(&m)) } == 0 || m.State != MEM_COMMIT {
-        return None;
-    }
-    let room = (m.BaseAddress as usize + m.RegionSize).checked_sub(from as usize)?;
-    let read = |n: usize| {
-        let mut b = vec![0u8; n];
-        (n <= room && unsafe { ReadProcessMemory(GetCurrentProcess(), from, b.as_mut_ptr() as _, n, None) }.is_ok()).then_some(b)
-    };
-    read(needs(&read(HEAD)?)?)
+    let b = Block::open(block)?;
+    b.read(needs(&b.read(HEAD)?)?)
 }
 fn number(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
@@ -235,9 +206,9 @@ fn fits(icon: HICON) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::tests::{enter, invited, Desktop, Other, WRONG};
     use crate::util::id;
     use std::cell::RefCell;
-    use std::process::{Command, Stdio};
     use std::sync::mpsc::{channel, Sender};
     use std::time::{Duration, Instant};
     use windows::core::*;
@@ -358,20 +329,9 @@ mod tests {
         assert_eq!((all[&5].pid, all[&5].buttons.iter().map(|b| b.id).collect::<Vec<_>>()), (2, vec![7]));
     }
 
-    /// What `open` makes of a block with this in it. Windows only makes one for another process; for ourselves it would be
-    /// nothing but a piece of our own memory.
+    /// What `open` makes of a block with this in it.
     fn shared(b: &[u8]) -> Option<Vec<u8>> {
-        let mut other = Command::new("cmd.exe").args(["/c", "pause"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
-        unsafe {
-            let h = SHAllocShared(Some(b.as_ptr() as _), b.len() as u32, other.id());
-            let out = open(h.0 as isize);
-            let _ = SHFreeShared(h, other.id());
-            other.kill().unwrap();
-            other.wait().unwrap();
-            assert!((0xC000..=0xFFFF).contains(&h.0.addr()), "{h:?}");
-            assert_eq!(open(h.0 as isize), None, "it is gone");
-            out
-        }
+        open(Other::new().lend(b).number())
     }
     #[test]
     fn a_block_is_copied_as_far_as_it_is_needed() {
@@ -385,32 +345,8 @@ mod tests {
         let cut = shared(&b[..HEAD + EACH]).unwrap();
         assert!(apply(&mut all, ADD, 5, 1, &parse(&cut).unwrap(), drawn));
         assert_eq!(all[&5].buttons.len(), 1);
-        for h in [0, 1, 4, 0xBFFF, 0xC001, 0xFFFF, 0x10000, 0x1234_5678, -1, isize::MIN] {
-            assert_eq!(open(h), None, "{h:x}");
-        }
-    }
-    #[test]
-    fn what_lies_behind_a_block_is_not_read() {
-        unsafe {
-            // Two pages, the second of which nobody may touch.
-            let p = VirtualAlloc(None, 8192, MEM_RESERVE, PAGE_NOACCESS) as *mut u8;
-            assert!(!VirtualAlloc(Some(p as _), 4096, MEM_COMMIT, PAGE_READWRITE).is_null());
-            let b = wire(&[(TEXT, 1, 0, "x", 0); 2]);
-            let end = p.add(4096);
-            let at = |n: usize| {
-                std::ptr::copy_nonoverlapping(b.as_ptr(), end.sub(n), n);
-                copy(end.sub(n) as _)
-            };
-            assert_eq!(at(b.len()).as_ref(), Some(&b));
-            for n in [b.len() - 1, HEAD + EACH, HEAD, 3, 1] {
-                assert_eq!(at(n), None, "{n}");
-            }
-            assert_eq!(copy(end as _), None);
-            assert_eq!(copy(std::ptr::null()), None);
-            let mut was = PAGE_PROTECTION_FLAGS::default();
-            VirtualProtect(p as _, 4096, PAGE_NOACCESS, &mut was).unwrap();
-            assert_eq!(copy(p as _), None);
-            VirtualFree(p as _, 0, MEM_RELEASE).unwrap();
+        for n in WRONG {
+            assert_eq!(open(n), None, "{n:x}");
         }
     }
     /// A square icon in one colour.
@@ -468,15 +404,6 @@ mod tests {
         unsafe { DestroyWindow(other).unwrap() };
     }
 
-    // Windows has a taskbar of its own on every desktop. On one that nobody sees we are it, and nothing here can reach the
-    // taskbar of the user or the programs on it.
-    windows_core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR, mode: *const c_void, flags: u32, access: u32, who: *const c_void) -> HANDLE);
-    windows_core::link!("user32.dll" "system" fn OpenDesktopW(name: PCWSTR, flags: u32, inherit: BOOL, access: u32) -> HANDLE);
-    windows_core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> BOOL);
-    windows_core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> BOOL);
-    const EVERYTHING: u32 = 0x1000_0000;
-    /// Tells the second process which desktop to use.
-    const DESKTOP: &str = "SMOOTH_TEST_DESKTOP";
     const WAIT: Duration = Duration::from_secs(10);
 
     thread_local!(static HEARD: RefCell<Option<(Rows, Sender<Rows>)>> = const { RefCell::new(None) });
@@ -496,8 +423,7 @@ mod tests {
     /// The taskbar of that desktop, until it is told to quit.
     fn taskbar(desktop: isize, tell: Sender<Rows>, ready: Sender<u32>) {
         unsafe {
-            // Otherwise this would be one on the desktop of the user.
-            assert!(SetThreadDesktop(HANDLE(desktop as _)).as_bool());
+            enter(desktop);
             let me: HINSTANCE = GetModuleHandleW(None).unwrap().into();
             for class in [w!("Shell_TrayWnd"), w!("SmoothTestList")] {
                 RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(list), hInstance: me, lpszClassName: class, ..Default::default() });
@@ -518,21 +444,18 @@ mod tests {
     #[test]
     #[ignore = "makes a desktop that nobody sees, and a second process on it"]
     fn windows_sends_what_we_read() {
-        let name = format!("SmoothTest{}", std::process::id());
-        let desktop = unsafe { CreateDesktopW(PCWSTR(HSTRING::from(&name).as_ptr()), PCWSTR::null(), std::ptr::null(), 0, EVERYTHING, std::ptr::null()) }.0 as isize;
-        assert_ne!(desktop, 0);
+        let desktop = Desktop::new();
+        let there = desktop.handle();
         let ((tell, heard), (ready, thread)) = (channel(), channel());
-        let host = std::thread::spawn(move || taskbar(desktop, tell, ready));
+        let host = std::thread::spawn(move || taskbar(there, tell, ready));
         let thread = thread.recv().unwrap();
-        let test = "thumbs::tests::a_program_with_buttons";
-        let mut program = Command::new(std::env::current_exe().unwrap()).args([test, "--exact", "--ignored"]).env(DESKTOP, &name).stdout(Stdio::null()).spawn().unwrap();
+        let mut program = desktop.run("thumbs::tests::a_program_with_buttons");
         let (added, changed) = (heard.recv_timeout(WAIT), heard.recv_timeout(WAIT));
         let pressed = changed.as_ref().is_ok_and(|all| all.values().all(|r| r.press(40001) && !r.press(40002)));
         let ended = program.wait().unwrap();
         unsafe {
             let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
             host.join().unwrap();
-            let _ = CloseDesktop(HANDLE(desktop as _));
         }
         let look = |all: Rows| {
             assert_eq!(all.len(), 1);
@@ -545,10 +468,9 @@ mod tests {
     #[test]
     #[ignore = "the second process of the test above"]
     fn a_program_with_buttons() {
-        let Ok(name) = std::env::var(DESKTOP) else { return };
+        let Some(desktop) = invited() else { return };
+        enter(desktop);
         unsafe {
-            let desktop = OpenDesktopW(PCWSTR(HSTRING::from(name).as_ptr()), 0, false.into(), EVERYTHING);
-            assert!(!desktop.0.is_null() && SetThreadDesktop(desktop).as_bool());
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).unwrap();
             let h = CreateWindowExW(Default::default(), w!("Static"), w!("Test"), WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, None, None, None, None).unwrap();
             let bar: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER).unwrap();

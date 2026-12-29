@@ -33,6 +33,7 @@ pub mod peripherals;
 pub mod place;
 pub mod power;
 pub mod privacy;
+mod shared;
 pub mod spotify;
 pub mod sqlite;
 pub mod stats;
