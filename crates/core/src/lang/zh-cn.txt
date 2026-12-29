@@ -464,6 +464,7 @@ Claude Code also tells when limits start over = Claude Code 还会告知额度�
 Nothing is read = 不读取任何内容
 What stays here = 本地保存的内容
 There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere. = 没有账户，也没有跟踪。便笺、剪贴板和屏幕使用时间都保存在此电脑的一个文件夹中，绝不会发送到任何地方。
+What you type in the search to open an app or a setting is remembered in that folder as well, so that it comes first the next time. = 您在搜索中为打开应用或设置而输入的内容也会记在该文件夹中，以便下次排在最前面。
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = 关闭 Smooth 后会忘记登录验证码，除非你将其固定。仅当主页面板、胶囊或登录验证码需要时才会读取通知。
 Remember what I copy = 记住我复制的内容
 Passwords from password managers are always skipped = 自动跳过密码管理器标记的密码

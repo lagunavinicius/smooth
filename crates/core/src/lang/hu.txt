@@ -463,6 +463,7 @@ Claude Code also tells when limits start over = Azt is megmondja, mikor indulnak
 Nothing is read = Semmit sem olvas
 What stays here = Mi marad itt
 There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere. = Nincs fiók és nincs követés. A jegyzetek, a vágólap és a képernyőidő egyetlen mappában vannak ezen a gépen, és sehová sem kerülnek elküldésre.
+What you type in the search to open an app or a setting is remembered in that folder as well, so that it comes first the next time. = Amit a keresőbe írsz egy alkalmazás vagy beállítás megnyitásához, azt is ez a mappa őrzi, hogy legközelebb az legyen az első.
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = A bejelentkezési kódok a Smooth bezárásakor törlődnek, hacsak nem tűzöl ki egyet. Az értesítéseket csak akkor olvassa, amikor a kezdőpanelnek, a pirulának vagy a bejelentkezési kódoknak szükségük van rájuk.
 Remember what I copy = Emlékezzen arra, amit másolok
 Passwords from password managers are always skipped = A jelszókezelőkből származó jelszavakat mindig kihagyja

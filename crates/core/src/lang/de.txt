@@ -461,6 +461,7 @@ Claude Code also tells when limits start over = Claude Code sagt auch, wann Limi
 Nothing is read = Es wird nichts gelesen
 What stays here = Was lokal bleibt
 There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere. = Kein Konto, kein Tracking. Notizen, Zwischenablage und Bildschirmzeit liegen in einem Ordner auf diesem PC und werden nie irgendwohin gesendet.
+What you type in the search to open an app or a setting is remembered in that folder as well, so that it comes first the next time. = Was du in der Suche eintippst, um eine App oder eine Einstellung zu öffnen, wird im selben Ordner gemerkt, damit es beim nächsten Mal zuerst kommt.
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = Anmeldecodes werden vergessen, wenn Smooth beendet wird, außer du heftest einen an. Benachrichtigungen werden nur gelesen, solange Übersicht, Pille oder Anmeldecodes sie brauchen.
 Remember what I copy = Kopiertes merken
 Passwords from password managers are always skipped = Passwörter aus Passwortmanagern werden stets übersprungen

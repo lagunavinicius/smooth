@@ -466,6 +466,7 @@ Claude Code also tells when limits start over = Limitlerin ne zaman yenileneceğ
 Nothing is read = Hiçbir şey okunmaz
 What stays here = Bu bilgisayarda kalanlar
 There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere. = Hesap ve izleme yok. Notlar, pano ve ekran süresi bu bilgisayardaki tek bir klasörde durur ve hiçbir yere gönderilmez.
+What you type in the search to open an app or a setting is remembered in that folder as well, so that it comes first the next time. = Bir uygulamayı veya ayarı açmak için aramaya yazdıklarınız da bir dahaki sefere ilk sırada çıksın diye aynı klasörde hatırlanır.
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = Giriş kodları, birini sabitlemediğiniz sürece Smooth kapanınca unutulur. Bildirimler yalnızca ana panel, kapsül veya giriş kodları gerektirdiğinde okunur.
 Remember what I copy = Kopyaladıklarımı hatırla
 Passwords from password managers are always skipped = Parola yöneticilerinden gelen parolalar her zaman atlanır

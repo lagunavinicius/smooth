@@ -461,6 +461,7 @@ Claude Code also tells when limits start over = Claude Code také oznámí, kdy 
 Nothing is read = Nic se nečte
 What stays here = Co zůstává tady
 There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere. = Žádný účet ani sledování. Poznámky, schránka a čas u obrazovky leží v jedné složce na tomto počítači a nikam se neposílají.
+What you type in the search to open an app or a setting is remembered in that folder as well, so that it comes first the next time. = To, co píšete do hledání, abyste otevřeli aplikaci nebo nastavení, se ukládá do stejné složky, aby to příště bylo na prvním místě.
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = Přihlašovací kódy se zapomenou, když se Smooth zavře, pokud si některý nepřipneš. Oznámení se čtou jen tehdy, když je potřebuje domovský panel, pilulka nebo přihlašovací kódy.
 Remember what I copy = Pamatovat si, co kopíruji
 Passwords from password managers are always skipped = Hesla ze správců hesel jsou vždy přeskočena
