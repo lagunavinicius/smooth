@@ -767,6 +767,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 /// What programs with fewer rights than ours may send. Nothing keeps those with more from talking to us.
 /// Icons come from everybody. If we run as administrator, Explorer is below as well, with what it tells its own taskbar.
 /// Otherwise nobody has a reason: all of that is handed on to Explorer, which would not take it from such a program itself.
+/// The same goes for the list of tasks, whose messages change buttons and pictures of other windows.
 fn allowed(elevated: bool) -> impl Iterator<Item = u32> {
     [WM_COPYDATA].into_iter().chain((WM_USER..WM_USER + 1024).filter(move |_| elevated))
 }
@@ -785,16 +786,19 @@ pub fn start(post: Post<Event>) {
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
-        let open = |h, m| {
-            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+        let elevated = crate::wins::elevated(std::process::id());
+        let open = |h| {
+            allowed(elevated).for_each(|m| {
+                let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+            })
         };
-        allowed(crate::wins::elevated(std::process::id())).for_each(|m| open(h, m));
+        open(h);
         let class = HSTRING::from(OURS);
         let wc = WNDCLASSW { lpfnWndProc: Some(tasks_proc), hInstance: hi.into(), lpszClassName: PCWSTR(class.as_ptr()), ..Default::default() };
         RegisterClassW(&wc);
         let tasks = CreateWindowExW(Default::default(), &class, None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi.into()), None).ok();
         if let Some(t) = tasks {
-            [WM_COPYDATA].into_iter().chain(WM_USER..WM_USER + 1024).for_each(|m| open(t, m));
+            open(t);
             LIST.store(id(t), Relaxed);
             stand_in(id(t));
         }
