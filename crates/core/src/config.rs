@@ -265,6 +265,11 @@ impl Bar {
     pub fn leaves(&self) -> bool {
         self.order.iter().any(|i| self.rest_of(*i).is_none())
     }
+    /// Does anything get out of the way of a window that comes near? `music`: its island is there.
+    pub fn gives_way(&self, music: bool) -> bool {
+        let summary = |i: Island| self.rest_of(i) == Some(Rest::Summary);
+        self.hide == Hide::Covered || self.order.iter().any(|i| summary(*i)) || music && (self.rest_of(Island::Music).is_none() || summary(Island::Music))
+    }
     /// How much of the edge is kept free of windows, out of the `full` strip of a whole bar.
     pub fn strip(&self, full: f32) -> f32 {
         crate::stand::strip(self.order.iter().map(|i| self.rest_of(*i)), full)
@@ -591,6 +596,15 @@ mod tests {
         assert!(!c.bar.leaves() && c.bar.strip(58.0) == 0.0);
         c.bar.rest.insert(Island::Status, Rest::Summary);
         assert_eq!(c.bar.strip(58.0), crate::stand::BRIEF);
+        assert!(c.bar.gives_way(false));
+        c.bar.rest.insert(Island::Status, Rest::Detail);
+        // Nobody has to hear of windows that move while everything stays what it is.
+        for (rest, moves) in [(Some(Rest::Full), false), (Some(Rest::Detail), false), (Some(Rest::Summary), true), (None, true)] {
+            c.bar.rest.remove(&Island::Music);
+            c.bar.rest.extend(rest.map(|r| (Island::Music, r)));
+            assert_eq!((c.bar.gives_way(false), c.bar.gives_way(true)), (false, moves), "{rest:?}");
+        }
+        c.bar.rest.insert(Island::Status, Rest::Summary);
         // The music hangs at the other edge.
         c.bar.rest.remove(&Island::Music);
         assert!(!c.bar.leaves() && c.bar.strip(58.0) == crate::stand::BRIEF);

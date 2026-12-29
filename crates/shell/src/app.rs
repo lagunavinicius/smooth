@@ -504,6 +504,9 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
+        if self.screens.iter_mut().fold(false, |any, s| std::mem::take(&mut s.moved) | any) {
+            self.after(Tick::Look, 0);
+        }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
@@ -1514,7 +1517,7 @@ impl App {
 
     /// Hear of windows that move, but only while something of ours gets out of their way.
     fn follow(&self) {
-        wins::follow_moves(self.st.cfg.bar.hide == Hide::Covered || self.st.music_shown());
+        wins::follow_moves(self.st.cfg.bar.gives_way(self.st.music_shown()));
     }
 
     pub fn refresh_apps(&mut self) {
@@ -1634,6 +1637,8 @@ impl App {
             if self.st.music_shown() && self.st.cfg.bar.rest_of(Island::Music).is_none() && reached(s.music_area(&self.st)) {
                 self.beneath.push((s.m.id, Island::Music));
             }
+            let under = |i: &Island| s.brief_area(&self.st, *i).is_some_and(reached);
+            self.beneath.extend(self.st.cfg.bar.order.iter().copied().chain(self.st.music_shown().then_some(Island::Music)).filter(under).map(|i| (s.m.id, i)));
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
             if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {

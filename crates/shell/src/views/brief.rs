@@ -1,0 +1,201 @@
+//! What is left of an island at the edge of the screen when it is told to be a summary: the one thing that matters of it.
+use super::bar::*;
+use crate::state::*;
+use crate::ui::*;
+use smooth_compose::painter::Shared;
+use smooth_core::config::{DiskShows, Island};
+use smooth_core::date::{countdown, minutes, Date};
+use smooth_core::i18n::{span, tr};
+use smooth_core::stand;
+
+const H: f32 = stand::BRIEF;
+/// How long a title may get.
+const TITLE: f32 = 140.0;
+
+pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H };
+    island(&mut f, st, ctx, i);
+    (f.x.ceil(), H)
+}
+
+pub fn draw(ui: &mut Ui, i: Island) {
+    let (st, ctx, c) = (ui.st, ui.ctx, ui.c);
+    button(ui, i);
+    let sh = ui.p.shared();
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: H }, st, ctx, i);
+}
+
+fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
+    let c = f.c;
+    f.gap(12.0);
+    match i {
+        Island::Pill => pill(f, st),
+        Island::Music => song(f, st),
+        Island::Status => {
+            if let Some(w) = &st.weather {
+                f.text(sky_glyph(w.sky, w.day), 12.0, 400, c.text);
+                f.gap(4.0);
+                f.text(&degrees(st, w.temp), 12.0, 600, c.text);
+                f.gap(10.0);
+            }
+            f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 12.5, 600, c.text);
+        }
+        Island::Apps => match st.tasks_on(ctx.monitor).into_iter().find(|t| st.alert(t)) {
+            Some(t) => {
+                let id = t.id.clone();
+                f.add(18.0, |ui, r| ui.picture(&IconRef::App(id), r.center(18.0, 18.0)));
+                f.gap(6.0);
+                f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.0, c.warn));
+            }
+            None => {
+                let open = st.tasks_on(ctx.monitor).iter().filter(|t| !t.windows.is_empty()).count();
+                glyph(f, g::APPS, c.dim);
+                f.sized(&open.to_string(), "8", 12.0, 600, c.text);
+            }
+        },
+        Island::Memory => {
+            let s = &st.stats;
+            glyph(f, g::MEMORY, c.dim);
+            load(f, if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 });
+        }
+        Island::Cpu => {
+            glyph(f, g::CPU, c.dim);
+            load(f, st.stats.cpu);
+        }
+        Island::Disk => {
+            let d = st.stats.disks.first().cloned().unwrap_or_default();
+            glyph(f, g::DISK, c.dim);
+            match st.cfg.bar.disk {
+                DiskShows::Free => f.text(&bytes(d.free), 12.0, 600, c.text),
+                DiskShows::Activity => load(f, d.busy),
+            }
+        }
+        Island::Network => {
+            let s = &st.stats;
+            let (arrow, v) = if s.up > s.down { ("↑", s.up) } else { ("↓", s.down) };
+            f.text(arrow, 12.0, 600, c.accent);
+            f.gap(4.0);
+            f.sized(&speed(v), "88.8 MB/s", 12.0, 400, c.text);
+        }
+        Island::Batteries => {
+            let all = st.device_batteries();
+            // The one that has to be charged first. What is not connected now may have been charged since.
+            match all.iter().filter(|d| d.percent.is_some()).min_by_key(|d| (!d.live, d.percent)).or(all.first()) {
+                Some(d) => {
+                    let col = battery_color(d, c);
+                    glyph(f, device_glyph(d), col);
+                    f.text(&device_level(d), 12.0, 600, col);
+                }
+                None => f.icon(g::BATTERY[0], 14.0, c.dim),
+            }
+        }
+        Island::Ai => match on_bar(st).max_by(|a, b| a.1.used.total_cmp(&b.1.used)) {
+            Some((_, w)) => {
+                let (v, cfg) = (w.used / 100.0, &st.cfg.ai);
+                f.add(15.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 6.2, 2.4, cfg.shown(v), load_color(&c, v), load_track(&c, v)));
+                f.gap(6.0);
+                f.sized(&percent(cfg.shown(v)), "88%", 12.0, 600, c.text);
+            }
+            None => f.icon(g::BOLT, 13.0, c.dim),
+        },
+        Island::Github => {
+            let day = Date::of(st.now);
+            glyph(f, g::CODE, c.dim);
+            f.text(&st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2).to_string(), 12.0, 600, c.text);
+        }
+        Island::ScreenTime => {
+            glyph(f, g::CLOCK, c.dim);
+            f.text(&span(st.screen.total(Date::of(st.now))), 12.0, 600, c.text);
+        }
+        // These have none, and never ask for one.
+        Island::Tray | Island::Wallpaper | Island::ShowDesktop => {}
+    }
+    f.gap(12.0);
+}
+
+fn glyph(f: &mut Flow, glyph: char, col: smooth_core::color::Color) {
+    f.icon(glyph, 13.0, col);
+    f.gap(5.0);
+}
+fn load(f: &mut Flow, v: f32) {
+    let col = if v > 0.8 { load_color(&f.c, v) } else { f.c.text };
+    f.sized(&percent(v), "88%", 12.0, 600, col);
+}
+/// As much of it as there is room for.
+fn words(f: &mut Flow, s: &str) {
+    let (w, c) = (f.sh.measure(s, 12.0, 600, None).0.ceil() + 1.0, f.c);
+    f.add(w.min(TITLE), |ui, r| ui.text(s, r, 12.0, 600, c.text));
+}
+
+fn song(f: &mut Flow, st: &State) {
+    let Some(t) = &st.track else { return };
+    let line = f.c.track;
+    f.add(18.0, |ui, r| {
+        let r = r.center(18.0, 18.0);
+        match &st.cover {
+            Some(k) => {
+                ui.p.image(&k.1, r, 5.0, 1.0);
+                ui.p.stroke(r, 5.0, 1.0, line);
+            }
+            None => ui.picture(&IconRef::App(t.app.clone()), r),
+        }
+    });
+    f.gap(7.0);
+    words(f, &t.title);
+}
+
+fn pill(f: &mut Flow, st: &State) {
+    let c = f.c;
+    match st.pill() {
+        Pill::Idle => f.add(10.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+        Pill::Media => song(f, st),
+        Pill::Agents => {
+            let list = st.busy_agents();
+            let waits = list.iter().any(|a| a.phase.waits());
+            glyph(f, g::CODE, if waits { c.warn } else { c.dim });
+            f.text(&list.len().to_string(), 12.0, 600, if waits { c.warn } else { c.text });
+        }
+        Pill::Timer => {
+            let Some(t) = &st.timer else { return };
+            glyph(f, if t.focus { g::FOCUS } else { g::TIMER }, if t.paused.is_some() { c.dim } else { c.accent });
+            f.sized(&countdown(t.left().as_secs_f32().ceil() as i64), &countdown(t.total), 12.5, 600, c.text);
+        }
+        Pill::Next(start, _) => {
+            let min = (start - st.now + 59) / 60;
+            glyph(f, g::CALENDAR, c.accent);
+            f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.0, 600, c.text);
+        }
+        Pill::Making => {
+            let Some(m) = st.at_work() else { return };
+            glyph(f, super::drop::glyph(m.offer), c.accent);
+            words(f, &m.from);
+        }
+        Pill::Volume => {
+            glyph(f, volume_glyph(st), c.text);
+            f.sized(&percent(if st.sound.muted { 0.0 } else { st.sound.volume }), "100%", 12.0, 600, c.text);
+        }
+        // These come out by themselves. This is only for the moment in which they go back.
+        Pill::Toast => f.icon(g::BELL, 14.0, c.text),
+        Pill::Prompt => f.icon(g::SHIELD, 14.0, c.warn),
+        Pill::Shot => f.icon(g::PICTURE, 14.0, c.text),
+        Pill::Code => f.icon(g::KEY, 14.0, c.text),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_summary_is_shorter_than_its_island() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1280.0, h: 800.0 };
+        st.track = Some(crate::state::tests::song(true));
+        for &i in Island::ALL.iter().filter(|i| stand::has_summary(**i)) {
+            let (brief, whole) = (size(&st, &sh, ctx, i), super::super::bar::size(&st, &sh, ctx, i));
+            // Some have nothing to show yet, and are not much more than their frame.
+            assert!(brief.0 > 30.0 && brief.0 <= whole.0.max(70.0) && brief.1 < whole.1, "{i:?} {brief:?} {whole:?}");
+        }
+    }
+}

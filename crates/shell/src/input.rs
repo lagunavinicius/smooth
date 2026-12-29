@@ -448,7 +448,7 @@ impl App {
     }
     /// A panel that has grown out of an island takes its place, but is not the bar.
     fn is_island(&self, n: usize, slot: Slot) -> bool {
-        matches!(slot, Slot::Bar(_)) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(_) | What::Line(_)))
+        matches!(slot, Slot::Bar(_)) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(_) | What::Brief(_) | What::Line(_)))
     }
     /// The glass gives way a little under the finger.
     fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
@@ -646,10 +646,10 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(
-            self.screens[n].surface(slot).map(|s| &s.what),
-            Some(What::Island(Island::Pill | Island::Status | Island::Music) | What::Line(Island::Pill | Island::Status | Island::Music) | What::Music)
-        );
+        let bar = match self.screens[n].surface(slot).map(|s| &s.what) {
+            Some(What::Island(i) | What::Brief(i) | What::Line(i)) => matches!(i, Island::Pill | Island::Status | Island::Music),
+            what => what == Some(&What::Music),
+        };
         // Words without times are read like any other page.
         let page = self.screens[n].surface(slot).is_some_and(|s| s.local(x, y).is_some_and(|(x, y)| s.page.scrolls_at(x, y)));
         if bar && !page {

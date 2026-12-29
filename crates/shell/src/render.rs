@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Edge, Island};
 use smooth_core::date::Date;
 use smooth_core::drops::{offered, Offer};
 use smooth_core::edit::TextBox;
@@ -16,6 +16,7 @@ use smooth_core::ics::Event;
 use smooth_core::lyrics::{Line, Song, Word};
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
+use smooth_core::stand::{Rest, Stand};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
@@ -29,7 +30,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
+/// `what out.png [light] [top] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -42,6 +43,9 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if has("top") {
+            st.cfg.bar.edge = Edge::Top;
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -71,7 +75,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, screen, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, &resting(&st, name), screen, scale)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -93,6 +97,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "bar" => return Some(vec![]),
         "batteries-bar" => {
             st.cfg.bar.order.insert(0, Island::Batteries);
+            return Some(vec![]);
+        }
+        // What is left of the islands at the edge: `-over` with windows under them, `-out` with the pointer on the first.
+        "bar-details" | "bar-summaries" | "bar-summaries-over" | "bar-summaries-out" | "bar-mixed" | "bar-merged" | "bar-merged-out" => {
+            let order = st.cfg.bar.order.clone();
+            let all = |r: Rest| order.iter().map(|i| (*i, r)).collect::<Vec<_>>();
+            st.cfg.bar.rest.extend(match name {
+                "bar-details" => all(Rest::Detail),
+                "bar-mixed" => vec![
+                    (Island::Github, Rest::Detail),
+                    (Island::Cpu, Rest::Summary),
+                    (Island::Memory, Rest::Summary),
+                    (Island::Pill, Rest::Full),
+                    (Island::Ai, Rest::Detail),
+                    (Island::ShowDesktop, Rest::Detail),
+                ],
+                "bar-merged" | "bar-merged-out" => vec![(Island::Cpu, Rest::Detail), (Island::Memory, Rest::Detail), (Island::Status, Rest::Detail)],
+                _ => all(Rest::Summary),
+            });
             return Some(vec![]);
         }
         "home" => What::Home,
@@ -291,10 +314,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         t.title = "Northern Lights and Other Songs for a Very Long Winter by the Sea".into();
                         t.artist = "The Quiet Hours and the Orchestra of the Northern Coast".into();
                     }
+                    "brief" => {
+                        st.cfg.bar.rest.insert(Island::Music, Rest::Summary);
+                    }
                     _ => return None,
                 }
                 match mode {
                     "island" | "rest" | "bare" | "long" | "black" | "white" => What::Island(Island::Music),
+                    "brief" => What::Brief(Island::Music),
                     "line" => What::Line(Island::Music),
                     _ => What::Music,
                 }
@@ -697,9 +724,34 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 }
 /// Whether it is shown on the upper edge of the screen.
 fn hangs(w: &What) -> bool {
-    matches!(w, What::Line(_) | What::Music | What::Island(Island::Music))
+    matches!(w, What::Line(_) | What::Brief(_) | What::Music | What::Island(Island::Music))
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+/// How the islands of a bar stand in the picture of that name.
+fn resting(st: &State, name: &str) -> layout::Stands {
+    let how = |i: Island| match st.cfg.bar.rest_of(i) {
+        Some(Rest::Summary) if !name.ends_with("-over") => Stand::Summary,
+        Some(Rest::Summary | Rest::Detail) => Stand::Detail,
+        _ => Stand::Out,
+    };
+    let rest: std::collections::BTreeMap<_, _> = st.cfg.bar.order.iter().map(|i| (*i, how(*i))).collect();
+    let mut now = rest.clone();
+    if name.ends_with("-out") {
+        // Those that share a curve come out together.
+        let first = st.cfg.bar.order.iter().position(|i| st.cfg.bar.hides(*i)).unwrap_or(0);
+        let run = st.cfg.bar.order[first..].iter().take_while(|i| rest[i] == Stand::Detail).count().max(1);
+        now.extend(st.cfg.bar.order[first..first + run].iter().map(|i| (*i, Stand::Out)));
+    }
+    layout::Stands { now, rest }
+}
+/// The shape of something that is one with an edge of the picture, which is as large as the painter's.
+fn joined(p: &mut Painter, (pw, ph): (u32, u32), r: Rect, radius: f32, bottom: bool, scale: f32) {
+    let mut shape = smooth_compose::notch::picture(pw, ph, crate::surface::px(rect(r.x, 0.0, r.w, r.h), scale), radius * scale, scale);
+    if bottom {
+        shape = shape.chunks_exact(pw as usize * 4).rev().flatten().copied().collect();
+    }
+    p.image(&Bitmap::new(pw, ph, shape), p.area(), 0.0, 1.0);
+}
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], stands: &layout::Stands, screen: (f32, f32), scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let (w, h) = match list.first() {
@@ -721,18 +773,21 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
         }
         match list.first() {
             None => {
-                let all = layout::islands(st, sh, &mut ctx, None);
-                for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
-                    let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                let bottom = st.cfg.bar.edge == Edge::Bottom;
+                for (i, r) in layout::standing(st, sh, &mut ctx, None, stands).places {
+                    let r = if bottom { r.offset(0.0, h - ctx.h) } else { r };
+                    let what = stands.what(st, i);
+                    if layout::joined(st, i) {
+                        joined(p, (pw, ph), r, views::radius(&what, r.h), bottom, scale);
+                    } else {
+                        glass(p, st, r, views::radius(&what, r.h));
+                    }
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) if hangs(x) => {
                 let r = rect(40.0, 0.0, w - 80.0, h - 40.0);
-                let shape = smooth_compose::notch::picture(pw, ph, crate::surface::px(r, scale), views::radius(x, r.h) * scale, scale);
-                p.image(&Bitmap::new(pw, ph, shape), p.area(), 0.0, 1.0);
+                joined(p, (pw, ph), r, views::radius(x, r.h), false, scale);
                 view(p, st, ctx, x, r);
             }
             Some(x) => {

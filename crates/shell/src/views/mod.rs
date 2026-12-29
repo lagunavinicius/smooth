@@ -1,5 +1,6 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+pub mod brief;
 pub mod clips;
 pub mod drop;
 pub mod engine;
@@ -74,7 +75,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::System) => tr("System tools").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
-        What::Island(i) | What::Line(i) | What::Widget(i) => settings::island_name(*i).into(),
+        What::Island(i) | What::Brief(i) | What::Line(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
 
@@ -97,6 +98,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Batteries) | What::Widget(I::Batteries) => PERIPHERALS,
         What::Widget(_) => VIEW,
         What::Island(I::Music) | What::Line(I::Music) => MEDIA | ICONS,
+        What::Brief(i) => topics(&What::Island(*i)),
         What::Line(I::Pill) => PILL | MEDIA | NOTES | LISTS,
         // Nothing of it is painted, so what an island shows does not matter here.
         What::Line(_) => VIEW,
@@ -160,6 +162,7 @@ pub fn key(st: &State, w: &What) -> Key {
             String::new(),
         ),
         What::Island(I::Music) => (format!("{w:?}{}", st.track.as_ref().map_or("", |t| t.title.as_str())), String::new()),
+        What::Brief(i) => (format!("brief {}", key(st, &What::Island(*i)).shell), String::new()),
         What::Music => music::key(st),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
@@ -178,6 +181,7 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
+        What::Brief(i) => brief::size(st, sh, ctx, *i),
         What::Line(_) => bar::LINE,
         What::Music => music::size(st, ctx),
         What::Home => home::size(st, ctx),
@@ -210,7 +214,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// The colours a surface is painted in. What grows out of the frame of the screen is black, whatever the theme.
 pub fn palette(st: &State, w: &What) -> Palette {
     let owner = match w {
-        What::Island(i) | What::Line(i) => Some(*i),
+        What::Island(i) | What::Brief(i) | What::Line(i) => Some(*i),
         w => crate::overlay::grows_from(st, w),
     };
     if owner.is_some_and(|i| crate::layout::joined(st, i)) {
@@ -223,7 +227,7 @@ pub fn palette(st: &State, w: &What) -> Palette {
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) | What::Line(_) => (h / 2.0).min(24.0),
+        What::Island(_) | What::Brief(_) | What::Line(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -237,7 +241,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
     ui.c = palette(ui.st, w);
     match w {
         What::Island(i) => bar::draw(ui, *i),
-        What::Line(i) => bar::line(ui, *i),
+        What::Brief(i) => brief::draw(ui, *i),
+        What::Line(i) => bar::button(ui, *i),
         What::Music => music::draw(ui),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),

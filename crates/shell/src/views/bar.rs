@@ -27,33 +27,33 @@ pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
-struct Flow<'u, 'a, 'p> {
-    ui: Option<&'u mut Ui<'a, 'p>>,
-    sh: &'u Shared,
-    c: Palette,
-    x: f32,
-    h: f32,
+pub(super) struct Flow<'u, 'a, 'p> {
+    pub(super) ui: Option<&'u mut Ui<'a, 'p>>,
+    pub(super) sh: &'u Shared,
+    pub(super) c: Palette,
+    pub(super) x: f32,
+    pub(super) h: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
-    fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
+    pub(super) fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
         let r = rect(self.x, 0.0, w, self.h);
         if let Some(ui) = &mut self.ui {
             f(ui, r);
         }
         self.x += w;
     }
-    fn gap(&mut self, w: f32) {
+    pub(super) fn gap(&mut self, w: f32) {
         self.x += w;
     }
-    fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
+    pub(super) fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
-    fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
+    pub(super) fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
         self.add(w, |ui, r| ui.text(s, r, size, weight, col));
     }
-    fn icon(&mut self, glyph: char, size: f32, col: Color) {
+    pub(super) fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
 }
@@ -90,11 +90,14 @@ pub fn draw(ui: &mut Ui, i: Island) {
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
 
-/// The glass is all there is to see. Whoever cannot see it hears what is there, and can press it.
-pub fn line(ui: &mut Ui, i: Island) {
+/// All of what is left of an island is one button. As a curve the glass is all there is to see: whoever cannot see it
+/// hears what is there, and can press it.
+pub fn button(ui: &mut Ui, i: Island) {
     if let Some((label, act)) = main(ui.st, i) {
+        let detail = detail(ui.st, i);
         let s = ui.spot(ui.p.area(), &label, 0.0, act);
         s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.detail = detail;
         s.glow = None;
     }
 }
@@ -184,7 +187,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+pub(super) fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
     st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
 }
@@ -289,7 +292,7 @@ pub(super) fn device_glyph(d: &Peripheral) -> char {
         DeviceKind::Other => battery_level_glyph(d.percent.unwrap_or(0), false),
     }
 }
-fn device_level(d: &Peripheral) -> String {
+pub(super) fn device_level(d: &Peripheral) -> String {
     d.level_label().unwrap_or_else(|| d.detail.clone())
 }
 pub(super) fn battery_state(d: &Peripheral) -> &'static str {

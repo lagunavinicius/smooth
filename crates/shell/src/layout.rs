@@ -1,11 +1,11 @@
 //! Where the islands of one screen go.
 use crate::state::{State, What};
 use crate::ui::Ctx;
-use crate::views::bar;
+use crate::views::{bar, brief};
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
-use smooth_core::stand::{runs, Run, Stand};
+use smooth_core::layout::{fit_apps, grow, row, widen, Item, Placed};
+use smooth_core::stand::{runs, Rest, Run, Stand, BRIEF};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -39,6 +39,7 @@ impl Stands {
     }
     pub fn what(&self, st: &State, i: Island) -> What {
         match self.of(st, i) {
+            Stand::Summary => What::Brief(i),
             Stand::Detail => What::Line(i),
             _ => What::Island(i),
         }
@@ -83,6 +84,11 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
+    // Everything fits when it is out. While it rests, a summary takes less, and what is only a curve keeps its place.
+    let whole: Vec<_> = items.iter().map(|i| (i.kind, i.w)).collect();
+    for i in items.iter_mut().filter(|i| st.cfg.bar.rest_of(i.kind) == Some(Rest::Summary)) {
+        i.w = brief::size(st, sh, *ctx, i.kind).0;
+    }
     // At the end of the row, the button for the desktop goes to the corner, where Windows has its own. The rest stays in the middle.
     let corner = items.pop_if(|i| i.kind == Island::ShowDesktop).map(|i| Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w });
     let mut placed = row(&items, ctx.w, GAP);
@@ -94,9 +100,13 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
         }
         room
     });
-    // An island that is only a curve keeps its place, so nothing moves when it comes out.
     let rest: Vec<_> = placed.iter().copied().chain(corner).collect();
     let runs = runs(&rest, GAP, |i| if joined(st, i) { stands.rest.get(&i).copied().unwrap_or(Stand::Out) } else { Stand::Out });
+    // One that comes out of its summary needs more room than that.
+    let open = |i: Island| grown.is_some_and(|g| g.0 == i);
+    let out = |i: Island| st.cfg.bar.rest_of(i) == Some(Rest::Summary) && (stands.of(st, i) == Stand::Out || open(i));
+    let right = corner.map_or(ctx.w - MARGIN, |c| c.x - GAP);
+    placed = widen(&placed, |i| whole.iter().find(|w| w.0 == i && out(i)).map(|w| w.1), MARGIN, right);
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -116,6 +126,7 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
+            _ if stands.of(st, p.kind) == Stand::Summary => BRIEF,
             _ if p.kind == Island::Pill => bar::pill_height(st),
             _ => bar::H,
         };
@@ -131,7 +142,7 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
         let x = runs.iter().find(|r| r.islands.contains(&p.kind)).unwrap_or(&alone).curve(ctx.w);
         hang(p.kind, (x + smooth_core::stand::END / 2.0).round(), bar::LINE)
     };
-    let small = |i: Island| stands.of(st, i) == Stand::Detail && grown.is_none_or(|g| g.0 != i);
+    let small = |i: Island| stands.of(st, i) == Stand::Detail && !open(i);
     let places = rest.iter().filter_map(|p| if small(p.kind) { Some(curve(p)) } else { placed.iter().find(|q| q.kind == p.kind).map(|q| place(*q)) }).collect();
     Row { places, rest, runs }
 }
@@ -292,6 +303,102 @@ mod tests {
                 (st.toast, st.track) = (None, None);
                 covers(&st);
             }
+        }
+    }
+    /// As if every island stood the way it was told to, but these.
+    fn stands(st: &State, but: &[(Island, Stand)]) -> Stands {
+        let how = |i: &Island| match st.cfg.bar.rest_of(*i) {
+            Some(Rest::Summary) => Stand::Summary,
+            Some(Rest::Detail) => Stand::Detail,
+            _ => Stand::Out,
+        };
+        let rest: BTreeMap<_, _> = st.cfg.bar.order.iter().map(|i| (*i, how(i))).collect();
+        let mut now = rest.clone();
+        now.extend(but.iter().copied());
+        Stands { now, rest }
+    }
+    fn hanging(st: &State, ctx: Ctx, r: Rect) -> bool {
+        if st.cfg.bar.edge == Edge::Bottom {
+            r.bottom() == ctx.h
+        } else {
+            r.y == 0.0
+        }
+    }
+    #[test]
+    fn neighbouring_curves_are_one_and_the_rest_of_the_row_does_not_move() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.rest.clear();
+            let before = islands(&st, &sh, &mut ctx, None);
+            for i in [Island::Memory, Island::Cpu, Island::Ai] {
+                st.cfg.bar.rest.insert(i, Rest::Detail);
+            }
+            let row = standing(&st, &sh, &mut ctx, None, &stands(&st, &[]));
+            let at = |i: Island| row.places.iter().find(|p| p.0 == i).unwrap().1;
+            assert_eq!(at(Island::Memory), at(Island::Cpu));
+            assert_ne!(at(Island::Memory), at(Island::Ai));
+            assert_eq!(row.runs.len(), 2);
+            for (i, r) in &before {
+                if st.cfg.bar.hides(*i) {
+                    assert!((at(*i).w, at(*i).h) == bar::LINE && hanging(&st, ctx, at(*i)));
+                } else {
+                    assert_eq!(at(*i), *r, "{i:?}");
+                }
+            }
+            // One that is out has its place in the row again, but on the edge.
+            let row = standing(&st, &sh, &mut ctx, None, &stands(&st, &[(Island::Cpu, Stand::Out)]));
+            let (cpu, was) = (row.places.iter().find(|p| p.0 == Island::Cpu).unwrap().1, before.iter().find(|p| p.0 == Island::Cpu).unwrap().1);
+            assert!((cpu.x, cpu.w) == (was.x, was.w) && hanging(&st, ctx, cpu), "{cpu:?}");
+            assert_eq!(row.runs.len(), 2, "they still belong together");
+        }
+    }
+    #[test]
+    fn summaries_lie_on_the_edge_and_make_room_for_the_one_that_comes_out() {
+        let sh = shared();
+        for (w, edge) in [1920.0, 1280.0, 1000.0].into_iter().flat_map(|w| [Edge::Bottom, Edge::Top].map(|e| (w, e))) {
+            let (mut ctx, mut st) = screen(w, 1080.0);
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.order.push(Island::ShowDesktop);
+            for i in st.cfg.bar.order.clone().into_iter().filter(|i| *i != Island::ShowDesktop) {
+                st.cfg.bar.rest.insert(i, Rest::Summary);
+            }
+            let rest = standing(&st, &sh, &mut ctx, None, &stands(&st, &[]));
+            let apart = |v: &[(Island, Rect)]| {
+                let on = v.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= w);
+                on && v.iter().enumerate().all(|(n, a)| v[n + 1..].iter().all(|b| a.1.right() + GAP <= b.1.x + 0.5 || b.1.right() + GAP <= a.1.x + 0.5))
+            };
+            assert!(apart(&rest.places) && rest.runs.is_empty());
+            for (i, r) in rest.places.iter().filter(|p| p.0 != Island::ShowDesktop) {
+                assert!(r.h == BRIEF && hanging(&st, ctx, *r), "{i:?}");
+                let one = standing(&st, &sh, &mut ctx, None, &stands(&st, &[(*i, Stand::Out)]));
+                assert!(apart(&one.places), "{i:?} on {w}");
+                assert_eq!(one.rest, rest.rest, "what lies under it is asked for the place it rests in");
+                let out = one.places.iter().find(|p| p.0 == *i).unwrap().1;
+                assert!(out.w >= r.w && out.h > r.h && hanging(&st, ctx, out));
+                // Over a window it is a curve, in the middle of where it was.
+                let mut over = stands(&st, &[(*i, Stand::Detail)]);
+                over.rest.insert(*i, Stand::Detail);
+                let small = standing(&st, &sh, &mut ctx, None, &over);
+                assert_eq!(small.rest, rest.rest);
+                let q = small.places.iter().find(|p| p.0 == *i).unwrap().1;
+                assert!((q.cx() - r.cx()).abs() <= 1.0 && q.h == bar::LINE.1);
+            }
+            let all: Vec<_> = rest.places.iter().map(|p| (p.0, Stand::Out)).collect();
+            assert!(apart(&standing(&st, &sh, &mut ctx, None, &stands(&st, &all)).places), "all of them on {w}");
+        }
+    }
+    #[test]
+    fn a_panel_grows_out_of_the_edge_when_its_island_hides() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        for (edge, how) in [Edge::Bottom, Edge::Top].into_iter().flat_map(|e| [Rest::Summary, Rest::Detail].map(|h| (e, h))) {
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.rest.insert(Island::Pill, how);
+            let row = standing(&st, &sh, &mut ctx, Some((Island::Pill, (500.0, 400.0))), &stands(&st, &[]));
+            let r = row.places.iter().find(|p| p.0 == Island::Pill).unwrap().1;
+            assert!((r.w, r.h) == (500.0, 400.0) && hanging(&st, ctx, r), "{r:?}");
         }
     }
     #[test]

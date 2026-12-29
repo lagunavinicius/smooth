@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    /// An island at the edge of the screen, with only the one thing that matters of it.
+    Brief(Island),
     /// All that is left of an island at the edge of the screen: a curve.
     Line(Island),
     /// The island of the music, opened: its player.
@@ -59,7 +61,7 @@ pub enum What {
 impl What {
     /// An island as it lies there, with nothing open in it.
     pub fn closed(&self) -> bool {
-        matches!(self, What::Island(_) | What::Line(_))
+        matches!(self, What::Island(_) | What::Brief(_) | What::Line(_))
     }
 }
 

@@ -11,7 +11,7 @@ use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Bar, Edge, Island};
 use smooth_core::layout::Placed;
-use smooth_core::stand::{self, Follows, Run, Stand};
+use smooth_core::stand::{self, Follows, Rest, Run, Stand};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use smooth_platform::taskbar::Strip;
@@ -254,6 +254,8 @@ pub struct Overlay {
     looks: layout::Stands,
     /// The row while nothing is out, and the curves in it.
     row: Vec<Placed<Island>>,
+    /// It has changed since anyone asked, so windows may lie under other summaries now.
+    pub moved: bool,
     runs: Vec<Run<Island>>,
     /// The islands whose glass is one with the edge of the screen.
     joined: Vec<Island>,
@@ -331,6 +333,7 @@ impl Overlay {
             stands: BTreeMap::new(),
             looks: Default::default(),
             row: vec![],
+            moved: false,
             runs: vec![],
             joined: vec![],
             alone: false,
@@ -435,6 +438,21 @@ impl Overlay {
         let r = px(layout::music(self.ctx, s), self.scale).offset(self.m.x as f32, self.m.y as f32);
         (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32)
     }
+    /// Where the summary of an island goes on the desktop, whatever is there now. `None` for one without.
+    pub fn brief_area(&self, st: &State, i: Island) -> Option<(i32, i32, i32, i32)> {
+        if st.cfg.bar.rest_of(i) != Some(Rest::Summary) {
+            return None;
+        }
+        let h = stand::BRIEF;
+        let r = if i == Island::Music {
+            layout::music(self.ctx, views::size(st, &self.gfx.shared, self.ctx, &What::Brief(i)))
+        } else {
+            let p = self.row.iter().find(|p| p.kind == i)?;
+            rect(p.x, if st.cfg.bar.edge == Edge::Bottom { self.ctx.h - h } else { 0.0 }, p.w, h)
+        };
+        let r = px(r, self.scale).offset(self.m.x as f32, self.m.y as f32);
+        Some((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32))
+    }
     pub fn stand(&self, i: Island) -> Stand {
         self.stands.get(&i).copied().unwrap_or(Stand::Away)
     }
@@ -471,6 +489,7 @@ impl Overlay {
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let row = layout::standing(st, &sh, &mut self.ctx, grown.filter(|g| g.0 != Island::Music), &self.looks);
         let mut places = row.places;
+        self.moved |= self.row != row.rest && row.rest.iter().any(|p| st.cfg.bar.rest_of(p.kind) == Some(Rest::Summary));
         (self.row, self.runs) = (row.rest, row.runs);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
@@ -1251,7 +1270,6 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 mod tests {
     use super::*;
     use smooth_core::config::Hide;
-    use smooth_core::stand::Rest;
     #[test]
     fn no_window_of_ours_is_as_large_as_the_screen() {
         let size = |v: &[Patch]| smooth_core::layout::input_bounds(v, 1920, 1080);
@@ -1352,6 +1370,8 @@ mod tests {
             assert_eq!((of(&bar, window), of(&bar, Known { full: true, ..window })), (Stand::Out, Stand::Away), "a video still has the screen to itself");
             bar.rest.insert(Island::Music, Rest::Detail);
             assert_eq!((of(&bar, Known::default()), of(&bar, Known { news: true, ..window })), (Stand::Detail, Stand::Out));
+            bar.rest.insert(Island::Music, Rest::Summary);
+            assert_eq!((of(&bar, Known::default()), of(&bar, window)), (Stand::Summary, Stand::Detail));
         }
     }
     #[test]
