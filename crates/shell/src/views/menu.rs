@@ -312,6 +312,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let kept = says(NOTE, tr("What you chose for them stays").into());
             vec![says(QUESTION, tr("Put all islands back in their places?").into()), kept, None, i(g::RESTART, tr("Put back"), does), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
+        Menu::Learned => {
+            let kept = says(NOTE, tr("Your apps, files and settings stay as they are").into());
+            vec![says(QUESTION, tr("Forget what the search has learned?").into()), kept, None, bad(g::DELETE, tr("Clear everything"), Act::ForgetLearned), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
         Menu::End(p) => {
             let lost = says(NOTE, tr("What is not saved in it is lost").into());
             vec![says(QUESTION, ending(st, p)), lost, None, bad(g::STOP, tr("End task"), Act::EndProgram(p.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
@@ -773,6 +777,12 @@ mod tests {
         does[0](&mut c);
         assert!(c.bar.places.is_empty(), "also of one that is switched off");
         assert_eq!((&c.bar.rest, &c.bar.order), (&st.cfg.bar.rest, &st.cfg.bar.order));
+    }
+    #[test]
+    fn the_search_forgets_only_after_a_question() {
+        let v = items(&super::super::engine::tests::state(), HERE, &Menu::Learned);
+        assert!(matches!(v[0].as_ref().unwrap().act, Act::None), "a second click hits nothing");
+        assert_eq!(v.iter().flatten().filter(|i| matches!(i.act, Act::ForgetLearned)).count(), 1);
     }
     #[test]
     fn the_tools_of_windows_start_by_their_full_path() {

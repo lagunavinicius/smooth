@@ -139,6 +139,8 @@ pub enum Menu {
     Reset(Page),
     /// The one before every island that stands by itself goes back to where it belongs.
     Gather,
+    /// The one before the search forgets what was chosen in it.
+    Learned,
     Stash(u64),
     /// Whoever sent a notification, or only flashed.
     Sender(String, bool),
@@ -483,6 +485,8 @@ pub enum Act {
     /// Make no files of what was dropped after all.
     StopMaking(u64),
     StashClear,
+    /// What was chosen for which letters in the search.
+    ForgetLearned,
     /// Copy the words in a picture.
     Words(String),
     /// Look at what is selected in the list with all the room there is, or go back to the list.

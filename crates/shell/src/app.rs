@@ -4099,6 +4099,16 @@ impl App {
             self.later(Tick::Save, 30_000);
         }
     }
+    /// Everything that was chosen in the search is gone, here and on the disk.
+    pub fn forget_learned(&mut self) {
+        self.st.habits = Default::default();
+        // Not with the next save: until then the old list would still be in the file. If the disk says no now, that one goes on trying.
+        self.unsaved.habits = self.writer.save_anew(file(HABITS), &self.st.habits).is_err();
+        if self.unsaved.habits {
+            self.later(Tick::Save, 30_000);
+        }
+        self.dirty |= topic::VIEW;
+    }
     /// The same for a file that could not be written on the other thread.
     fn not_saved(&mut self, path: &Path) {
         let u = &mut self.unsaved;

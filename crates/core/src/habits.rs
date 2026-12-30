@@ -29,6 +29,9 @@ fn same(typed: &str) -> String {
 }
 
 impl Habits {
+    pub fn is_empty(&self) -> bool {
+        self.picks.is_empty()
+    }
     /// `what` was chosen after `typed`.
     pub fn learn(&mut self, typed: &str, what: &str, now: i64) {
         let typed = same(typed);
@@ -84,8 +87,9 @@ mod tests {
     #[test]
     fn what_was_chosen_comes_first_next_time() {
         let mut h = Habits::default();
-        assert_eq!(lift(&h, "google", "chrome"), 0);
+        assert!(h.is_empty() && lift(&h, "google", "chrome") == 0);
         h.learn("Google", "chrome", 1);
+        assert!(!h.is_empty());
         assert_eq!((lift(&h, "google", "chrome"), lift(&h, "google", "drive")), (120, 0));
         // Fewer letters or more of them: probably the same wish, but less surely.
         assert_eq!((lift(&h, "goo", "chrome"), lift(&h, "google c", "chrome"), lift(&h, "gimp", "chrome")), (60, 60, 0));

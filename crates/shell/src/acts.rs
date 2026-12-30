@@ -59,6 +59,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProcess(_)
             | Act::StashPin(_)
             | Act::StashDelete(_)
+            | Act::ForgetLearned
             | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Hush(..)
@@ -426,6 +427,7 @@ impl App {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
             }
+            Act::ForgetLearned => self.forget_learned(),
             Act::TodoDone(i) => {
                 if let Some(t) = self.st.todos.get_mut(i) {
                     t.done ^= true;

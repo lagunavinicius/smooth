@@ -758,6 +758,8 @@ changes there the same way.
 `core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters
 with gaps, and least of all one slip of the fingers. Accents do not count in any language. Commands that end a session and the titles of windows
 only match what was typed right. `core/habits.rs` lifts what was chosen before for the same letters.
+That can be forgotten in the settings, after a question (`App::forget_learned`). The empty list is written at once, behind whatever was still on its way
+to the disk, and what an unreadable or unfinished file has left beside it goes as well (`Writer::save_anew`).
 
 Pages of the settings and tools of Windows are one short table in `shell/search.rs`, with more words for each in every language. Windows keeps a
 longer list for its own search, but it took 17 seconds to read the first time and is full of things this computer does not have.
@@ -948,7 +950,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
   also as `-bad`, `-ready`, `-waiting`, `-connected`, `-barred`, `-late`, `-ended` and `-stuck`, and what the pill says `pill-spotify-ended` and `pill-spotify-failed`.
   `-over` is with windows beneath, `-out` with an island called. `detail` lets one island hide, `capsule` and `music-bar` are the choices for a detail and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the
   compositor and cannot be seen in these pictures.
-  `settings-<page>` is any page of the settings, `settings-islands` the list of islands. `settings-island-<name>` and `menu-island-<name>` are the page
+  `settings-<page>` is any page of the settings, `settings-privacy-new` the one with nothing learned yet, `settings-islands` the list of islands. `settings-island-<name>` and `menu-island-<name>` are the page
   and the menu of one: `cpu`, `apps`, `showdesktop`… An island stands by itself with `set=bar.places={cpu={anchor="top-right",x=0,y=0}}`, all of them in one
   argument, and `lines` are those that catch it while it is dragged.
   Wallpaper Engine with wallpapers that do not exist: `wallpapers`, `wallpapers-odd` (without previews, long titles), `wallpapers-search`, `wallpapers-nothing`,
