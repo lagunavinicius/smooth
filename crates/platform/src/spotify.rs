@@ -3,7 +3,7 @@
 use crate::util::{data_dir, now, thread};
 use crate::web;
 use smooth_core::spotify::*;
-use smooth_core::store::write_atomic;
+use smooth_core::store::{scraps, write_atomic};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -47,9 +47,9 @@ fn erase(file: &Path) -> Result<(), Trouble> {
     let gone = |p: &Path| patiently(|| std::fs::remove_file(p).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }));
     // Somebody may have it open. Then it stays, but with nothing in it.
     let empty = |p: &Path| gone(p) || std::fs::write(p, b"").is_ok();
-    // Both are tried, whatever comes of the first.
-    let (a, b) = (empty(file), empty(&file.with_extension("tmp")));
-    if a && b {
+    // Whoever was cut off while writing has left the tokens under another name. All of them are tried, whatever comes of the first.
+    let left = std::iter::once(file.to_path_buf()).chain(scraps(file)).filter(|p| !empty(p)).count();
+    if left == 0 {
         Ok(())
     } else {
         Err(Trouble::Local)
@@ -666,7 +666,7 @@ mod tests {
         assert!(account(&dir, |_, _, _, _| unreachable!()).signed_in());
         assert!(!Account::with(ClientId::parse(&ID.replace('0', "1")).unwrap(), a.file.clone(), Box::new(|_| unreachable!())).signed_in());
         assert_eq!(a.disconnect(), Ok(()));
-        assert!(!a.signed_in() && !a.file.exists() && !a.file.with_extension("tmp").exists());
+        assert!(!a.signed_in() && !a.file.exists() && scraps(&a.file).is_empty());
         assert_eq!((a.queue(), a.disconnect()), (Err(Trouble::SignedOut), Ok(())));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -907,6 +907,18 @@ mod tests {
         assert_eq!((a.queue(), kept_by(&a).as_str()), (Ok(Queue::default()), "refresh0"));
         drop(held);
         assert_eq!((a.queue(), kept_by(&a).as_str()), (Ok(Queue::default()), "refresh2"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// The program was ended, or the power was gone, between writing the tokens and giving them their name.
+    #[test]
+    fn what_was_cut_short_goes_too() {
+        let dir = folder("scraps");
+        let a = signed_in(&dir, 3600, |_, _, _, _| unreachable!());
+        let left = ["spotify.bin.1234.0.tmp", "spotify.bin.98.17.tmp"].map(|f| dir.join(f));
+        let others = dir.join("todos.json.98.18.tmp");
+        left.iter().chain([&others]).for_each(|f| assert!(std::fs::copy(&a.file, f).is_ok()));
+        assert_eq!(a.disconnect(), Ok(()));
+        assert!(!a.file.exists() && !left.iter().any(|f| f.exists()) && others.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

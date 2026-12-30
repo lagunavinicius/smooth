@@ -138,6 +138,12 @@ fn write_beside(path: &Path, tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
     drop(unread);
     std::fs::rename(tmp, path)
 }
+/// What is left of writing this one file, where that was cut short. Some of it would be as secret as the file.
+pub fn scraps(path: &Path) -> Vec<PathBuf> {
+    let Some((dir, name)) = path.parent().zip(path.file_name().and_then(|n| n.to_str())) else { return vec![] };
+    let of = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()?.strip_prefix(name)).is_some_and(|rest| rest.starts_with('.') && rest.ends_with(".tmp"));
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(of).collect()
+}
 /// What is left in our folder of writing that was cut short. Nobody writes for an hour.
 pub fn tidy(dir: &Path) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -358,6 +364,19 @@ mod tests {
         left.iter().for_each(|f| std::fs::remove_file(dir.join(f)).unwrap());
         forget(&dir);
         assert!(!dir.exists(), "an empty folder is of no use to anyone");
+    }
+    #[test]
+    fn knows_the_scraps_of_a_file() {
+        let dir = std::env::temp_dir().join(format!("smooth-scraps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["a.bin", "a.bin.12.0.tmp", "a.bin.7.31.tmp", "a.binary.1.0.tmp", "b.bin.1.0.tmp", "a.bin.old"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let mut found = scraps(&dir.join("a.bin"));
+        found.sort();
+        assert_eq!(found, ["a.bin.12.0.tmp", "a.bin.7.31.tmp"].map(|f| dir.join(f)));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(scraps(&dir.join("a.bin")).is_empty());
     }
     #[test]
     fn finds_what_each_account_of_claude_told() {
