@@ -827,6 +827,13 @@ impl Bar {
             _ => self.put(i, Some(Zone::Middle)),
         }
     }
+    /// The same for one that may only have been left out on that screen.
+    pub fn show_on(&mut self, i: Island, screen: &str) {
+        self.show(i, true);
+        if let Some(s) = self.screens.get_mut(screen) {
+            s.without.retain(|x| *x != i);
+        }
+    }
     /// All islands for a list: those that are there, in the order of the bar, and then the others.
     pub fn listed(&self) -> Vec<Island> {
         let on = self.islands().chain(self.music_apart().then_some(Island::Music));

@@ -479,6 +479,8 @@ pub const STEP: f32 = 6.0;
 pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
+    /// All of it is up there, so the frames of the pointer and the keyboard are too.
+    aloft: bool,
     chrome: Layer,
     size: Rect,
     body: Option<Body>,
@@ -506,7 +508,7 @@ fn ring_spring(follow: Option<Spring>, has_thumbs: bool) -> Option<Spring> {
 }
 
 impl Page {
-    fn new(cx: &Cx, glass: &Glass) -> Result<Page> {
+    fn new(cx: &Cx, glass: &Glass, what: &What) -> Result<Page> {
         let c = &cx.gfx.compositor;
         let (root, above) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let chrome = cx.gfx.layer()?;
@@ -516,6 +518,7 @@ impl Page {
         Ok(Page {
             root,
             above,
+            aloft: *what == What::Stage,
             chrome,
             size: Rect::default(),
             body: None,
@@ -538,6 +541,13 @@ impl Page {
     fn drop_part(&self, v: &impl Interface) {
         if let Ok(v) = v.cast::<Visual>() {
             let _ = self.root.Children().and_then(|c| c.Remove(&v));
+        }
+    }
+    /// Take the frames of the pointer and the keyboard away.
+    fn drop_frames(&mut self) {
+        for f in [self.hover.take(), self.focus.take()].into_iter().flatten() {
+            let host = if self.aloft { &self.above } else { &self.root };
+            let _ = host.Children().and_then(|c| c.Remove(&f.visual));
         }
     }
 
@@ -612,7 +622,8 @@ impl Page {
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
             // These are as large as the page.
-            for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
+            self.drop_frames();
+            if let Some(f) = self.ring.take() {
                 self.drop_part(&f.visual);
             }
         }
@@ -626,7 +637,9 @@ impl Page {
             self.part_out(cx, old.visual.cast()?, true)?;
         }
         let mut out = Out::default();
-        self.chrome.paint(at.w, at.h, k, |p| {
+        // Nothing is painted on what is as large as the screen, only moved about on it.
+        let (w_, h_) = if self.aloft { (1.0, 1.0) } else { (at.w, at.h) };
+        self.chrome.paint(w_, h_, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
             views::draw(&mut ui, w);
             out = ui.out;
@@ -786,7 +799,7 @@ impl Page {
             let was = old.remove(&s.key);
             let fresh = was.is_none();
             let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, badge: None });
-            let q = r.h / 2.0;
+            let q = r.w.min(r.h) / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
                     if live.dot.is_none() {
@@ -1048,10 +1061,18 @@ impl Page {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
                     let f = hover(cx, (self.size.w, self.size.h))?;
-                    self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
+                    if !self.aloft {
+                        self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
+                    }
                     self.hover = Some(f);
                 }
                 let f = self.hover.as_ref().unwrap();
+                if self.aloft {
+                    // What has come since then is above it.
+                    let kids = self.above.Children()?;
+                    let _ = kids.Remove(&f.visual);
+                    kids.InsertAtTop(&f.visual)?;
+                }
                 let r = px(r, k);
                 f.go(r, q * k, near(f, r), time)?;
             }
@@ -1093,8 +1114,15 @@ impl Page {
             Place::Chrome(_) => {
                 if self.focus.is_none() {
                     let f = make(self.size.w, self.size.h)?;
-                    self.root.Children()?.InsertAtTop(&f.visual)?;
+                    if !self.aloft {
+                        self.root.Children()?.InsertAtTop(&f.visual)?;
+                    }
                     self.focus = Some(f);
+                }
+                if let Some(f) = self.focus.as_ref().filter(|_| self.aloft) {
+                    let kids = self.above.Children()?;
+                    let _ = kids.Remove(&f.visual);
+                    kids.InsertAtTop(&f.visual)?;
                 }
                 self.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)
             }
@@ -1235,7 +1263,7 @@ impl Surface {
         }
         glass.style(style, &cx.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass, what)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -1295,7 +1323,7 @@ impl Surface {
         } else if change == views::Change::Page {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
-            let mut next = Page::new(cx, &self.glass)?;
+            let mut next = Page::new(cx, &self.glass, what)?;
             let mut fill = || -> Result<()> {
                 // The selection frame crosses over from the old page.
                 if let Some(at) = ring {
@@ -1331,7 +1359,7 @@ impl Surface {
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
-        let mut next = Page::new(cx, &self.glass)?;
+        let mut next = Page::new(cx, &self.glass, &self.what)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;

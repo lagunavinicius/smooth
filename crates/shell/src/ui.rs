@@ -1,6 +1,7 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
+use smooth_compose::painter::Shared;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::{rect, Rect};
@@ -11,6 +12,9 @@ pub mod g {
     /// A graphics card, for which the font has no sign: see `Ui::sign`.
     pub const CARD: char = '\u{F0000}';
     pub const SETTINGS: char = '\u{E713}';
+    pub const UNDO: char = '\u{E7A7}';
+    pub const REDO: char = '\u{E7A6}';
+    pub const MOVE: char = '\u{E7C2}';
     pub const SEARCH: char = '\u{E721}';
     pub const REFRESH: char = '\u{E72C}';
     pub const WIFI: [char; 5] = ['\u{EB5E}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
@@ -129,12 +133,14 @@ pub enum Role {
     Line(bool),
     /// Only there to be read out.
     Text,
+    /// Another part of something that has a place already, only for the pointer.
+    Part,
 }
 
 impl Role {
     /// Does the keyboard stop there? Of a song only at the line that is being sung, or nobody would ever get past it.
     pub fn stops(self) -> bool {
-        !matches!(self, Role::Line(false) | Role::Text)
+        !matches!(self, Role::Line(false) | Role::Text | Role::Part)
     }
 }
 
@@ -228,6 +234,44 @@ pub enum Drawn {
     Mark,
     /// The same as four plain squares.
     Squares,
+    /// The name of an island while they are being arranged.
+    Tag(Tag),
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tag {
+    pub sign: Option<char>,
+    pub name: String,
+    /// More about it, in fainter letters.
+    pub note: &'static str,
+    /// It is on the pointer.
+    pub held: bool,
+}
+impl Tag {
+    const TEXT: f32 = 12.5;
+    pub fn long(&self, sh: &Shared) -> f32 {
+        let wide = |s: &str, weight| sh.measure(s, Self::TEXT, weight, None).0.ceil() + 1.0;
+        let note = if self.note.is_empty() { 0.0 } else { wide(self.note, 400) + 7.0 };
+        wide(&self.name, 600) + note + 24.0 + if self.sign.is_some() { 21.0 } else { 0.0 }
+    }
+    fn draw(&self, p: &Painter, c: &Palette, r: Rect) {
+        let q = r.h / 2.0;
+        let (ink, faint) = if self.held { (c.on_accent, c.on_accent) } else { (c.text, c.dim) };
+        if self.held {
+            p.fill(r, q, crate::views::edit::ink(c));
+        } else {
+            p.fill(r, q, c.edge.map_or(Color::BLACK.alpha(0.72), |_| c.solid));
+            p.stroke(r, q, 1.0, c.edge.unwrap_or(c.rim.0));
+        }
+        let mut a = r.inset(12.0, 0.0);
+        if let Some(gl) = self.sign {
+            p.icon(gl, a.cut_left(15.0), 14.0, faint);
+            a.cut_left(6.0);
+        }
+        if !self.note.is_empty() {
+            p.text(self.note, a, Ui::style(Self::TEXT, 400, faint, Align::Right));
+        }
+        p.text(&self.name, a, Ui::style(Self::TEXT, 600, ink, Align::Left));
+    }
 }
 impl Drawn {
     /// Whether it is the sign of Start, which turns while that is open.
@@ -241,6 +285,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Tag(a), Drawn::Tag(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
             _ => false,
         }
@@ -598,7 +643,8 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
-        Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Dot(col) => p.fill(r, r.w.min(r.h) / 2.0, *col),
+        Drawn::Tag(t) => t.draw(p, c, r),
         // Four drops around a point, or four squares.
         Drawn::Mark | Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
@@ -708,7 +754,7 @@ pub mod tests {
     }
     #[test]
     fn the_keyboard_stops_once_in_a_song() {
-        assert!(Role::Line(true).stops() && !Role::Line(false).stops() && !Role::Text.stops());
+        assert!(Role::Line(true).stops() && !Role::Line(false).stops() && !Role::Text.stops() && !Role::Part.stops());
         assert!(Role::Button.stops() && Role::Radio(false).stops() && Role::Toggle(false).stops());
     }
 }

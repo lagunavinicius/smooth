@@ -672,6 +672,21 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
+    content(f, st, ctx, i);
+    if f.x == 0.0 && st.arranges(ctx.monitor) {
+        // It has nothing to show, but has to be seen to be put somewhere.
+        let (glyph, name) = super::edit::nothing(i);
+        f.gap(12.0);
+        f.icon(glyph, 15.0, f.c.dim);
+        if !f.down {
+            f.gap(8.0);
+            f.text(name, 13.0, 400, f.c.dim);
+            f.gap(4.0);
+        }
+        f.gap(12.0);
+    }
+}
+fn content(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
     match i {

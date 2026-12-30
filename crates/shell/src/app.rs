@@ -1,5 +1,6 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
+use crate::arranging::{put, Trying};
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
@@ -19,6 +20,7 @@ use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
 };
+use smooth_core::draft::Draft;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::jumps::{has_recent, Group};
@@ -273,6 +275,12 @@ pub struct App {
     /// What to show if no other song follows.
     next_track: Option<media::Track>,
     pub unsaved: Unsaved,
+    /// While the islands are arranged: `State::cfg` is what is tried out, and this knows what the file says.
+    pub draft: Option<Draft>,
+    /// What had to give way to something in full screen before it was saved.
+    pub waits: Option<Draft>,
+    /// Whoever changes the settings now arranges the islands.
+    pub trying: Option<Trying>,
     writer: store::Writer,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
@@ -326,6 +334,8 @@ pub struct App {
     /// What the place with the focus is called.
     pub focus_name: String,
     pub focus_act: Act,
+    /// What gets the keyboard once it has been painted, by its name.
+    pub focus_later: Option<&'static str>,
     /// The last key pressed what has the focus, so the letter it makes is not for the field.
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
@@ -505,6 +515,9 @@ impl App {
             timers: vec![],
             next_track: None,
             unsaved: Unsaved::default(),
+            draft: None,
+            waits: None,
+            trying: None,
             writer,
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -537,6 +550,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             focus_act: Act::None,
+            focus_later: None,
             soft: false,
             before: 0,
             passing: None,
@@ -2209,6 +2223,7 @@ impl App {
             }
         }
         self.wallpaper();
+        self.go_on();
         self.look_around();
     }
 
@@ -2546,6 +2561,9 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
         }
+        if self.st.arranging.as_ref().is_some_and(|a| covered.contains(&a.monitor)) {
+            self.give_way();
+        }
         let front_is_game = !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
@@ -2628,7 +2646,9 @@ impl App {
                 self.dirty |= topic::CLOCK;
             }
             let s = &self.screens[n];
-            let away = full || self.st.hide_on(id) == Hide::Always || self.reached.contains(&id);
+            // All of them are to be seen while they are arranged.
+            let all = !full && self.st.arranges(id);
+            let away = !all && (full || self.st.hide_on(id) == Hide::Always || self.reached.contains(&id));
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
@@ -2667,7 +2687,7 @@ impl App {
                 let k = Known {
                     covered,
                     // One that is being moved stays whole.
-                    pointed: called.is_some_and(|c| s.together(c, i)) || self.shown.held.is_some_and(|h| (h.monitor, h.island) == (id, i)),
+                    pointed: all || called.is_some_and(|c| s.together(c, i)) || self.shown.held.is_some_and(|h| (h.monitor, h.island) == (id, i)),
                     open: used.contains(&i) || open == Some(i) && i != Island::Music,
                     news: self.telling(id, i, full),
                     out: s.stand(i) == Stand::Out,
@@ -2811,6 +2831,10 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        // The windows change without showing the switcher too.
+        if what != What::Edit && self.draft.is_some() && (what == What::Switcher || !self.may_leave()) {
+            return;
+        }
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -2886,6 +2910,9 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        if self.draft.is_some() {
+            return;
+        }
         self.shown.panel = Some(Panel { what, monitor, from, owner: None });
         self.st.roomy.clear();
         self.shown.tip = None;
@@ -2991,6 +3018,10 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        if self.draft.is_some() && self.panel() == Some(&What::Edit) {
+            self.may_leave();
+            return;
+        }
         self.end_peek();
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
@@ -3033,7 +3064,8 @@ impl App {
     fn cover(&mut self) {
         let on = self.panel() == Some(&What::Switcher);
         for s in &mut self.screens {
-            s.cover(&self.st, on);
+            let there = self.st.arranges(s.m.id);
+            s.cover(&self.st, on || there);
         }
     }
     /// On the screen of a game nothing of ours takes clicks, unless it was called there. The bar on another screen
@@ -3643,18 +3675,19 @@ impl App {
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
         self.put_back();
         let was = self.st.cfg.clone();
-        f(&mut self.st.cfg);
+        if put(&mut self.st.cfg, self.draft.as_mut(), self.trying, f) {
+            self.unsaved.config = true;
+            self.after(Tick::Save, 400);
+        }
         self.changed(was);
+        self.tried();
     }
     /// Apart from `set`, or the program would hold a copy of all this for every one of its callers.
-    fn changed(&mut self, was: Config) {
-        self.st.cfg.repair();
+    pub fn changed(&mut self, was: Config) {
         let now = self.st.cfg.clone();
         if was == now {
             return;
         }
-        self.unsaved.config = true;
-        self.after(Tick::Save, 400);
         if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
@@ -3690,7 +3723,10 @@ impl App {
             || !now.bar.rest.is_empty() && !was.bar.islands().eq(now.bar.islands())
         {
             self.called = None;
-            self.reserve();
+            // The windows do not move about while something is only tried out.
+            if self.draft.is_none() {
+                self.reserve();
+            }
             self.look_around();
         }
         if was.bar.any_hides() != now.bar.any_hides() {
@@ -3847,8 +3883,8 @@ impl App {
         let mut ok = true;
         if u.config {
             // An island on the pointer is only seen where it is.
-            let mut cfg = st.cfg.clone();
-            self.before_drag().into_iter().for_each(|a| cfg.bar.set_arrangement(a.clone()));
+            let mut cfg = self.draft.as_ref().map_or(&st.cfg, |d| d.kept()).clone();
+            self.before_drag().filter(|_| self.draft.is_none()).into_iter().for_each(|a| cfg.bar.set_arrangement(a.clone()));
             ok &= cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), |b| b)).is_ok();
         }
         if u.todos {

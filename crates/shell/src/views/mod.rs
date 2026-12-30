@@ -3,6 +3,7 @@ pub mod bar;
 pub mod brief;
 pub mod clips;
 pub mod drop;
+pub mod edit;
 pub mod engine;
 pub mod home;
 pub mod island;
@@ -90,6 +91,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::System) => tr("System tools").into(),
         What::Menu(Menu::Islands) => tr("The islands of the bar").into(),
         What::Menu(Menu::Island(i)) => format!("{}, {}", settings::island_name(*i), tr("Menu")),
+        What::Menu(Menu::Choices(i)) => settings::island_name(*i).into(),
         What::Menu(Menu::Part(i, p)) => format!("{}, {}", settings::island_name(*i), island::part_name(*p)),
         What::Menu(Menu::End(p)) => menu::ending(st, p),
         What::Menu(Menu::Reset(p)) => settings::reset(*p).0.into(),
@@ -99,6 +101,8 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Note => tr("Notifications").into(),
+        What::Edit => tr("Arrange the islands").into(),
+        What::Stage => tr("Islands").into(),
         What::Island(i) | What::Brief(i) | What::Line(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -154,6 +158,7 @@ pub fn topics(w: &What) -> u64 {
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS,
+        What::Edit | What::Stage => VIEW,
     }
 }
 
@@ -225,6 +230,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Tip(_) => ("tip".into(), String::new()),
+        What::Edit => (format!("edit {}", st.arranging.as_ref().is_some_and(|a| a.taken.is_some())), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -256,6 +262,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
+        What::Edit => edit::size(st, sh, ctx),
+        What::Stage => (ctx.w, ctx.h),
     }
 }
 
@@ -275,7 +283,7 @@ pub fn palette(st: &State, w: &What) -> Palette {
         What::Island(i) | What::Brief(i) | What::Line(i) => Some(*i),
         w => crate::overlay::grows_from(st, w),
     };
-    if owner.is_some_and(|i| st.cfg.bar.black(i)) {
+    if *w == What::Stage || owner.is_some_and(|i| st.cfg.bar.black(i)) {
         st.black
     } else {
         st.pal
@@ -291,6 +299,7 @@ pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
         What::Music => music::ROUND,
+        What::Stage => 0.0,
         _ => 28.0,
     };
     round * st.cfg.look.corners / 100.0
@@ -328,6 +337,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
+        What::Edit => edit::draw(ui),
+        What::Stage => edit::stage(ui),
     }
 }
 
@@ -345,6 +356,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Music => music::body(ui),
+        What::Edit => edit::body(ui),
         What::Menu(m) => menu::body(ui, m),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}

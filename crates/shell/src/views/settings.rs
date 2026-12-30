@@ -766,6 +766,7 @@ fn islands(l: &mut List) {
         }
         return;
     }
+    l.button(tr("Arrange the islands"), tr("On the whole screen, and nothing is kept until you save it"), tr("Arrange"), Act::Arrange(Arrange::Start));
     l.section(tr("On the bar"));
     if !bar.locked {
         l.note(tr("Drag islands along the bar to arrange them, or away from it to put them anywhere."));

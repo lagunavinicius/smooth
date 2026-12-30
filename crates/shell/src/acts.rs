@@ -102,15 +102,23 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        // What is done where the islands are arranged is only tried out.
+        let tries = self.tries(at.monitor, at.slot);
+        let was = std::mem::replace(&mut self.trying, tries);
+        self.perform(a, at);
+        self.trying = was.filter(|_| self.draft.is_some());
+    }
+    fn perform(&mut self, a: Act, at: At) {
         let owner = self.owner(at.monitor, at.slot, (at.x, at.y));
-        // A menu is gone once something was chosen from it.
-        let chosen = at.slot == Slot::Menu;
+        // A menu is gone once something was chosen from it. The choices of an island stay while it is looked at what they do.
+        let chosen = at.slot == Slot::Menu && !(self.trying.is_some() && matches!(a, Act::Set(_)));
         if chosen {
             self.close_menu();
         }
         let done = chosen && brings_nothing(&a);
         match a {
             Act::None | Act::Slide(_) | Act::Offer(_) => {}
+            Act::Arrange(a) => self.arrange_islands(a, at.monitor),
             Act::Open(What::Menu(m)) => {
                 let mut point = (at.x, at.y);
                 // A menu of the bar has nothing to do with the panel that is open next to it.
@@ -747,7 +755,7 @@ impl App {
             }
             Act::KeepSettings => {
                 self.close(false);
-                jobs::keep_settings(&self.link, self.st.cfg.clone());
+                jobs::keep_settings(&self.link, self.draft.as_ref().map_or(&self.st.cfg, |d| d.kept()).clone());
             }
             Act::LoadSettings => {
                 self.close(false);

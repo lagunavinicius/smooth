@@ -108,12 +108,46 @@ fn anywhere((w, h): (f32, f32), r: Rect, long: f32, free: impl Fn(Rect) -> bool)
     all.filter(|t| free(*t)).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(rect(r.x, r.y, long, HIGH))
 }
 
+/// Where the panel goes: as close to the middle as it can without hiding an island. Where that is nowhere, it hides as little of them
+/// as possible.
+pub fn panel((w, h): (f32, f32), s: (f32, f32), islands: &[Rect]) -> Rect {
+    const STEP: f32 = 12.0;
+    let middle = (((w - s.0) / 2.0).round(), ((h - s.1) / 2.0 - 12.0).max(MARGIN).round());
+    let hides = |r: Rect| -> f32 {
+        let over = |o: &Rect| ((r.right() + NEAR).min(o.right()) - (r.x - NEAR).max(o.x)).max(0.0) * ((r.bottom() + NEAR).min(o.bottom()) - (r.y - NEAR).max(o.y)).max(0.0);
+        islands.iter().map(over).sum()
+    };
+    let steps = |room: f32| -> Vec<f32> { (0..=(room / 2.0 / STEP).max(0.0) as i32).flat_map(|n| [n as f32 * STEP, n as f32 * -STEP]).collect() };
+    let (across, down) = (steps(w - s.0), steps(h - s.1));
+    let all = down.iter().flat_map(|y| across.iter().map(move |x| rect(middle.0 + x, middle.1 + y, s.0, s.1)));
+    let on = |r: &Rect| r.x >= MARGIN && r.y >= MARGIN && r.right() <= w - MARGIN && r.bottom() <= h - MARGIN;
+    let far = |r: &Rect| (r.x - middle.0).hypot(r.y - middle.1);
+    let best = all.filter(on).map(|r| (hides(r), far(&r), r)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    best.map_or(rect(middle.0, middle.1, s.0, s.1), |b| b.2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const FULL: (f32, f32) = (1920.0, 1080.0);
     const SMALL: (f32, f32) = (1366.0, 768.0);
+
+    #[test]
+    fn the_panel_steps_aside_for_an_island_in_the_middle() {
+        let s = (560.0, 500.0);
+        let free = panel(FULL, s, &[rect(8.0, 1030.0, 1900.0, 40.0)]);
+        assert_eq!((free.cx(), free.cy()), (960.0, 528.0));
+        for at in [rect(880.0, 520.0, 160.0, 40.0), rect(700.0, 300.0, 160.0, 40.0), rect(1000.0, 760.0, 200.0, 40.0)] {
+            let r = panel(FULL, s, &[at]);
+            assert!(!close(r, at, 0.0, 0.0), "{r:?} hides {at:?}");
+            assert!(r.x >= 8.0 && r.right() <= 1912.0 && r.y >= 8.0 && r.bottom() <= 1072.0);
+        }
+        // There is no way around these, and it is there all the same.
+        let wall: Vec<Rect> = (0..10).map(|n| rect(n as f32 * 140.0, 360.0, 130.0, 40.0)).collect();
+        let r = panel(SMALL, s, &wall);
+        assert!(r.x >= 8.0 && r.right() <= 1358.0 && r.y >= 8.0 && r.bottom() <= 760.0);
+    }
 
     /// So many islands of these widths next to each other, beginning at `x`.
     fn row(x: f32, y: f32, wide: &[f32]) -> Vec<Rect> {
