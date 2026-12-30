@@ -116,7 +116,7 @@ pub enum Msg {
     Documents(u64, Vec<String>),
     Files(String, Vec<os::files::Hit>),
     /// The words of a song, `None` if there are none, or that asking has come to nothing.
-    Lyrics(crate::lyrics::Id, Result<Option<smooth_core::lyrics::Song>, ()>),
+    Lyrics(crate::lyrics::Id, Result<Vec<smooth_core::lyrics::Song>, ()>),
     Weather(u64, Option<Weather>),
     Towns(u64, Vec<Town>),
     /// Latitude and longitude of this computer, if Windows tells.

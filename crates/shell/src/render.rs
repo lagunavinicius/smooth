@@ -974,7 +974,7 @@ fn sing(st: &mut State, mode: &str) -> Option<()> {
     let id = st.song()?;
     st.lyrics.asked(id.clone());
     if mode != "words-coming" {
-        st.lyrics.answered(id, Ok(Some(song)), Instant::now());
+        st.lyrics.answered(id, Ok(vec![song]), Instant::now());
     }
     st.lyrics.beside = true;
     Some(())

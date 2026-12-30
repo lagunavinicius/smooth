@@ -1,7 +1,8 @@
 //! The words of what is playing: for which songs lrclib.net is asked and when, and what is remembered of its answers.
 //! Nothing in here is written down anywhere, and no name of a song goes into a message.
 use crate::jobs::{Link, Msg};
-use smooth_core::lyrics::{self, Line, Song};
+use smooth_core::lyrics::{self, Habit, Line, Song};
+use smooth_core::spotify::own_app;
 use smooth_platform as os;
 use smooth_platform::media::Track;
 use std::rc::Rc;
@@ -21,11 +22,13 @@ pub struct Id {
     title: String,
     artist: String,
     duration: f64,
+    /// Played by Spotify's own app, which can tell a song shorter than it is.
+    spotify: bool,
 }
 impl Id {
     /// `None` for what is hardly a song. Without a length nobody could tell which recording it is.
     pub fn of(t: &Track) -> Option<Id> {
-        let id = Id { title: t.title.clone(), artist: t.artist.clone(), duration: t.duration };
+        let id = Id { title: t.title.clone(), artist: t.artist.clone(), duration: t.duration, spotify: own_app(&t.app) };
         (t.duration > 0.0 && id.address().is_some()).then_some(id)
     }
     fn address(&self) -> Option<String> {
@@ -69,6 +72,8 @@ pub enum Step {
 pub struct Lyrics {
     /// The song that came last is at the end.
     kept: Vec<(Id, Entry)>,
+    /// What Spotify's app leaves out of its lengths.
+    habit: Habit,
     /// The open player has a place for the words beside it.
     pub beside: bool,
 }
@@ -109,14 +114,29 @@ impl Lyrics {
         let song = Song { duration: id.duration, lines, plain: vec![], instrumental: false };
         self.put(id, Entry::Known(Some(Rc::new(song))));
     }
-    /// Keep the answer for the song it was about, which need not be the one that is playing by now. One nobody waits for
-    /// any more, because the switch is off since, is thrown away. Returns whether it was kept.
-    pub fn answered(&mut self, id: Id, answer: Result<Option<Song>, ()>, now: Instant) -> bool {
+    /// Keep the recording that fits from the answer for the song it was about, which need not be the one that is playing by
+    /// now. An answer nobody waits for any more, because the switch is off since, is thrown away. Returns whether it was
+    /// kept.
+    pub fn answered(&mut self, id: Id, answer: Result<Vec<Song>, ()>, now: Instant) -> bool {
         let waited = matches!(self.entry(&id), Some(Entry::Asked));
         if waited {
-            self.put(id, answer.map_or(Entry::Failed(now), |s| Entry::Known(s.map(Rc::new))));
+            let entry = match answer {
+                Ok(songs) => Entry::Known(self.pick(&id, &songs).cloned().map(Rc::new)),
+                Err(()) => Entry::Failed(now),
+            };
+            self.put(id, entry);
         }
         waited
+    }
+    /// The recording for a song. What its recordings say about the player counts for this one already.
+    fn pick<'a>(&mut self, id: &Id, songs: &'a [Song]) -> Option<&'a Song> {
+        if !id.spotify {
+            return lyrics::pick(songs, id.duration);
+        }
+        if let Some(short) = lyrics::shortfall(songs, id.duration) {
+            self.habit.heard(short);
+        }
+        self.habit.pick(songs, id.duration)
     }
 }
 
@@ -145,8 +165,8 @@ pub fn ask(link: &Link, id: Id) {
     let link = link.clone();
     os::util::thread("lyrics", move || {
         let answer = match os::web::get(&url) {
-            Ok(j) if j.trim_start().starts_with('[') => Ok(lyrics::pick(&lyrics::songs(&j), id.duration).cloned()),
-            Err(e) if os::web::missing(&e) => Ok(None),
+            Ok(j) if j.trim_start().starts_with('[') => Ok(lyrics::songs(&j)),
+            Err(e) if os::web::missing(&e) => Ok(vec![]),
             _ => Err(()),
         };
         link.send(Msg::Lyrics(id, answer));
@@ -156,10 +176,10 @@ pub fn ask(link: &Link, id: Id) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::song;
+    use crate::state::tests::{song, track};
 
     fn id(title: &str) -> Id {
-        Id { title: title.into(), artist: "Band".into(), duration: 200.0 }
+        Id { title: title.into(), artist: "Band".into(), duration: 200.0, spotify: false }
     }
     fn found(lrc: &str) -> Song {
         Song { duration: 200.0, lines: lyrics::parse(lrc), plain: vec![], instrumental: false }
@@ -184,9 +204,9 @@ mod tests {
         assert_eq!(l.step(&id("A"), true, later(5)), Step::Nothing);
         // Meanwhile another song: the answer does not become its words.
         l.asked(id("B"));
-        assert!(l.answered(id("A"), Ok(Some(found("[00:01.00]one\n[00:02.00]two"))), now));
+        assert!(l.answered(id("A"), Ok(vec![found("[00:01.00]one\n[00:02.00]two")]), now));
         assert!(matches!(l.words(&id("A")), Words::Here(_)) && matches!(l.words(&id("B")), Words::Coming));
-        assert!(l.answered(id("B"), Ok(None), now));
+        assert!(l.answered(id("B"), Ok(vec![]), now));
         assert!(matches!(l.words(&id("B")), Words::None));
         assert_eq!((l.step(&id("A"), true, later(9000)), l.step(&id("B"), true, later(9000))), (Step::Nothing, Step::Nothing));
     }
@@ -206,8 +226,49 @@ mod tests {
         let mut l = Lyrics::default();
         l.asked(id("A"));
         l = Lyrics::default();
-        assert!(!l.answered(id("A"), Ok(None), Instant::now()));
+        assert!(!l.answered(id("A"), Ok(vec![]), Instant::now()));
         assert!(l.kept.is_empty());
+    }
+    /// Recordings of these lengths, so many of each, with made up words.
+    fn recordings(lengths: &[(f64, usize)]) -> Vec<Song> {
+        lengths.iter().flat_map(|&(duration, n)| std::iter::repeat_n(Song { duration, ..found("[00:01.00]la\n[00:02.00]di") }, n)).collect()
+    }
+    /// The length of the recording that is taken for a song of this player, told as `told` seconds long.
+    fn heard(l: &mut Lyrics, app: &str, title: &str, told: f64, answer: &[(f64, usize)]) -> Option<f64> {
+        let id = Id::of(&Track { title: title.into(), artist: "Band".into(), duration: told, ..track(app, true) }).unwrap();
+        l.asked(id.clone());
+        l.answered(id.clone(), Ok(recordings(answer)), Instant::now());
+        match l.words(&id) {
+            Words::Here(s) => Some(s.duration),
+            _ => None,
+        }
+    }
+    const FIRST: [(f64, usize); 4] = [(170.0, 1), (180.0, 1), (183.0, 1), (184.0, 12)];
+    const SECOND: [(f64, usize); 7] = [(235.0, 1), (162.0, 1), (179.0, 1), (180.0, 2), (215.8, 1), (216.0, 4), (222.0, 9)];
+
+    #[test]
+    fn finds_the_words_while_spotify_crossfades() {
+        let mut l = Lyrics::default();
+        assert_eq!(heard(&mut l, "Spotify.exe", "A", 178.685, &FIRST), Some(180.0), "nothing is known yet");
+        assert_eq!(heard(&mut l, "Spotify.exe", "B", 217.0, &SECOND), Some(222.0));
+        assert_eq!(heard(&mut l, "Spotify.exe", "C", 178.685, &FIRST), Some(184.0));
+        // Recordings that do not agree teach nothing, and the habit stays.
+        let odd = [(200.0, 1), (205.0, 1)];
+        assert_eq!(heard(&mut l, "Spotify.exe", "D", 200.0, &odd), Some(205.0));
+        assert_eq!(heard(&mut l, "Spotify.exe", "E", 200.0, &odd), Some(205.0));
+        // The switch is off again: after two songs the length told counts.
+        heard(&mut l, "Spotify.exe", "F", 184.0, &FIRST);
+        heard(&mut l, "Spotify.exe", "G", 222.0, &SECOND);
+        assert_eq!(heard(&mut l, "Spotify.exe", "H", 217.0, &SECOND), Some(216.0));
+    }
+    #[test]
+    fn other_players_tell_the_right_length() {
+        let mut l = Lyrics::default();
+        assert_eq!(heard(&mut l, "chrome.exe", "A", 217.0, &SECOND), Some(216.0));
+        assert_eq!(heard(&mut l, "chrome.exe", "B", 217.0, &SECOND), Some(216.0));
+        assert_eq!(heard(&mut l, "chrome.exe", "C", 217.0, &[(222.0, 9)]), None);
+        // And they teach nothing about Spotify.
+        assert_eq!(heard(&mut l, "Spotify.exe", "D", 217.0, &[(216.0, 1), (222.0, 1)]), Some(216.0));
     }
     #[test]
     fn remembers_the_last_songs() {
@@ -226,7 +287,7 @@ mod tests {
         // One that is known to be without words to read is the same as one that nobody knows.
         let mut l = Lyrics::default();
         l.asked(id("A"));
-        l.answered(id("A"), Ok(Some(Song { instrumental: true, ..found("") })), Instant::now());
+        l.answered(id("A"), Ok(vec![Song { instrumental: true, ..found("") }]), Instant::now());
         assert!(matches!(l.words(&id("A")), Words::None));
     }
     #[test]

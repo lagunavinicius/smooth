@@ -537,7 +537,7 @@ mod tests {
         let waiting = look(&st);
         assert_eq!(change(&alone, &waiting), Change::Page);
         // Its place was there already: only the words come.
-        st.lyrics.answered(id, Ok(Some(Song { duration: 200.0, lines: vec![], plain: vec!["one".into()], instrumental: false })), Instant::now());
+        st.lyrics.answered(id, Ok(vec![Song { duration: 200.0, lines: vec![], plain: vec!["one".into()], instrumental: false }]), Instant::now());
         assert_eq!(change(&waiting, &look(&st)), Change::Content);
         assert_eq!(change(&look(&st), &look(&st)), Change::InPlace);
     }

@@ -12,6 +12,8 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Fixed
 
+- The words beside the player are found while Spotify's crossfade is on. Spotify then tells every song a few seconds shorter than it is, so
+  that many songs had no words, or those of another recording.
 - Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
 - A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until
   now it only brought their window to the front.
