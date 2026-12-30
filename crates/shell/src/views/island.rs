@@ -299,7 +299,7 @@ pub fn there(bar: &Bar, i: Island) -> Option<Row> {
             Some(Row::There { title: tr("Music at the top of the screen"), sub: tr("On an island of its own instead of in the pill"), on, off: tr("Show in the pill"), act })
         }
         Island::Notifications => {
-            let sub = tr("New ones come out here instead of in the pill, and Windows shows no banners. Without any it is not there.");
+            let sub = tr("New ones come out here instead of in the pill");
             Some(Row::There { title: tr("Show this island"), sub, on, off: tr("Take off the bar"), act })
         }
         Island::Music => Some(Row::There { title: tr("Show this island"), sub: tr("On an island of its own instead of in the pill"), on, off: tr("Show in the pill"), act }),
@@ -459,6 +459,9 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
                 v.extend(messages(st));
             }
             v.push(Row::Lead { page: Page::Alerts, sub: tr("Do not disturb") });
+            if bar.has(i) {
+                v.push(Row::Note(tr("Without any the island is not there. While it is on the bar, Windows shows no banners, except for calls, alarms and reminders.")));
+            }
         }
         Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
     }

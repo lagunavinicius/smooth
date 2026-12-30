@@ -130,6 +130,29 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
     layout::standing(st, sh, ctx, grown, stands)
 }
 
+/// Can the island grow for a notification, or does that lie beside it? Nobody asked for it, so no other island is to move.
+pub fn arriving(st: &State, sh: &Shared, ctx: Ctx, stands: &layout::Stands) -> Arrives {
+    let own = Island::Notifications;
+    if floats(st, &What::Arrival) {
+        return Arrives::Beside;
+    }
+    if st.cfg.bar.is_apart(own) {
+        return Arrives::Grown;
+    }
+    let others = |grown| {
+        let mut row = layout::standing(st, sh, &mut ctx.clone(), grown, stands).places;
+        let had = row.iter().any(|p| p.0 == own);
+        row.retain(|p| p.0 != own);
+        (had, row)
+    };
+    let (there, now) = others(None);
+    if there && others(Some((own, views::size(st, sh, ctx, &What::Arrival)))) == (true, now) {
+        Arrives::Grown
+    } else {
+        Arrives::Beside
+    }
+}
+
 /// Where something goes that is open.
 pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel) -> Rect {
     let s = views::size(st, sh, ctx, &p.what);
@@ -1386,7 +1409,7 @@ impl Overlay {
     pub fn arrives(&self, st: &State, open: Option<&Panel>) -> Option<Arrives> {
         st.arrived(self.m.id).filter(|_| !self.kept_off || st.cfg.alerts.over_full)?;
         let taken = open.is_some_and(|p| p.monitor == self.m.id && !in_the_middle(&p.what));
-        Some(if taken || floats(st, &What::Arrival) { Arrives::Beside } else { Arrives::Grown })
+        Some(if taken { Arrives::Beside } else { arriving(st, &self.gfx.shared, self.ctx, &self.looks) })
     }
 
     /// The picture of a carried window, if any of it is on this screen.

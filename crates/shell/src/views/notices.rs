@@ -37,7 +37,7 @@ pub(super) fn at_rest(f: &mut Flow, st: &State, small: bool) {
     if apps.is_empty() {
         return f.icon(g::BELL, if small { 13.0 } else { 16.0 }, c.dim);
     }
-    let (down, step) = (f.down, (icon * 0.68_f32).round());
+    let (down, step) = (f.down, (icon * 0.9_f32).round());
     f.add(icon + step * (apps.len() - 1) as f32, |ui, r| {
         // The newest lies on top.
         for (i, app) in apps.into_iter().enumerate().rev() {
@@ -220,7 +220,7 @@ pub fn draw(ui: &mut Ui) {
     head.h = 24.0;
     if st.notes_denied {
         ui.text(tr("Notifications"), head, 15.0, 600, c.text);
-        ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
+        ui.empty(rect(a.x - 18.0, a.y, a.w + 36.0, a.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
         ui.button(rect(a.cx() - 80.0, a.bottom() - 36.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Url(ACCESS.into()));
         return;
     }

@@ -3315,7 +3315,9 @@ impl App {
     }
     /// Without access there is nothing the island could show. That is told once, with the way there; after that the island says it.
     fn ask_for_access(&mut self) {
-        if !self.st.notes_denied || self.memory.access || self.run.trial || self.run.hands_off || self.draft.is_some() || !self.st.cfg.bar.has(Island::Notifications) || self.quiet() {
+        let asks = self.st.notes_denied && !self.memory.access && self.st.cfg.bar.has(Island::Notifications);
+        // Not in the middle of something else: the welcome, or while the islands are arranged.
+        if !asks || self.run.trial || self.run.hands_off || !self.st.cfg.general.welcomed || self.draft.is_some() || self.quiet() {
             return;
         }
         self.memory.access = true;
