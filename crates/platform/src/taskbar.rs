@@ -175,7 +175,7 @@ const WAS_LAYERED: isize = 2;
 /// Out of sight: a window that is entirely see-through also lets the mouse through. To Windows it stays a window that is shown, and it has to.
 /// Programs that change the keyboard layout stop working without a taskbar, and Explorer has nothing to show again.
 /// Waits for Explorer.
-fn clear(h: HWND) {
+pub(crate) fn clear(h: HWND) {
     unsafe {
         let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
         let layered = style & WS_EX_LAYERED.0 as isize != 0;
@@ -223,7 +223,7 @@ fn alpha(h: HWND) -> Option<u8> {
     how.contains(LWA_ALPHA).then_some(a)
 }
 /// Undo `clear`. What can be seen comes first and needs no answer.
-fn solid(h: HWND) {
+pub(crate) fn solid(h: HWND) {
     unsafe {
         let was = GetPropW(h, CLEAR).0 as isize;
         if was == 0 {
@@ -496,7 +496,8 @@ mod tests {
     #[test]
     fn a_window_made_clear_can_be_put_back() {
         unsafe {
-            for ex in [WS_EX_TOOLWINDOW, WS_EX_TOOLWINDOW | WS_EX_LAYERED] {
+            // The last one is like the Start menu, see `veil`.
+            for ex in [WS_EX_TOOLWINDOW, WS_EX_TOOLWINDOW | WS_EX_LAYERED, WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP] {
                 let h = CreateWindowExW(ex, w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
                 let before = GetWindowLongPtrW(h, GWL_EXSTYLE);
                 // Twice changes nothing, and does not forget what it was like.

@@ -310,8 +310,8 @@ that one, because Google does not want other programs to.
   administrator is in front.
 - Night light has no public interface. Its tile switches it as long as Windows writes it down the way it does today, and
   otherwise opens the page Windows has for it. Casting has none either, so that tile always opens the page.
-- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, and some games do the same. The Start
-  menu of Windows may be seen there for a moment before the one of Smooth takes its place, and Alt+Tab is the one of Windows.
+- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, and some games do the same. Start
+  takes a little longer to open there, because the one of Windows has to be closed first, and Alt+Tab is the one of Windows.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
 - Touch screens have been tried on one computer only. Not tried at all: input method editors, games in exclusive full screen.
