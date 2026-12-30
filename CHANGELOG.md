@@ -14,6 +14,7 @@ those who use Smooth: what they will notice, in plain words.
 
 - The previews of windows have a slimmer frame: less room around the pictures, which are a little larger, and corners that follow each
   other.
+- The round corners of the live pictures in the previews of windows are smooth. They were cut in steps.
 
 ### Fixed
 

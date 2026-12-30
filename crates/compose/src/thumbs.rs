@@ -353,6 +353,8 @@ fn place(t: &Tree, v: &IUnknown, at: Rect, radius: f32) -> Result<IDCompositionV
         let page = t.dev.CreateVisual()?;
         page.SetTransform2(&Matrix3x2::translation(at.x, at.y))?;
         page.SetClip(&clip)?;
+        // In this tree Windows cuts in steps of whole pixels unless it is told not to.
+        page.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
         page.AddVisual(&v, false, None)?;
         t.host.AddVisual(&page, false, None)?;
         Ok(page)

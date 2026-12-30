@@ -44,7 +44,8 @@ separately and leaves the islands in place.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`). Nothing is painted behind them, as it would show
-at their edges. If there is no picture of a window, the icon of its app stands there (`Likeness` in `core/tasks.rs`), and Windows is not asked again
+at their edges. They hang in a tree of DirectComposition, which cuts round corners in whole pixels unless it is told `BORDER_MODE_SOFT`.
+If there is no picture of a window, the icon of its app stands there (`Likeness` in `core/tasks.rs`), and Windows is not asked again
 while the preview is open. Of a minimised window that was never open Windows makes one up, an icon on a grey ground. That counts as none.
 From one app to the next they fade, in the compositor like everything else: no timer runs for it.
 
