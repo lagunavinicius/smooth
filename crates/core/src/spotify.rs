@@ -469,15 +469,17 @@ impl Queue {
         let (now, rest) = self.next.split_first()?;
         same_song(title, artist, now).then(|| Queue { now: Some(now.clone()), next: rest.to_vec() })
     }
-    /// The queue as it is while this song plays. `Err` with what there is if Spotify is at another one.
-    pub fn during(self, title: &str, artist: &str) -> Result<Queue, Queue> {
+    /// The queue as it is while this song plays, and whether it is that one. If not, Spotify is at another song.
+    pub fn during(self, title: &str, artist: &str) -> (Queue, bool) {
         if self.now.as_ref().is_some_and(|s| same_song(title, artist, s)) {
-            return Ok(self);
+            return (self, true);
         }
         match self.after(title, artist) {
-            Some(q) => Ok(q),
-            None if self.now.is_none() => Ok(self),
-            None => Err(self),
+            Some(q) => (q, true),
+            None => {
+                let nobody_says = self.now.is_none();
+                (self, nobody_says)
+            }
         }
     }
 }
@@ -538,8 +540,8 @@ mod tests {
         assert_eq!(q.after("Two", "A, B"), Some(Queue { now: Some(track("Two", &["A", "B"])), next: vec![track("Three", &["C"])] }));
         assert_eq!((q.after("One", "A"), q.after("Three", "C"), Queue::default().after("One", "A")), (None, None, None), "the same one, a leap, nothing");
         let later = q.after("Two", "A, B").unwrap();
-        assert_eq!((q.clone().during("One", "A"), q.clone().during("Two", "A, B"), q.clone().during("Three", "C")), (Ok(q.clone()), Ok(later), Err(q)));
-        assert_eq!(Queue::default().during("One", "A"), Ok(Queue::default()), "it does not say what plays");
+        assert_eq!((q.clone().during("One", "A"), q.clone().during("Two", "A, B"), q.clone().during("Three", "C")), ((q.clone(), true), (later, true), (q, false)));
+        assert_eq!(Queue::default().during("One", "A"), (Queue::default(), true), "it does not say what plays");
     }
     /// The bytes of the example in appendix A of RFC 7636, and the vectors of RFC 4648 without padding.
     #[test]

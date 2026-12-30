@@ -271,10 +271,9 @@ impl Up {
     fn answered(&mut self, id: Id, r: Result<Queue, Trouble>, now: Instant) {
         let Some((_, again)) = self.asked.take_if(|a| a.0 == id) else { return };
         let list = match r.map(|q| q.during(&id.title, &id.artist)) {
-            Ok(Ok(q)) => List::Here(Rc::new(q)),
             // The names may never be the same, so the second time it is what there is.
-            Ok(Err(q)) if again => List::Here(Rc::new(q)),
-            Ok(Err(_)) => return self.behind = Some((id, now + BEHIND)),
+            Ok((q, this)) if this || again => List::Here(Rc::new(q)),
+            Ok(_) => return self.behind = Some((id, now + BEHIND)),
             Err(t) => List::Failed(t),
         };
         self.list = Some((id, list));
