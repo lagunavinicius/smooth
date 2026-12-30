@@ -111,6 +111,11 @@ pub mod g {
     pub const SCREEN: char = '\u{E7F4}';
     pub const PLACE: char = '\u{E707}';
     pub const CAST: char = '\u{EC15}';
+    /// A screen with a speaker in front.
+    pub const DEVICES: char = '\u{EBDE}';
+    pub const LAPTOP: char = '\u{E770}';
+    /// Something that is reached through the air.
+    pub const REMOTE: char = '\u{E957}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
     pub const EDIT: char = '\u{E70F}';

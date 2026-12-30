@@ -51,7 +51,8 @@ started may have to be restarted once. If you have used Smooth before, switch it
 **Lyrics** can stand beside the player at the top of the screen, lit word by word where somebody has timed them. Click a line to
 jump there. Switch them on under *Settings → Islands → Music*.
 
-**Spotify** goes further with Premium and your own account: a heart for the song that plays, and a list of what is up next, both in that player. Spotify
+**Spotify** goes further with Premium and your own account: a heart for the song that plays, a list of what is up next, and one of your devices, to go on
+playing on your phone or a speaker, all in that player. Spotify
 wants everybody to register an app of their own for this, which takes a few minutes; the same page of the settings says how.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
@@ -238,7 +239,7 @@ program is off for good.
 | Weather, and the air if you ask for it | what you type to find your town, then its coordinates (or those of where you are, to about a kilometre, if you choose that), to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Lyrics | title, artist and length of each song that plays, to [LRCLIB](https://lrclib.net) |
-| Spotify, once you have connected an account | while the player of the music island is open and Spotify's own app plays: the questions which song that is, whether you like it and, if you want to see it, what is up next; and that you like it or no longer do, when you press the heart. To Spotify only |
+| Spotify, once you have connected an account | while the player of the music island is open and Spotify's own app plays: the questions which song that is, whether you like it and, if you want to see it, what is up next; that you like it or no longer do, when you press the heart; which devices you have, when you open the list of them, and up to three times after you have chosen one; and which one that is. To Spotify only |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any; Claude Code and Codex ask their own makers when you let Smooth start them |
 

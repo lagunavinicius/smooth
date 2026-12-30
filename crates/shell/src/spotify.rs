@@ -1,13 +1,13 @@
-//! The user's own Spotify account: whether there is one, which songs are liked, and what is up next. Nothing of it is there
-//! without a Client ID in the settings, and nobody is asked before the user has signed in.
+//! The user's own Spotify account: whether there is one, which songs are liked, what is up next, and on which device it plays. Nothing of
+//! it is there without a Client ID in the settings, and nobody is asked before the user has signed in.
 //! What takes time runs on threads. Each answer carries the number of its question, and says nothing any more once another
-//! account, or none, has taken the place of the one it was about. No name of a song goes into a message.
+//! account, or none, has taken the place of the one it was about. No name of a song or a device goes into a message.
 use crate::app::{App, Tick};
 use crate::jobs::{Link, Msg, Turn};
 use crate::state::*;
 use crate::views::topic;
 use smooth_core::i18n::{exact, tr};
-use smooth_core::spotify::{own_app, ClientId, Queue, Trouble, Words};
+use smooth_core::spotify::{elsewhere, own_app, ClientId, Device, Queue, Trouble, Words};
 use smooth_platform::media::Track;
 use smooth_platform::spotify::{delete, delete_others, file, Account};
 use smooth_platform::util::{self, thread};
@@ -24,6 +24,13 @@ const BEHIND: Duration = Duration::from_secs(3);
 const OLD: Duration = Duration::from_secs(60);
 /// So many songs are remembered.
 const KEPT: usize = 24;
+/// Spotify says yes to another device before it plays there. So many seconds after that, and after each look that was too early, it is
+/// asked what is active. Then it is left at that.
+const LOOKS: [u64; 3] = [1, 3, 3];
+/// If Windows hears nothing more of Spotify's app this soon after a move, that was the reason.
+const SOON: Duration = Duration::from_secs(60);
+/// How long the player stays then, for the way back.
+const STAY: Duration = Duration::from_secs(3 * 3600);
 
 /// Which account the answers are about.
 static ACCOUNT: Turn = Turn::new();
@@ -43,6 +50,10 @@ pub enum Ask {
     Like(Id),
     /// Show what is up next, or go back.
     Queue,
+    /// Show on which devices it can play, or go back.
+    Devices,
+    /// Go on playing on the device with this id.
+    Move(String),
 }
 /// What the threads tell. `Signed` is about a sign-in, all the others are about an account.
 pub enum News {
@@ -55,6 +66,10 @@ pub enum News {
     Liked(Id, u64, Result<bool, Trouble>),
     Set(Id, bool, Result<(), Trouble>),
     Queue(Id, Result<Queue, Trouble>),
+    /// With the number of the question.
+    Devices(u64, Result<Vec<Device>, Trouble>),
+    /// With the number of the move, and whether it went to something that is not this computer.
+    Moved(u64, bool, Result<(), Trouble>),
 }
 
 /// How things stand with the account.
@@ -219,12 +234,20 @@ impl Likes {
     }
 }
 
-/// What there is to be shown in the place of the queue.
-#[derive(Clone)]
-pub enum List {
+/// What there is to be shown in the place of the queue, or of the devices.
+pub enum List<T = Queue> {
     Coming,
-    Here(Rc<Queue>),
+    Here(Rc<T>),
     Failed(Trouble),
+}
+impl<T> Clone for List<T> {
+    fn clone(&self) -> Self {
+        match self {
+            List::Coming => List::Coming,
+            List::Here(t) => List::Here(t.clone()),
+            List::Failed(t) => List::Failed(*t),
+        }
+    }
 }
 /// What is up next. Closed, it asks for nothing.
 #[derive(Default)]
@@ -280,6 +303,121 @@ impl Up {
     }
 }
 
+/// Where the music is to go.
+struct Move {
+    to: String,
+    /// How often Spotify was asked since whether it has arrived.
+    looks: usize,
+    /// When to ask next. `None` while Spotify is being told.
+    at: Option<Instant>,
+}
+/// On which devices it can play. Closed, it asks for nothing and has forgotten everything: they come and go.
+#[derive(Default)]
+struct Devices {
+    open: bool,
+    list: Option<List<Vec<Device>>>,
+    /// The number of the last question or move, and of the question whose answer is on its way.
+    n: u64,
+    asked: Option<u64>,
+    moving: Option<Move>,
+    /// The last time anybody said so, it played on something that is not this computer.
+    far: bool,
+}
+impl Devices {
+    fn close(&mut self) {
+        *self = Devices { n: self.n, far: self.far, ..Default::default() };
+    }
+    fn toggle(&mut self) {
+        let open = !self.open;
+        self.close();
+        self.open = open;
+    }
+    fn step(&self, now: Instant) -> Step {
+        if !self.open || self.asked.is_some() {
+            return Step::Nothing;
+        }
+        match &self.moving {
+            Some(Move { at: Some(at), .. }) if *at > now => Step::Wait(*at - now),
+            Some(Move { at: Some(_), .. }) => Step::Ask,
+            Some(_) => Step::Nothing,
+            None if self.list.is_none() => Step::Ask,
+            None => Step::Nothing,
+        }
+    }
+    fn next(&mut self) -> u64 {
+        self.n += 1;
+        self.n
+    }
+    fn asked(&mut self) -> u64 {
+        let n = self.next();
+        self.asked = Some(n);
+        n
+    }
+    /// Returns whether a move has not arrived, and is not waited for any more.
+    fn answered(&mut self, n: u64, r: Result<Vec<Device>, Trouble>, now: Instant) -> bool {
+        if self.asked.take_if(|a| *a == n).is_none() {
+            return false;
+        }
+        let all = match r {
+            Ok(all) => all,
+            Err(t) => {
+                (self.list, self.moving) = (Some(List::Failed(t)), None);
+                return false;
+            }
+        };
+        self.far = elsewhere(&all);
+        let mut lost = false;
+        if let Some(m) = &mut self.moving {
+            let there = all.iter().any(|d| d.active && d.id == m.to);
+            match LOOKS.get(m.looks) {
+                Some(wait) if !there => (m.looks, m.at) = (m.looks + 1, Some(now + Duration::from_secs(*wait))),
+                _ => (self.moving, lost) = (None, !there),
+            }
+        }
+        self.list = Some(List::Here(Rc::new(all)));
+        lost
+    }
+    /// A device was chosen. Returns the number of the move and whether it is to go away from this computer, unless there is one already or it
+    /// cannot be moved there.
+    fn choose(&mut self, to: &str) -> Option<(u64, bool)> {
+        let Some(List::Here(all)) = &self.list else { return None };
+        let d = all.iter().find(|d| d.id == to && !d.active && !d.locked).filter(|_| self.moving.is_none())?;
+        let far = elsewhere(&[Device { active: true, ..d.clone() }]);
+        // What was asked before says how it was before.
+        self.asked = None;
+        self.moving = Some(Move { to: to.into(), looks: 0, at: None });
+        Some((self.next(), far))
+    }
+    /// Spotify was told. That it agreed counts until somebody has asked, also if the list is closed by now.
+    fn moved(&mut self, n: u64, far: bool, r: Result<(), Trouble>, now: Instant) {
+        if r.is_ok() {
+            self.far = far;
+        }
+        if self.n != n {
+            return;
+        }
+        let Some(m) = &mut self.moving else { return };
+        match r {
+            Ok(()) => (m.looks, m.at) = (1, Some(now + Duration::from_secs(LOOKS[0]))),
+            Err(t) => {
+                self.moving = None;
+                // The list is not true any more, or nobody knows whether it is.
+                if !matches!(t, Trouble::Forbidden | Trouble::Busy(_) | Trouble::Quota(_)) {
+                    self.list = None;
+                }
+            }
+        }
+    }
+}
+
+/// After a move Spotify's app may tell Windows nothing any more. Then what it showed last stands in for it, or there would be no player left
+/// from which to go back.
+pub struct Gone {
+    pub until: Instant,
+    /// What Windows really has.
+    real: Option<Track>,
+}
+
 #[derive(Default)]
 pub struct Spotify {
     pub stage: Stage,
@@ -290,16 +428,20 @@ pub struct Spotify {
     account: Option<Arc<Account>>,
     likes: Likes,
     up: Up,
+    devices: Devices,
+    /// When it was last to go on elsewhere, unless Spotify has refused.
+    moved: Option<Instant>,
     /// The player was open the last time somebody looked.
     there: bool,
     /// The song it showed.
     song: Option<Id>,
 }
 impl Spotify {
-    /// The player opens with the words, not with the queue.
+    /// The player opens with the words, not with the queue or the devices.
     pub fn seen(&mut self, there: bool) {
         if there && !std::mem::replace(&mut self.there, there) {
             self.up.open = false;
+            self.devices.close();
             self.likes.opened(Instant::now());
         }
         self.there = there;
@@ -363,6 +505,45 @@ impl State {
     pub fn up_next(&self) -> Option<List> {
         self.on_spotify().filter(|_| self.spotify.up.open).map(|id| self.spotify.up.list(&id))
     }
+    /// Where it can play, while that is to be shown.
+    pub fn devices(&self) -> Option<List<Vec<Device>>> {
+        self.on_spotify().filter(|_| self.spotify.devices.open).map(|_| self.spotify.devices.list.clone().unwrap_or(List::Coming))
+    }
+    /// The id of the device to which it is being moved.
+    pub fn moving_to(&self) -> Option<&str> {
+        self.spotify.devices.moving.as_ref().map(|m| m.to.as_str())
+    }
+    /// Whether it plays somewhere else than on this computer, as far as anybody has said. The volume of its app means nothing then.
+    pub fn plays_afar(&self) -> bool {
+        self.gone.is_some() || self.spotify.devices.far && self.on_spotify().is_some()
+    }
+    /// What Windows has to say about what plays, or what stands in for it, see `Gone`. A song that somebody plays here always comes first.
+    pub fn or_what_is_gone(&mut self, t: Option<Track>, now: Instant) -> Option<Track> {
+        let gone = self.gone.take();
+        let left = |s: &State| s.on_spotify().is_some() && s.spotify.moved.is_some_and(|m| now.saturating_duration_since(m) < SOON);
+        if t.as_ref().is_some_and(|t| t.playing || own_app(&t.app)) || self.spotify.stage != Stage::In || gone.is_none() && !left(self) {
+            return t;
+        }
+        let last = self.track.clone()?;
+        // Nobody listens to its keys any more. The others can still be chosen.
+        let sources = t.as_ref().map_or(0, |t| t.sources) + 1;
+        let last = Track { position: last.now(), at: now, playing: false, can_next: false, can_prev: false, can_seek: false, can_shuffle: false, can_repeat: false, source: None, sources, ..last };
+        self.gone = Some(Gone { until: gone.map_or(now + STAY, |g| g.until), real: t });
+        Some(last)
+    }
+    /// Its app has fallen silent after a move.
+    pub fn made_up_gone(&mut self) {
+        let now = Instant::now();
+        self.spotify.moved = Some(now);
+        self.track = self.or_what_is_gone(None, now);
+    }
+    /// The same with devices, one of which it may be on its way to.
+    pub fn made_up_devices(&mut self, list: List<Vec<Device>>, to: Option<&str>) {
+        self.made_up_spotify(Some(false), None);
+        let far = matches!(&list, List::Here(d) if elsewhere(d));
+        let moving = to.map(|to| Move { to: to.into(), looks: 0, at: None });
+        self.spotify.devices = Devices { open: true, list: Some(list), moving, far, ..Default::default() };
+    }
     /// An account nobody has, and something that nobody has said about the song that plays, for pictures and tests.
     pub fn made_up_spotify(&mut self, liked: Option<bool>, queue: Option<List>) {
         self.spotify = Spotify { stage: Stage::In, ..Default::default() };
@@ -405,6 +586,15 @@ pub fn short(t: Trouble) -> String {
     match t {
         Trouble::Busy(_) | Trouble::Quota(_) => all,
         _ => all.split_inclusive(['.', '。']).next().unwrap_or_default().into(),
+    }
+}
+
+/// Why it was not moved, for the pill.
+fn not_moved(t: Trouble) -> String {
+    match t {
+        Trouble::NotFound => tr("This device is gone. Open Spotify on it.").into(),
+        Trouble::Forbidden => tr("This takes Premium, or the device does not allow it.").into(),
+        t => short(t),
     }
 }
 
@@ -505,8 +695,24 @@ impl App {
                 }
             }
             Ask::Queue => {
+                self.st.spotify.devices.close();
                 self.st.spotify.up.toggle();
                 self.after(Tick::Spotify, 0);
+            }
+            Ask::Devices => {
+                let s = &mut self.st.spotify;
+                if s.up.open {
+                    s.up.toggle();
+                }
+                s.devices.toggle();
+                self.after(Tick::Spotify, 0);
+            }
+            Ask::Move(to) => {
+                if let Some((n, far)) = self.st.spotify.devices.choose(&to) {
+                    // Its app may fall silent before the answer is here.
+                    self.st.spotify.moved = Some(Instant::now());
+                    ask(&self.link, &account, ACCOUNT.now(), move |a| News::Moved(n, far, a.move_to(&to)));
+                }
             }
             _ => {}
         }
@@ -543,13 +749,20 @@ impl App {
             self.st.spotify.song = id;
         }
     }
-    /// Ask about the song in the open player what is not known yet.
+    /// What stands in for Spotify's app makes way for what Windows really has.
+    pub fn end_of_gone(&mut self) {
+        if let Some(g) = self.st.gone.take() {
+            self.st.spotify.moved = None;
+            self.track(g.real);
+        }
+    }
+    /// Ask about the song in the open player what is not known yet, and about the devices if they are to be seen.
     pub fn look_at_spotify(&mut self) {
         let s = &mut self.st.spotify;
         let Some((id, account)) = s.song.clone().zip(s.account.clone()) else { return };
         let turn = ACCOUNT.now();
         let now = Instant::now();
-        let (heart, queue) = (s.likes.step(&id, now), s.up.step(&id, now));
+        let (heart, queue, devices) = (s.likes.step(&id, now), s.up.step(&id, now), s.devices.step(now));
         match queue {
             Step::Nothing => {}
             Step::Wait(d) => self.at(Tick::Spotify, now + d),
@@ -558,6 +771,14 @@ impl App {
                 self.dirty |= topic::SPOTIFY;
                 let id = id.clone();
                 ask(&self.link, &account, turn, move |a| News::Queue(id, a.queue()));
+            }
+        }
+        match devices {
+            Step::Nothing => {}
+            Step::Wait(d) => self.at(Tick::Spotify, now + d),
+            Step::Ask => {
+                let n = self.st.spotify.devices.asked();
+                ask(&self.link, &account, turn, move |a| News::Devices(n, a.devices()));
             }
         }
         match heart {
@@ -639,9 +860,32 @@ impl App {
                     self.at(Tick::Spotify, now + d);
                 }
             }
+            News::Devices(n, r) => {
+                trouble = r.as_ref().err().copied();
+                if s.devices.answered(n, r, Instant::now()) {
+                    self.say(tr("That did not work"), tr("Spotify did not confirm it. The list shows what is active."));
+                }
+                self.after(Tick::Spotify, 0);
+            }
+            News::Moved(n, far, r) => {
+                trouble = r.err();
+                let now = Instant::now();
+                s.devices.moved(n, far, r, now);
+                s.moved = r.is_ok().then_some(now);
+                match r {
+                    Ok(()) => {}
+                    Err(Trouble::Ended) => {}
+                    Err(t) => self.say(tr("That did not work"), &not_moved(t)),
+                }
+                self.after(Tick::Spotify, 0);
+            }
         }
         if trouble.is_some_and(|t| !signed_in && self.st.spotify.lost(t)) {
             self.say(tr("Spotify has ended the connection"), tr("Connect again in the settings of the music island"));
+        }
+        // Without an account there is no way back.
+        if self.st.spotify.stage != Stage::In {
+            self.end_of_gone();
         }
     }
     /// The program ends.
@@ -657,7 +901,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::state::tests::song;
-    use smooth_core::spotify::Song;
+    use smooth_core::spotify::{Kind, Song};
 
     const NEVER: Trouble = Trouble::Offline;
     fn id(title: &str) -> Id {
@@ -887,6 +1131,184 @@ mod tests {
         st.track.as_mut().unwrap().artist = "Band".into();
         st.spotify.stage = Stage::Out(Some(Trouble::Ended));
         assert!(st.on_spotify().is_none());
+    }
+    fn device(id: &str, active: bool) -> Device {
+        Device { id: id.into(), name: format!("The {id}"), kind: if id == "pc" { Kind::Computer } else { Kind::Speaker }, active, locked: id == "locked" }
+    }
+    /// The computer, the kitchen and one that takes no orders. This one is active.
+    fn plays_on(id: &str) -> Vec<Device> {
+        ["pc", "kitchen", "locked"].map(|d| device(d, d == id)).into()
+    }
+    fn active(d: &Devices) -> Option<&str> {
+        match &d.list {
+            Some(List::Here(all)) => all.iter().find(|d| d.active).map(|d| d.id.as_str()),
+            _ => None,
+        }
+    }
+    /// Open, with this one active.
+    fn opened(id: &str, now: Instant) -> Devices {
+        let mut d = Devices::default();
+        d.toggle();
+        let n = d.asked();
+        assert!(!d.answered(n, Ok(plays_on(id)), now));
+        d
+    }
+    #[test]
+    fn devices_are_asked_for_once_and_only_while_they_are_open() {
+        let (mut d, now) = (Devices::default(), Instant::now());
+        assert!(d.step(now) == Step::Nothing);
+        d.toggle();
+        assert_eq!(d.step(now), Step::Ask);
+        let n = d.asked();
+        assert!(d.step(now) == Step::Nothing && d.list.is_none());
+        // Closed and opened again: the answer from before is not waited for.
+        d.toggle();
+        assert!(d.step(now) == Step::Nothing);
+        d.toggle();
+        assert_eq!(d.step(now), Step::Ask);
+        let last = d.asked();
+        d.answered(n, Ok(vec![]), now);
+        assert!(d.list.is_none());
+        d.answered(last, Ok(plays_on("pc")), now);
+        assert_eq!((active(&d), d.step(now + OLD * 99)), (Some("pc"), Step::Nothing), "no clock repeats it");
+        // They come and go, so nothing old is shown.
+        d.toggle();
+        d.toggle();
+        assert!(d.list.is_none() && d.step(now) == Step::Ask);
+        let n = d.asked();
+        d.answered(n, Err(NEVER), now);
+        assert!(matches!(d.list, Some(List::Failed(NEVER))) && d.step(now + OLD) == Step::Nothing);
+    }
+    #[test]
+    fn a_move_is_looked_after_until_it_has_arrived() {
+        let now = Instant::now();
+        let mut d = opened("pc", now);
+        assert_eq!((d.choose("pc"), d.choose("locked"), d.choose("nobody")), (None, None, None), "it is there, it takes no orders, it is not in the list");
+        let (n, far) = d.choose("kitchen").unwrap();
+        // While Spotify is being told nobody asks, and there is one move at a time.
+        assert_eq!((d.step(now + OLD), d.choose("kitchen"), active(&d)), (Step::Nothing, None, Some("pc")));
+        d.moved(n, far, Ok(()), now);
+        assert_eq!((d.step(now), d.step(now + Duration::from_secs(1))), (Step::Wait(Duration::from_secs(1)), Step::Ask));
+        // It has not happened yet, and that is what is shown.
+        let n = d.asked();
+        assert!(!d.answered(n, Ok(plays_on("pc")), now) && d.moving.is_some() && active(&d) == Some("pc") && !d.far);
+        assert_eq!(d.step(now), Step::Wait(Duration::from_secs(3)));
+        let n = d.asked();
+        assert!(!d.answered(n, Ok(plays_on("kitchen")), now) && d.moving.is_none() && active(&d) == Some("kitchen") && d.far);
+        assert_eq!(d.step(now + OLD), Step::Nothing);
+        // And back.
+        let (n, far) = d.choose("pc").unwrap();
+        assert!(!far);
+        d.moved(n, far, Ok(()), now);
+        let n = d.asked();
+        assert!(!d.answered(n, Ok(plays_on("pc")), now) && !d.far);
+    }
+    #[test]
+    fn a_move_that_never_arrives_is_not_waited_for_for_ever() {
+        let now = Instant::now();
+        let mut d = opened("pc", now);
+        let (n, far) = d.choose("kitchen").unwrap();
+        d.moved(n, far, Ok(()), now);
+        let mut asked = 0;
+        while d.moving.is_some() {
+            assert_eq!(d.step(now + OLD), Step::Ask);
+            let n = d.asked();
+            asked += 1;
+            assert_eq!(d.answered(n, Ok(plays_on("pc")), now), asked == LOOKS.len(), "said once, at the end");
+        }
+        assert_eq!((asked, active(&d), d.step(now + OLD)), (LOOKS.len(), Some("pc"), Step::Nothing));
+        // Closed meanwhile, nobody asks.
+        let (n, far) = d.choose("kitchen").unwrap();
+        d.moved(n, far, Ok(()), now);
+        d.toggle();
+        assert_eq!(d.step(now + OLD), Step::Nothing);
+        d.toggle();
+        assert!(d.moving.is_none() && d.step(now) == Step::Ask);
+        // Closed before Spotify has said no: it is still here.
+        let mut d = opened("pc", now);
+        let (n, far) = d.choose("kitchen").unwrap();
+        d.toggle();
+        d.moved(n, far, Err(NEVER), now);
+        assert!(far && !d.far);
+        // Closed before Spotify has said yes: it is over there all the same.
+        let mut d = opened("pc", now);
+        let (n, far) = d.choose("kitchen").unwrap();
+        d.toggle();
+        d.moved(n, far, Ok(()), now);
+        assert!(far && d.far && d.moving.is_none());
+    }
+    #[test]
+    fn a_move_that_fails() {
+        use Trouble::*;
+        let now = Instant::now();
+        for (t, again) in [(Forbidden, false), (Busy(9), false), (Quota(9), false), (NotFound, true), (Offline, true), (Theirs, true), (Unclear, true)] {
+            let mut d = opened("pc", now);
+            let (n, far) = d.choose("kitchen").unwrap();
+            d.moved(n, far, Err(t), now);
+            assert_eq!((d.moving.is_none(), d.step(now) == Step::Ask, active(&d).is_none()), (true, again, again), "{t:?}");
+        }
+        // It worked, but then nobody could be asked.
+        let mut d = opened("pc", now);
+        let (n, far) = d.choose("kitchen").unwrap();
+        d.moved(n, far, Ok(()), now);
+        let n = d.asked();
+        assert!(!d.answered(n, Err(Offline), now) && d.moving.is_none() && matches!(d.list, Some(List::Failed(Offline))));
+        // What the pill says about it has to fit there, without a name in it.
+        let met = [Offline, Theirs, Forbidden, NotFound, Busy(90), Quota(86400), Unclear].map(not_moved);
+        assert!(met.iter().all(|t| t.chars().count() < 60 && t.ends_with('.')) && met[2] != short(Forbidden) && met[3] != short(NotFound));
+        assert!(met[4].contains("1m 30s"));
+    }
+    fn on_the_computer() -> State {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.track = Some(Track { app: "Spotify.exe".into(), artist: "Band".into(), duration: 200.0, can_next: true, can_seek: true, sources: 1, source: Some(0), ..song(true) });
+        st.made_up_devices(List::Here(Rc::new(plays_on("kitchen"))), None);
+        st
+    }
+    #[test]
+    fn the_way_back_stays_when_the_app_falls_silent_after_a_move() {
+        let now = Instant::now();
+        let browser = |playing| Some(Track { app: "MSEdge".into(), title: "Film".into(), sources: 2, source: Some(1), ..song(playing) });
+        let title = |t: &Option<Track>| t.as_ref().map(|t| t.title.clone());
+        // Without a move, or long after it, whoever goes is gone.
+        let mut st = on_the_computer();
+        assert!(st.or_what_is_gone(None, now).is_none() && st.gone.is_none());
+        st.spotify.moved = Some(now);
+        assert!(st.or_what_is_gone(None, now + SOON).is_none());
+        // As long as the app shows the song from there, nothing stands in for it.
+        let own = st.track.clone();
+        assert!(st.or_what_is_gone(own.clone(), now) == own && st.gone.is_none() && st.plays_afar());
+        let last = st.or_what_is_gone(None, now);
+        assert!(title(&last) == title(&own) && st.gone.is_some());
+        let t = last.as_ref().unwrap();
+        assert!(!t.playing && !t.can_next && !t.can_seek && t.sources == 1);
+        st.track = last;
+        assert!(st.devices().is_some() && st.plays_afar(), "the list is still there");
+        // Another player that only waits does not take its place, but it can be chosen.
+        let last = st.or_what_is_gone(browser(false), now + SOON * 9);
+        assert!(title(&last) == title(&own) && last.as_ref().unwrap().sources == 3 && title(&st.gone.as_ref().unwrap().real).as_deref() == Some("Film"));
+        assert!(st.gone.as_ref().unwrap().until == now + STAY, "it does not begin anew");
+        // One that plays does, and so does Spotify once it is back.
+        for t in [browser(true), own] {
+            st.gone = Some(Gone { until: now, real: None });
+            assert!(st.or_what_is_gone(t.clone(), now) == t && st.gone.is_none());
+        }
+        st.gone = Some(Gone { until: now, real: None });
+        st.spotify.stage = Stage::Out(None);
+        assert!(st.or_what_is_gone(None, now).is_none() && st.gone.is_none(), "nobody is signed in");
+    }
+    #[test]
+    fn devices_are_shown_by_the_same_rules_as_the_queue() {
+        let mut st = on_the_computer();
+        assert!(st.devices().is_some() && st.up_next().is_none());
+        st.track.as_mut().unwrap().app = "MSEdge".into();
+        assert!(st.devices().is_none() && !st.plays_afar());
+        st.track.as_mut().unwrap().app = "Spotify.exe".into();
+        // The player opens without them.
+        st.spotify.seen(true);
+        assert!(st.devices().is_none() && st.plays_afar());
+        st.made_up_spotify(None, None);
+        assert!(st.devices().is_none() && !st.plays_afar(), "another account knows nothing of them");
     }
     /// The Client ID was typed and Connect pressed at once: the account has to be open first.
     #[test]

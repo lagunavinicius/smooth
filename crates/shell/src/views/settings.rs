@@ -1200,7 +1200,7 @@ fn privacy(l: &mut List) {
         tr("Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.")
     });
     l.note(tr(
-        "Spotify is left alone until you connect an account. From then on, while the player of the music island is open and Spotify's own app plays, Spotify is asked which song that is and whether you like it, and what is up next if you want to see it. The sign-in stays encrypted on this PC until you disconnect.",
+        "Spotify is left alone until you connect an account. From then on, while the player of the music island is open and Spotify's own app plays, Spotify is asked which song that is and whether you like it, and what is up next if you want to see it. When you open the list of your devices, Spotify is asked for it, and told which one you choose. The sign-in stays encrypted on this PC until you disconnect.",
     ));
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);

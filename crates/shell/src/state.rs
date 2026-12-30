@@ -887,6 +887,8 @@ pub struct State {
     pub levels: [f32; os::audio::BANDS],
     pub lyrics: Lyrics,
     pub spotify: crate::spotify::Spotify,
+    /// Spotify's app has nothing to say any more since the music was moved away, and `track` is what it said last.
+    pub gone: Option<crate::spotify::Gone>,
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
@@ -1133,6 +1135,7 @@ impl State {
             levels: Default::default(),
             lyrics: Lyrics::default(),
             spotify: Default::default(),
+            gone: None,
             sound: Default::default(),
             mixer: false,
             net: Default::default(),

@@ -271,7 +271,7 @@ fn media(ui: &mut Ui, r: Rect) {
         let back = tabs(st).first().copied().unwrap_or_default();
         ui.icon_button(b, g::TEXT, tr("Lyrics"), Act::Tab(if on { back } else { Tab::Lyrics })).role = Role::Toggle(on);
     }
-    names(ui, t, top);
+    names(ui, t, top, top.w);
     let mut keys = a.cut_bottom(32.0);
     if t.duration > 0.0 {
         let whole = countdown(t.duration as i64);
@@ -281,7 +281,7 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.right(&whole, row.cut_right(w), 11.5, 400, c.dim);
         seek(ui, t, row);
     }
-    transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), st.gone.is_none().then_some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
     keys.cut_left(18.0);
     loudness(ui, keys, &t.app);
 }
@@ -294,7 +294,15 @@ fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
     let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
     let mixer = &st.sound.sessions;
     let found = smooth_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs, app.map_or("", |a| a.place.trim_end_matches('\\')));
-    let Some(s) = found.and_then(|exe| mixer.iter().find(|s| s.exe == exe)) else { return };
+    let session = found.and_then(|exe| mixer.iter().find(|s| s.exe == exe));
+    // Nobody over there hears what is changed here. What can be heard here is here, whatever was said before.
+    if st.plays_afar() && !session.is_some_and(|s| s.playing) {
+        let said = tr("Plays on another device");
+        let h = ui.p.shared().measure(said, 12.0, 400, Some(r.w)).1;
+        ui.para(said, r.center(r.w, h), 12.0, c.dim);
+        return;
+    }
+    let Some(s) = session else { return };
     let (name, v) = (player_name(st, source), if s.muted { 0.0 } else { s.volume.clamp(0.0, 1.0) });
     let icon = ui.icon_button(
         r.cut_left(28.0).center(28.0, 28.0),
@@ -357,12 +365,12 @@ pub(super) fn another(ui: &mut Ui, t: &Track, top: &mut Rect, dots: bool) {
         top.cut_right(6.0);
     }
 }
-/// Title and artist, which open the player as well.
-pub(super) fn names(ui: &mut Ui, t: &Track, top: Rect) {
+/// Title and artist, which open the player as well. `below`: how wide the artist may be.
+pub(super) fn names(ui: &mut Ui, t: &Track, top: Rect, below: f32) {
     let (st, c) = (ui.st, ui.c);
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
-    ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    ui.text(artist, rect(top.x, top.y + 20.0, below, 18.0), 12.5, 400, c.dim);
     if let Some(act) = to_player(st, &t.app) {
         let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
         let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
@@ -791,6 +799,22 @@ mod tests {
             assert_eq!(out.spots.iter().filter(|s| matches!(s.role, Role::Radio(_))).count(), 42);
             assert!(out.spots.iter().any(|s| matches!(s.act, Act::Field(Field::Agenda)) && s.r.bottom() <= tall[0]));
         }
+    }
+    /// What is changed here is not heard on the phone. But what can be heard here is here, whatever Spotify said before.
+    #[test]
+    fn no_volume_for_what_plays_elsewhere() {
+        use crate::spotify::List;
+        use smooth_core::spotify::{Device, Kind};
+        let (easel, mut st) = (Easel::new(), state());
+        st.track = Some(smooth_platform::media::Track { app: "Spotify.exe".into(), artist: "Band".into(), ..crate::state::tests::song(true) });
+        let mut there = |kind, playing| {
+            let phone = Device { id: "p".into(), name: "Phone".into(), kind, active: true, locked: false };
+            st.made_up_devices(List::Here(vec![phone].into()), None);
+            st.sound.sessions = vec![smooth_platform::audio::Session { exe: r"C:\Apps\Spotify.exe".into(), volume: 0.5, muted: false, playing }];
+            let out = easel.draw(&st, screen(1080.0), player_size(&st), draw_player);
+            out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::App(_))))
+        };
+        assert!(!there(Kind::Phone, false) && there(Kind::Phone, true) && there(Kind::Computer, false));
     }
     #[test]
     fn a_new_event_can_be_typed_on_a_low_screen() {

@@ -1,6 +1,6 @@
 //! The player of the island of the music, with the words of the song if somebody has them. It lies, with the words beside it. Next to
 //! an island that stands upright at the side of the screen it stands too, with the words below it. With an account at Spotify
-//! there is a heart for the song, and what is up next can take the place of the words.
+//! there is a heart for the song, and what is up next, or on which devices it can play, can take the place of the words.
 use super::bar::music_color;
 use super::home;
 use crate::lyrics::Words;
@@ -14,7 +14,7 @@ use smooth_core::config::Island;
 use smooth_core::date::countdown;
 use smooth_core::i18n::tr;
 use smooth_core::lyrics::{sung_at, Song};
-use smooth_core::spotify::{Queue, Trouble};
+use smooth_core::spotify::{Device, Kind, Queue, Trouble};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Cmd, Repeat, Track};
 
@@ -75,7 +75,11 @@ struct Plan {
     words: Option<Rect>,
 }
 fn plan(st: &State, ctx: Ctx) -> Plan {
-    arrange(st, ctx, st.lyrics.beside || st.up_next().is_some())
+    arrange(st, ctx, st.lyrics.beside || asked_for(st))
+}
+/// Whether something of the account is to be where the words are.
+fn asked_for(st: &State) -> bool {
+    st.up_next().is_some() || st.devices().is_some()
 }
 /// `more`: something is to be beside the player, or below it.
 fn arrange(st: &State, ctx: Ctx, more: bool) -> Plan {
@@ -107,25 +111,28 @@ pub fn alone(st: &State, ctx: Ctx) -> (f32, f32) {
 /// Another song is another page, and so is a wider panel, or the player would slide sideways as it grows. Words that
 /// arrive at a place that is there for them only fade in.
 pub fn key(st: &State) -> (String, String) {
-    let queue = st.up_next();
-    let beside = st.lyrics.beside || queue.is_some();
+    let own = st.devices().map(|d| stage(&d, "devices")).or_else(|| st.up_next().map(|q| stage(&q, "queue")));
+    let beside = st.lyrics.beside || own.is_some();
     let upright = st.cfg.bar.edge_of(Island::Music).upright();
     let shell = format!("music{beside}{upright}{}", st.track.as_ref().map_or("", |t| t.title.as_str()));
-    let content = match queue {
-        Some(List::Coming) => "coming",
-        Some(List::Here(_)) => "queue",
-        Some(List::Failed(_)) => "failed",
-        None if beside && matches!(st.words(), Words::Here(_)) => "words",
-        None => "",
-    };
+    let content = own.unwrap_or(if beside && matches!(st.words(), Words::Here(_)) { "words" } else { "" });
     (shell, content.into())
+}
+fn stage<T>(list: &List<T>, here: &'static str) -> &'static str {
+    match list {
+        List::Coming => "coming",
+        List::Here(_) => here,
+        List::Failed(_) => "failed",
+    }
 }
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let (a, plan) = (ui.p.area(), plan(st, ui.ctx));
-    if let Some((place, list)) = plan.words.zip(st.up_next()) {
+    if let Some((place, list)) = plan.words.zip(st.devices()) {
+        devices(ui, &list, place);
+    } else if let Some((place, list)) = plan.words.zip(st.up_next()) {
         queue(ui, &list, place);
     } else if let Some(place) = plan.words {
         match st.words() {
@@ -158,16 +165,18 @@ fn upright(ui: &mut Ui, t: &Track, mut a: Rect, cover: f32) {
     let picture = top.center(cover, cover);
     art(ui, t, picture, ROUND - RIM);
     // Below there is no room for them.
-    let corner = |x: f32| rect(x, picture.bottom() - HOUSE - 8.0, HOUSE, HOUSE);
-    heart(ui, corner(picture.x + 8.0), true);
-    list(ui, corner(picture.right() - HOUSE - 8.0), true);
+    let corner = |x: f32, y: f32| rect(x, y, HOUSE, HOUSE);
+    let (right, low) = (picture.right() - HOUSE - 8.0, picture.bottom() - HOUSE - 8.0);
+    heart(ui, corner(picture.x + 8.0, low), true);
+    list(ui, corner(right, low), true);
+    elsewhere(ui, corner(right, picture.y + 8.0), true);
     a.cut_top(UNDER);
     let mut row = a.cut_top(NAMES);
     house(ui, row.cut_right(HOUSE).center(HOUSE, HOUSE));
     row.cut_right(8.0);
     let mut free = rect(row.x, row.cy() - 14.0, row.w, 28.0);
     home::another(ui, t, &mut free, false);
-    home::names(ui, t, rect(row.x, row.y, free.w, row.h));
+    home::names(ui, t, rect(row.x, row.y, free.w, row.h), free.w);
     a.cut_top(UNDER);
     below(ui, t, a);
 }
@@ -186,8 +195,13 @@ fn player(ui: &mut Ui, t: &Track, r: Rect, corner: f32) {
     art(ui, t, top.cut_left(COVER), 14.0);
     top.cut_left(14.0);
     // Below the house. The glyph, not the button around it, ends where the time and the last key do.
-    home::another(ui, t, &mut rect(top.x, top.bottom() - 28.0, top.w + 8.0, 28.0), false);
-    home::names(ui, t, rect(top.x, top.cy() - 19.0, top.w - corner, 40.0));
+    let mut beside = rect(top.x, top.bottom() - HOUSE, top.w + 8.0, HOUSE);
+    home::another(ui, t, &mut beside, false);
+    elsewhere(ui, beside.cut_right(HOUSE), false);
+    let names = rect(top.x, top.cy() - 19.0, top.w - corner, 40.0);
+    // The buttons begin beside the lower line, not beside the title.
+    let short = if ui.st.on_spotify().is_some() { names.w.min(beside.w - 6.0) } else { names.w };
+    home::names(ui, t, names, short);
     a.cut_top(14.0);
     let row = below(ui, t, a);
     // Halfway between the other keys, where nothing has to make way for them.
@@ -204,9 +218,12 @@ fn below(ui: &mut Ui, t: &Track, mut a: Rect) -> Rect {
         // An hour has more digits.
         let w = if t.duration < 3600.0 { 36.0 } else { 50.0 };
         let (left, right) = (row.cut_left(w), row.cut_right(w));
-        ui.text(&countdown(t.now() as i64), left, 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), right, 11.5, 400, c.dim);
-        home::seek(ui, t, row);
+        // Where it is in the song only the other device knows.
+        if ui.st.gone.is_none() {
+            ui.text(&countdown(t.now() as i64), left, 11.5, 400, c.dim);
+            ui.right(&countdown(t.duration as i64), right, 11.5, 400, c.dim);
+            home::seek(ui, t, row);
+        }
     }
     let row = a.cut_top(KEYS);
     keys(ui, t, row);
@@ -256,22 +273,26 @@ const HEADING: f32 = 26.0;
 /// What is up next, or why there is nothing to be seen of it.
 fn queue(ui: &mut Ui, list: &List, place: Rect) {
     match list {
-        List::Coming => ui.center("…", place, SUNG, WEIGHT, ui.c.faint),
+        List::Coming => coming(ui, place),
         List::Here(q) if q.next.is_empty() => ui.empty(place, g::QUEUE, tr("Nothing is up next"), tr("Add songs to the queue in Spotify")),
         List::Here(q) => ui.out.body = Some((place, high(q))),
-        List::Failed(t) => {
-            // Without anything that plays there is nothing up next either.
-            let title = if matches!(t, Trouble::NotFound) { tr("Nothing is up next") } else { tr("The queue did not come") };
-            let (text, w) = (advice(*t), (place.w - 2.0 * AROUND).min(260.0));
-            let h = ui.p.shared().measure(&text, 12.0, 400, Some(w)).1;
-            let mut a = place.center(w, 58.0 + h);
-            ui.p.icon(g::QUEUE, a.cut_top(26.0), 22.0, ui.c.faint);
-            a.cut_top(6.0);
-            ui.center(title, a.cut_top(22.0), 13.0, 600, ui.c.dim);
-            a.cut_top(2.0);
-            ui.p.text(&text, a, TextStyle { size: 12.0, weight: 400, align: Align::Center, color: ui.c.dim, wrap: true });
-        }
+        // Without anything that plays there is nothing up next either.
+        List::Failed(t) => sorry(ui, place, g::QUEUE, if matches!(t, Trouble::NotFound) { tr("Nothing is up next") } else { tr("The queue did not come") }, &advice(*t)),
     }
+}
+fn coming(ui: &Ui, place: Rect) {
+    ui.center("…", place, SUNG, WEIGHT, ui.c.faint);
+}
+/// Why there is nothing, and what helps.
+fn sorry(ui: &Ui, place: Rect, glyph: char, title: &str, text: &str) {
+    let w = (place.w - 2.0 * AROUND).min(260.0);
+    let h = ui.p.shared().measure(text, 12.0, 400, Some(w)).1;
+    let mut a = place.center(w, 58.0 + h);
+    ui.p.icon(glyph, a.cut_top(26.0), 22.0, ui.c.faint);
+    a.cut_top(6.0);
+    ui.center(title, a.cut_top(22.0), 13.0, 600, ui.c.dim);
+    a.cut_top(2.0);
+    ui.p.text(text, a, TextStyle { size: 12.0, weight: 400, align: Align::Center, color: ui.c.dim, wrap: true });
 }
 fn high(q: &Queue) -> f32 {
     ABOVE + HEADING + q.next.len() as f32 * NEXT + ABOVE
@@ -296,8 +317,95 @@ fn songs(ui: &mut Ui, q: &Queue) {
     }
 }
 
-/// The words of the song, or what is up next.
+/// On which devices it can play, or why nobody can say.
+fn devices(ui: &mut Ui, list: &List<Vec<Device>>, place: Rect) {
+    match list {
+        List::Coming => coming(ui, place),
+        List::Here(d) if d.is_empty() => sorry(ui, place, g::DEVICES, tr("No device was found"), tr("Spotify has to be open on the other device.")),
+        List::Here(d) => {
+            let below: f32 = notes(ui.st, d).map(|t| note(ui, t, place.w - 2.0 * AROUND)).sum();
+            ui.out.body = Some((place, ABOVE + HEADING + d.len() as f32 * NEXT + below + ABOVE));
+        }
+        List::Failed(t) => sorry(ui, place, g::DEVICES, tr("The devices did not come"), &advice(*t)),
+    }
+}
+/// What there is to know about the list, below it.
+fn notes(st: &State, d: &[Device]) -> impl Iterator<Item = &'static str> {
+    let alone = (d.len() == 1).then(|| tr("Spotify has to be open on the other device."));
+    // Turning the wheel over the player changes that of the computer, which nobody hears over there.
+    alone.into_iter().chain(st.plays_afar().then(|| tr("The volume here is that of this PC.")))
+}
+/// How high one of them is.
+fn note(ui: &Ui, text: &str, w: f32) -> f32 {
+    ui.p.shared().measure(text, 12.0, 400, Some(w)).1 + 8.0
+}
+fn places(ui: &mut Ui, all: &[Device]) {
+    let (st, c) = (ui.st, ui.c);
+    let lit = music_color(st, &c).mix(c.text, 0.3);
+    let mut a = ui.p.area().inset(AROUND, 0.0);
+    a.cut_top(ABOVE);
+    ui.text(tr("Play on another device"), a.cut_top(HEADING), 13.0, 600, c.dim);
+    let to = st.moving_to();
+    for d in all {
+        let r = a.cut_top(NEXT);
+        let (glyph, kind) = match d.kind {
+            Kind::Computer => (g::LAPTOP, tr("Computer")),
+            Kind::Phone => (g::PHONE, tr("Phone or tablet")),
+            Kind::Speaker => (g::SPEAKER, tr("Speaker")),
+            Kind::Tv => (g::SCREEN, tr("TV")),
+            Kind::Other => (g::REMOTE, tr("Another kind of device")),
+        };
+        let coming = to == Some(d.id.as_str());
+        let more = match d {
+            _ if coming => tr("Moving here…"),
+            Device { active: true, .. } => tr("Active now"),
+            Device { locked: true, .. } => tr("Can only be chosen in Spotify"),
+            _ => kind,
+        };
+        // While one is on its way nothing else can be chosen.
+        let off = !d.active && (d.locked || to.is_some() && !coming);
+        let name = if d.name.trim().is_empty() { kind } else { &d.name };
+        let mut row = r;
+        ui.p.icon(
+            glyph,
+            row.cut_left(24.0),
+            18.0,
+            if d.active {
+                lit
+            } else if off {
+                c.faint
+            } else {
+                c.text
+            },
+        );
+        row.cut_left(10.0);
+        if d.active {
+            ui.p.icon(g::CHECK, row.cut_right(20.0), 14.0, lit);
+            row.cut_right(8.0);
+        }
+        ui.text(name, rect(row.x, row.y + 3.0, row.w, 20.0), 13.5, 600, if off { c.faint } else { c.text });
+        ui.text(more, rect(row.x, row.y + 21.0, row.w, 18.0), 12.0, 400, if d.active || coming { lit } else { c.dim });
+        let label = format!("{name}, {more}");
+        if d.active || off || coming {
+            let s = ui.spot(r, &label, 0.0, Act::None);
+            (s.role, s.glow) = (if d.active { Role::Radio(true) } else { Role::Text }, None);
+        } else {
+            ui.spot(r.inset(-AROUND, 0.0), &label, 10.0, Act::Spotify(Ask::Move(d.id.clone()))).role = Role::Radio(false);
+        }
+    }
+    for text in notes(st, all) {
+        let r = a.cut_top(note(ui, text, a.w));
+        ui.para(text, rect(r.x, r.y + 8.0, r.w, r.h - 8.0), 12.0, c.dim);
+        let s = ui.spot(r, text, 0.0, Act::None);
+        (s.role, s.glow) = (Role::Text, None);
+    }
+}
+
+/// The words of the song, or what is up next, or the devices.
 pub fn body(ui: &mut Ui) {
+    if let Some(List::Here(d)) = ui.st.devices() {
+        return places(ui, &d);
+    }
     if let Some(List::Here(q)) = ui.st.up_next() {
         return songs(ui, &q);
     }
@@ -340,6 +448,13 @@ pub fn body(ui: &mut Ui) {
 /// there or not. Shuffle and repeat are quieter, and only there where the player lets them be changed.
 fn keys(ui: &mut Ui, t: &Track, row: Rect) {
     let c = ui.c;
+    if ui.st.gone.is_some() {
+        // Nobody would listen to them.
+        let r = row.center(row.w - 2.0 * (8.0 + (row.w - 16.0) / 8.0 + KEYS / 2.0), KEYS);
+        let h = ui.p.shared().measure(tr("Plays on another device"), 12.0, 400, Some(r.w)).1;
+        let style = TextStyle { size: 12.0, weight: 400, align: Align::Center, color: c.dim, wrap: true };
+        return ui.p.text(tr("Plays on another device"), r.center(r.w, h), style);
+    }
     let lit = music_color(ui.st, &c).mix(c.text, 0.3);
     let repeat = |r| match r {
         Repeat::Off => (g::REPEAT, tr("Repeat"), Cmd::Repeat, Some(false)),
@@ -376,15 +491,22 @@ fn heart(ui: &mut Ui, r: Rect, over: bool) {
     let (Some(on), Some(id)) = (ui.st.liked(), ui.st.on_spotify()) else { return };
     toggle(ui, r, if on { g::HEART_FULL } else { g::HEART }, tr("Like"), on, over, Act::Spotify(Ask::Like(id)));
 }
-/// Leads to what is up next, and back, where there is room to show it.
+/// Leads to what is up next, and back.
 fn list(ui: &mut Ui, r: Rect, over: bool) {
+    leads(ui, r, over, g::QUEUE, tr("Up next"), ui.st.up_next().is_some(), Ask::Queue);
+}
+/// The same for the devices.
+fn elsewhere(ui: &mut Ui, r: Rect, over: bool) {
+    leads(ui, r, over, g::DEVICES, tr("Play on another device"), ui.st.devices().is_some(), Ask::Devices);
+}
+/// To something that stands where the words are, if there is room to show it.
+fn leads(ui: &mut Ui, r: Rect, over: bool, glyph: char, label: &str, on: bool, ask: Ask) {
     let st = ui.st;
     if st.on_spotify().is_some() && arrange(st, ui.ctx, true).words.is_some() {
-        let on = st.up_next().is_some();
         if on && !over {
             ui.p.circle(r.cx(), r.bottom() - 3.0, 1.75, music_color(st, &ui.c).mix(ui.c.text, 0.3));
         }
-        toggle(ui, r, g::QUEUE, tr("Up next"), on, over, Act::Spotify(Ask::Queue));
+        toggle(ui, r, glyph, label, on, over, Act::Spotify(ask));
     }
 }
 fn toggle(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: bool, over: bool, act: Act) {
@@ -484,7 +606,7 @@ mod tests {
         assert!(st.song().is_none(), "there is no player for them");
     }
     #[test]
-    fn a_heart_and_a_queue_move_nothing() {
+    fn a_heart_a_queue_and_devices_move_nothing() {
         use crate::ui::tests::Easel;
         use smooth_core::spotify::Song;
         let (easel, mut st) = (Easel::new(), playing(false));
@@ -499,8 +621,10 @@ mod tests {
         let before = look(&st, 1920.0);
         assert!(before.0.is_empty(), "without an account nothing is there");
         let own = |l: &str, on| (l.to_string(), on);
-        for (liked, there) in [(None, vec![own("Up next", false)]), (Some(false), vec![own("Like", false), own("Up next", false)]), (Some(true), vec![own("Like", true), own("Up next", false)])] {
+        let device = |on| own("Play on another device", on);
+        for (liked, heart) in [(None, vec![]), (Some(false), vec![own("Like", false)]), (Some(true), vec![own("Like", true)])] {
             st.made_up_spotify(liked, None);
+            let there = [vec![device(false)], heart, vec![own("Up next", false)]].concat();
             assert!(look(&st, 1920.0) == (there, before.1.clone()), "{liked:?}");
         }
         // Where there is no room for a list nothing leads to it.
@@ -516,7 +640,8 @@ mod tests {
         let mut was: Option<(super::super::Key, (f32, f32))> = None;
         for list in [List::Coming, List::Here(Default::default()), List::Here(std::rc::Rc::new(Queue { now: None, next: vec![one; 50] })), List::Failed(Trouble::Offline)] {
             st.made_up_spotify(Some(true), Some(list));
-            assert!(look(&st, 1920.0).0.contains(&own("Up next", true)));
+            let there = look(&st, 1920.0).0;
+            assert!(there.contains(&own("Up next", true)) && there.contains(&device(false)));
             let now = (page(&st), size(&st, on(1920.0)));
             assert!(now.1 .0 > alone.1 .0 && now.1 .1 == alone.1 .1 && change(&alone.0, &now.0) == Change::Page);
             if let Some(was) = was {
@@ -524,6 +649,59 @@ mod tests {
             }
             was = Some(now);
         }
+        // The devices come to the same place in the same size.
+        let kitchen = Device { id: "k".into(), name: "Kitchen".into(), kind: Kind::Speaker, active: false, locked: false };
+        for list in [List::Coming, List::Here(Default::default()), List::Here(std::rc::Rc::new(vec![kitchen; 9])), List::Failed(Trouble::Offline)] {
+            st.made_up_devices(list, None);
+            let there = look(&st, 1920.0).0;
+            assert!(there.contains(&own("Up next", false)) && there.contains(&device(true)));
+            let (was, now) = (was.as_ref().unwrap(), (page(&st), size(&st, on(1920.0))));
+            assert_eq!((was.1, matches!(change(&was.0, &now.0), Change::Content | Change::InPlace)), (now.1, true));
+            assert_eq!(change(&alone.0, &now.0), Change::Page);
+        }
+    }
+    #[test]
+    fn only_a_device_that_can_be_moved_to_can_be_chosen() {
+        use crate::ui::tests::Easel;
+        let (easel, mut st) = (Easel::new(), playing(false));
+        st.track.as_mut().unwrap().app = "Spotify.exe".into();
+        let one = |id: &str, kind, active, locked| Device { id: id.into(), name: format!("The {id}"), kind, active, locked };
+        let all = vec![one("desk", Kind::Computer, true, false), one("phone", Kind::Phone, false, false), one("kitchen", Kind::Speaker, false, false), one("box", Kind::Tv, false, true)];
+        let mut look = |list: Vec<Device>, to| {
+            st.made_up_devices(List::Here(std::rc::Rc::new(list)), to);
+            let out = easel.draw(&st, on(1920.0), (336.0, 400.0), body);
+            let chosen = |s: &crate::ui::Spot| match &s.act {
+                Act::Spotify(Ask::Move(id)) => Some(id.clone()),
+                _ => None,
+            };
+            let target = out.spots.iter().filter_map(chosen).collect::<Vec<_>>();
+            assert!(out.spots.iter().all(|s| s.r.h >= 24.0 || s.role == Role::Text));
+            (target, out.spots.iter().map(|s| s.label.clone()).collect::<Vec<_>>())
+        };
+        let (target, said) = look(all.clone(), None);
+        assert_eq!(target, ["phone", "kitchen"]);
+        assert_eq!(said, ["The desk, Active now", "The phone, Phone or tablet", "The kitchen, Speaker", "The box, Can only be chosen in Spotify"]);
+        // On its way it is not there yet, and nothing else can be chosen.
+        let (target, said) = look(all.clone(), Some("kitchen"));
+        assert!(target.is_empty() && said[0] == "The desk, Active now" && said[2] == "The kitchen, Moving here…");
+        // What the wheel changes is not what is heard there. Alone in the list there is no other device to choose.
+        let mut far = all;
+        (far[0].active, far[2].active) = (false, true);
+        assert_eq!(look(far, None).1.last().unwrap(), "The volume here is that of this PC.");
+        let alone = look(vec![one("", Kind::Computer, true, true)], None);
+        assert!(alone.0.is_empty() && alone.1.last().unwrap() == "Spotify has to be open on the other device.");
+    }
+    #[test]
+    fn a_player_whose_app_is_gone_has_no_keys_but_the_way_back() {
+        use crate::ui::tests::Easel;
+        let (easel, mut st) = (Easel::new(), playing(false));
+        st.track.as_mut().unwrap().app = "Spotify.exe".into();
+        st.made_up_devices(List::Coming, None);
+        st.made_up_gone();
+        assert!(st.gone.is_some());
+        let out = easel.draw(&st, on(1920.0), size(&st, on(1920.0)), draw);
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::Media(_) | Act::Slide(_))));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Spotify(Ask::Devices))));
     }
     #[test]
     fn words_come_without_moving_the_player() {
