@@ -9,6 +9,10 @@ const API: &str = "https://api.spotify.com/v1";
 const ACCOUNTS: &str = "https://accounts.spotify.com";
 /// Where the browser comes back to. The user registers it with a port, but any port is let through.
 const BACK: &str = "/callback";
+/// The address the user has to register for the app. It is told in the settings, to be copied.
+pub const REDIRECT: &str = "http://127.0.0.1:8000/callback";
+/// Where the user registers it.
+pub const DASHBOARD: &str = "https://developer.spotify.com/dashboard";
 /// Seeing and changing what is liked, seeing the player with its queue and devices, moving it.
 const SCOPES: &str = "user-library-read user-library-modify user-read-playback-state user-modify-playback-state";
 
@@ -448,6 +452,21 @@ pub fn liked(json: &str) -> Option<bool> {
     }
 }
 
+/// Whether the player that Windows names is Spotify's own app: the installed one, or the one from the Store. A browser with
+/// Spotify in it is not.
+pub fn own_app(player: &str) -> bool {
+    let store = |p: &str| p.split_once('!').is_some_and(|(family, _)| family.to_ascii_lowercase().starts_with("spotifyab.spotifymusic_"));
+    player.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case("spotify.exe")) || store(player)
+}
+
+impl Queue {
+    /// What is up next once this song has begun, if it was the next one. Spotify may tell it a moment late.
+    pub fn after(&self, title: &str, artist: &str) -> Option<Queue> {
+        let (now, rest) = self.next.split_first()?;
+        same_song(title, artist, now).then(|| Queue { now: Some(now.clone()), next: rest.to_vec() })
+    }
+}
+
 /// Whether what Windows says is playing is this song. Both have it from Spotify, so the title has to be the
 /// same to the letter: “Song” and “Song - Live” are two. Of the artists Windows may be told only the first ones.
 pub fn same_song(title: &str, artist: &str, s: &Song) -> bool {
@@ -489,6 +508,21 @@ mod tests {
             assert_eq!(ClientId::parse(bad), None, "{bad}");
         }
     }
+    #[test]
+    fn the_app_itself_and_nothing_that_is_called_like_it() {
+        for app in ["Spotify.exe", "SPOTIFY.EXE", r"C:\U\Spotify\Spotify.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"] {
+            assert!(own_app(app), "{app}");
+        }
+        for app in ["", "Spotify", "MySpotify.exe", "MSEdge", "Chrome.App.Spotify", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0", r"C:\Spotify.exe\other.exe", "Other.SpotifyAB.SpotifyMusic_x!Spotify"] {
+            assert!(!own_app(app), "{app}");
+        }
+    }
+    #[test]
+    fn a_queue_moves_on_with_the_song() {
+        let q = Queue { now: Some(track("One", &["A"])), next: vec![track("Two", &["A", "B"]), track("Three", &["C"])] };
+        assert_eq!(q.after("Two", "A, B"), Some(Queue { now: Some(track("Two", &["A", "B"])), next: vec![track("Three", &["C"])] }));
+        assert_eq!((q.after("One", "A"), q.after("Three", "C"), Queue::default().after("One", "A")), (None, None, None), "the same one, a leap, nothing");
+    }
     /// The bytes of the example in appendix A of RFC 7636, and the vectors of RFC 4648 without padding.
     #[test]
     fn base64() {
@@ -512,6 +546,8 @@ mod tests {
         let Heard::Code(c) = get("/callback?code=AQ%2Dx_1&state=right-state") else { panic!() };
         assert_eq!(c.show(), "AQ-x_1");
         assert!(matches!(get("/callback?state=right-state&iss=x&code=a"), Heard::Code(_)));
+        // What the user is told to register is where the browser comes back to, but for the port.
+        assert_eq!(REDIRECT, redirect(8000));
         assert!(matches!(get("/callback?error=access_denied&state=right-state"), Heard::Declined));
         assert!(matches!(get("/callback?error=server_error&state=right-state"), Heard::Failed));
         // An error counts for more than a code.
