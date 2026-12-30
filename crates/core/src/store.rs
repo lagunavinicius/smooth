@@ -300,6 +300,11 @@ pub fn forget(dir: &Path) {
     for f in ["crash.txt", "update.json", "timer.json"].map(|f| dir.join(f)).into_iter().chain(claude_files(dir).into_iter().map(|f| f.1)) {
         let _ = std::fs::remove_file(f);
     }
+    // Whoever has removed it does not expect it to be let in at Spotify any more.
+    let tokens = dir.join("spotify.bin");
+    for f in scraps(&tokens).into_iter().chain([tokens]) {
+        let _ = std::fs::remove_file(f);
+    }
     let _ = std::fs::remove_dir_all(dir.join("calendars"));
     // Only goes if nothing is left in it.
     let _ = std::fs::remove_dir(dir);
@@ -354,7 +359,7 @@ mod tests {
     fn forgets_only_what_is_not_the_users() {
         let dir = std::env::temp_dir().join(format!("smooth-forget-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("calendars")).unwrap();
-        for f in ["claude.json", "claude-work.json", "crash.txt", "update.json", "calendars/a.ics", "config.toml", "todos.json"] {
+        for f in ["claude.json", "claude-work.json", "crash.txt", "update.json", "calendars/a.ics", "spotify.bin", "spotify.bin.12.0.tmp", "config.toml", "todos.json"] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         forget(&dir);
