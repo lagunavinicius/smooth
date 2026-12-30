@@ -498,6 +498,8 @@ signs in and keeps the tokens (`Account`), `shell/spotify.rs` decides whom to as
 - The user registers an app with Spotify and gives its Client ID, which is no secret and stands in `config.toml`. Without one no token is read and nobody is asked.
   What is no Client ID counts as none, and the page says so. There is no Client Secret, and nobody asks for it.
 - `Stage` is how things stand, and the page has one line for each, so a second *Connect* cannot be there while a browser is waited for.
+- *Connect* takes over a Client ID that is still being typed. The sign-in begins once its account is open; until then the page waits as for the browser, and *Cancel* or another
+  Client ID ends that too.
 - Another Client ID, or none, ends the sign-in that waits and deletes the tokens of the old one before the next account is opened. That happens on a thread, one
   after the other (`exchange`); whoever types on in the meantime makes the ones before not count.
 - The same is made up for at the start, for settings that were changed while Smooth was not running: tokens of another Client ID go, and all of them if there

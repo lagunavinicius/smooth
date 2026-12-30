@@ -508,7 +508,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
 
 /// The account at Spotify, from the app the user has to register there to signing out. What there is to do comes first.
 fn spotify(st: &State) -> Vec<Row> {
-    let stage = st.spotify.stage;
+    let stage = st.spotify.shown();
     let mut v = vec![Row::Head("Spotify")];
     let place = [
         Row::Only { title: tr("Spotify's dashboard for developers"), sub: "developer.spotify.com/dashboard", label: tr("Open"), act: Act::Url(DASHBOARD.into()) },

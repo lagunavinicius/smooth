@@ -286,6 +286,8 @@ pub struct Spotify {
     pub stage: Stage,
     /// Spotify does not let this account ask about songs. The page says why there is no heart.
     pub barred: bool,
+    /// Somebody wants to connect, and it begins once the account is open.
+    wish: bool,
     account: Option<Arc<Account>>,
     likes: Likes,
     up: Up,
@@ -302,6 +304,32 @@ impl Spotify {
             self.likes.opened(Instant::now());
         }
         self.there = there;
+    }
+    /// How things stand for the page. Whoever has pressed Connect waits for the browser, whatever else has to be done first.
+    pub fn shown(&self) -> Stage {
+        if self.wish {
+            Stage::Waiting
+        } else {
+            self.stage
+        }
+    }
+    /// Somebody wants to connect. Can that begin now?
+    fn connect(&mut self) -> bool {
+        self.wish = self.stage == Stage::Opening;
+        let now = matches!(self.stage, Stage::Out(_));
+        if now {
+            self.stage = Stage::Waiting;
+        }
+        now
+    }
+    /// The account is open, if there is one (`signed_in`: with somebody in it). Is there a sign-in to begin?
+    fn opened(&mut self, signed_in: Option<bool>) -> bool {
+        self.stage = match signed_in {
+            None => Stage::None,
+            Some(true) => Stage::In,
+            Some(false) => Stage::Out(None),
+        };
+        std::mem::take(&mut self.wish) && self.connect()
     }
     /// Something went wrong and nobody is signed in any more: Spotify may take the account back at any time, or another copy of the program
     /// has signed out. Is this the news that Spotify has ended it? Of two questions at once, the other one may only have heard that nobody
@@ -442,21 +470,23 @@ impl App {
     }
 
     pub fn ask_spotify(&mut self, a: Ask) {
+        match a {
+            Ask::Connect => {
+                // A Client ID that was just typed counts from here on. Left until the browser comes forward, it would end this sign-in.
+                self.set_field(None);
+                self.dirty |= topic::SPOTIFY;
+                if self.st.spotify.connect() {
+                    self.connect_spotify();
+                }
+                return;
+            }
+            Ask::Cancel if std::mem::take(&mut self.st.spotify.wish) => return self.dirty |= topic::SPOTIFY,
+            _ => {}
+        }
         let Some(account) = self.st.spotify.account.clone() else { return };
         let stage = self.st.spotify.stage;
         self.dirty |= topic::SPOTIFY;
         match a {
-            Ask::Connect if matches!(stage, Stage::Out(_)) => {
-                self.st.spotify.stage = Stage::Waiting;
-                // The browser is to come forward.
-                self.expect();
-                let words = Words { done: tr("You can close this page and go back to Smooth.").into(), failed: tr("Smooth was not connected. You can close this page.").into() };
-                let (sign, hands_off) = (SIGN_IN.next(), self.run.hands_off);
-                ask(&self.link, &account, ACCOUNT.now(), move |a| {
-                    let begin = || a.sign_in(&words, |page| SIGN_IN.counts(sign) && !hands_off && util::open(page));
-                    News::Signed(sign, unless_late(&SIGN_IN, sign, begin))
-                });
-            }
             Ask::Cancel if stage == Stage::Waiting => {
                 SIGN_IN.next();
                 account.cancel();
@@ -481,6 +511,18 @@ impl App {
             }
             _ => {}
         }
+    }
+    /// Open Spotify's page and wait for the browser.
+    fn connect_spotify(&mut self) {
+        let Some(account) = self.st.spotify.account.clone() else { return };
+        // The browser is to come forward.
+        self.expect();
+        let words = Words { done: tr("You can close this page and go back to Smooth.").into(), failed: tr("Smooth was not connected. You can close this page.").into() };
+        let (sign, hands_off) = (SIGN_IN.next(), self.run.hands_off);
+        ask(&self.link, &account, ACCOUNT.now(), move |a| {
+            let begin = || a.sign_in(&words, |page| SIGN_IN.counts(sign) && !hands_off && util::open(page));
+            News::Signed(sign, unless_late(&SIGN_IN, sign, begin))
+        });
     }
     fn tell_spotify(&self, id: Id, on: bool) {
         let Some(account) = &self.st.spotify.account else { return };
@@ -544,12 +586,11 @@ impl App {
         let mut trouble = None;
         match n {
             News::Opened(a, gone) => {
-                s.stage = match &a {
-                    None => Stage::None,
-                    Some(a) if a.signed_in() => Stage::In,
-                    Some(_) => Stage::Out(None),
-                };
+                let begin = s.opened(a.as_ref().map(|a| a.signed_in()));
                 s.account = a;
+                if begin {
+                    self.connect_spotify();
+                }
                 if !gone {
                     self.say(tr("The old sign-in could not be deleted"), tr("It is spotify.bin in the folder with your data"));
                 }
@@ -847,6 +888,29 @@ mod tests {
         st.track.as_mut().unwrap().artist = "Band".into();
         st.spotify.stage = Stage::Out(Some(Trouble::Ended));
         assert!(st.on_spotify().is_none());
+    }
+    /// The Client ID was typed and Connect pressed at once: the account has to be open first.
+    #[test]
+    fn a_wish_to_connect_waits_for_the_account() {
+        let opening = || Spotify { stage: Stage::Opening, ..Default::default() };
+        let mut s = opening();
+        assert!(!s.connect() && s.shown() == Stage::Waiting);
+        assert!(s.opened(Some(false)) && s.shown() == Stage::Waiting && !s.wish);
+        // Its file has let somebody in already, or there is no account.
+        for (signed_in, then) in [(Some(true), Stage::In), (None, Stage::None)] {
+            let mut s = opening();
+            s.connect();
+            assert_eq!((s.opened(signed_in), s.shown(), s.wish), (false, then, false));
+        }
+        // Without a wish nothing opens by itself.
+        assert_eq!((opening().opened(Some(false)), opening().shown()), (false, Stage::Opening));
+        // Otherwise it begins at once, but never twice.
+        let mut s = Spotify { stage: Stage::Out(Some(Trouble::TooLate)), ..Default::default() };
+        assert_eq!((s.connect(), s.connect(), s.shown()), (true, false, Stage::Waiting));
+        for stage in [Stage::None, Stage::In, Stage::Leaving, Stage::Stuck] {
+            let mut s = Spotify { stage, ..Default::default() };
+            assert_eq!((s.connect(), s.shown()), (false, stage));
+        }
     }
     #[test]
     fn an_account_may_not_be_let_in() {
