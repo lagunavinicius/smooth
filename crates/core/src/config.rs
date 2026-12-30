@@ -759,6 +759,13 @@ impl Bar {
             s.without.clear();
         }
     }
+    /// All that arranging the islands can change about where they are and how they rest is as at the beginning. What else was chosen
+    /// for them stays.
+    pub fn restore(&mut self) {
+        let new = Bar::default();
+        self.reset_layout();
+        (self.music_top, self.rest, self.upright) = (new.music_top, new.rest, new.upright);
+    }
     /// Whether there is something for the island of the tray.
     pub fn has_tray(&self) -> bool {
         self.tray_arrow || !self.tray_pins.is_empty()
