@@ -934,7 +934,7 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
-        let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
+        let exe = self.st.exe_of(&id).to_string();
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
         util::thread("open", move || {
             let opened =

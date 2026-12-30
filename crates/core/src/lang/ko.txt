@@ -299,6 +299,7 @@ The one that comes with Windows = Windows 기본
 Open window = 열린 창
 Open in the browser = 브라우저에서 열기
 Open with {} = {}(으)로 열기
+Files cannot be opened with {} = {}(으)로는 파일을 열 수 없습니다
 Search with {} = 검색 엔진 {}
 Display = 디스플레이
 Bluetooth and devices = Bluetooth 및 장치

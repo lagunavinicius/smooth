@@ -115,7 +115,14 @@ enum Goal {
     /// On the bar, behind this app or first of all.
     Pin(Option<String>),
     Open(String),
+    /// The app has no use for files, and the stash is not what somebody means who points at an app.
+    Refuse(String),
     Bin,
+}
+/// What an app on the bar does with what is let go on it.
+fn on_app(st: &State, load: Load, act: &Act) -> Option<Goal> {
+    let id = act.app().filter(|_| load == Load::Files)?.clone();
+    Some(if st.takes_files(&id) { Goal::Open(id) } else { Goal::Refuse(id) })
 }
 
 /// A finger, and what it came down on.
@@ -2464,6 +2471,7 @@ impl App {
                     Goal::Bin => Hint { does: Does::Move, text: tr("Recycle Bin").into() },
                     Goal::Pin(_) => Hint { does: Does::Link, text: tr("Pin to the bar").into() },
                     Goal::Open(id) => Hint { does: Does::Copy, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
+                    Goal::Refuse(id) => Hint { does: Does::Nothing, text: tr("Files cannot be opened with {}").replace("{}", &self.st.app_name(&id)) },
                 }));
                 let over = self.screens[n].hit(&self.st, x, y).map(|h| h.0);
                 let on_pill = load != Load::Other && over == Some(Slot::Bar(Island::Pill)) && self.screens[n].stand(Island::Pill) == Stand::Out;
@@ -2533,7 +2541,7 @@ impl App {
             let mut before = s.page.out.spots.iter().filter(|p| along(p.r.center_point()) < at).filter_map(|p| p.act.app().cloned());
             return Some(Goal::Pin(before.next_back()));
         }
-        on?.app().filter(|id| load == Load::Files && apps::opens_files(id)).map(|id| Goal::Open(id.clone()))
+        on_app(&self.st, load, on?)
     }
     fn recycle(&self, files: Vec<String>) {
         let name = std::path::Path::new(&files[0]).file_name().map_or(files[0].clone(), |n| n.to_string_lossy().into());
@@ -2563,6 +2571,8 @@ impl App {
         match goal {
             Some(Goal::Bin) => return self.recycle(files),
             Some(Goal::Open(id)) => return self.open_files(id, files),
+            // Let go before the words were there.
+            Some(Goal::Refuse(_)) => return,
             Some(Goal::Pin(after)) => {
                 let link = self.link.clone();
                 util::thread("shortcuts", move || link.send(Msg::Dropped(files.iter().map(|f| apps::shortcut(f)).collect(), after)));
@@ -2781,6 +2791,27 @@ fn rests_open(music: Stand, shut: bool) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn files_on_an_app_are_opened_with_it_or_refused() {
+        let mut st = crate::views::engine::tests::state();
+        let app = |id: &str, target: &str| apps::App { id: id.into(), name: id.into(), target: target.into(), ..Default::default() };
+        let explorer = smooth_core::tasks::EXPLORER;
+        st.apps = vec![app("Editor", r"C:\editor.exe"), app(explorer, r"C:\Windows\explorer.exe"), app("steam://rungameid/10", "")];
+        let on = |st: &State, id: &str, load| on_app(st, load, &Act::App(id.into()));
+        let open = |id: &str| Some(Goal::Open(id.into()));
+        let refuse = |id: &str| Some(Goal::Refuse(id.into()));
+        assert_eq!(on(&st, "Editor", Load::Files), open("Editor"));
+        assert_eq!(on_app(&st, Load::Files, &Act::One("Editor".into(), 7)), open("Editor"), "an icon for every window");
+        assert_eq!((on(&st, explorer, Load::Files), on(&st, "steam://rungameid/10", Load::Files)), (refuse(explorer), refuse("steam://rungameid/10")));
+        // Not in the list of Windows, and only known by its window.
+        assert_eq!(on(&st, "Tool", Load::Files), open("Tool"));
+        st.wins = vec![wins::Win { hwnd: 7, title: String::new(), aumid: "Tool".into(), exe: r"C:\Windows\explorer.exe".into(), pid: 1, minimized: false, monitor: 1 }];
+        st.owner.insert(7, "Tool".into());
+        assert_eq!(on(&st, "Tool", Load::Files), refuse("Tool"));
+        // The rest is kept in the stash, as anywhere on the bar.
+        assert!([Load::Text, Load::Pictures, Load::Other].into_iter().all(|l| on(&st, "Editor", l).is_none() && on(&st, explorer, l).is_none()));
+        assert_eq!(on_app(&st, Load::Files, &Act::ShowDesktop), None);
+    }
     #[test]
     fn the_line_of_the_music_is_called_screen_by_screen() {
         let (a, b) = ((1, Island::Music), (2, Island::Music));

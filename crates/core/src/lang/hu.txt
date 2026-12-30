@@ -298,6 +298,7 @@ The one that comes with Windows = A Windows sajátja
 Open window = Nyitott ablak
 Open in the browser = Megnyitás böngészőben
 Open with {} = Megnyitás ezzel: {}
+Files cannot be opened with {} = Ezzel nem nyithatók meg fájlok: {}
 Search with {} = Keresés itt: {}
 Display = Kijelző
 Bluetooth and devices = Bluetooth és eszközök

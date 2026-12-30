@@ -300,6 +300,7 @@ The one that comes with Windows = Windows 標準
 Open window = 開いているウィンドウ
 Open in the browser = ブラウザーで開く
 Open with {} = {} で開く
+Files cannot be opened with {} = {} ではファイルを開けません
 Search with {} = {} で検索
 Display = ディスプレイ
 Bluetooth and devices = Bluetoothとデバイス

@@ -296,6 +296,7 @@ The one that comes with Windows = Quello di Windows
 Open window = Finestra aperta
 Open in the browser = Apri nel browser
 Open with {} = Apri con {}
+Files cannot be opened with {} = Non si possono aprire file con {}
 Search with {} = Cerca con {}
 Display = Schermo
 Bluetooth and devices = Bluetooth e dispositivi

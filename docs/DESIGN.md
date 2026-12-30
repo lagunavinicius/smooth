@@ -314,6 +314,17 @@ number on the disk. The next start removes those a crash has left, but only if t
 Pictures lose their EXIF data on purpose, because it can say where they were taken; they are turned upright first. `core/zip.rs` writes the
 archives, because the `tar` of Windows crashes on names in Japanese.
 
+Files let go on an app are opened with it (`apps::open_files`), folders too; what it makes of them is up to the app. An app from the Store gets them
+through `ActivateForFile`, everything else as arguments, each of them in quotes. The way of Explorer, the `IDropTarget` of what they are dropped on,
+was tried and is worse: the apps in the list of Windows have none, a shortcut to a folder moves the files there, and only names with a space are put
+in quotes, so that a script runs what stands behind a `&`. A shortcut is started itself, for the sake of its folder and its rights, unless there is a
+`%` in a name: Windows would fill in variables. A script never gets such a name, nor more names than it can take. If there are more names than a
+command line holds, nothing is started, and the pill says that it did not work. Where nobody takes files (`tasks::takes_files`), the words beside the
+pointer say so and letting go does nothing. That goes for games of Steam, for shortcuts to pages, documents and folders, and for Explorer, also by its
+path: it would start a program that it is given. Its window still comes forward after a moment, so that they can be dropped there. We only ever answer
+with a copy, so nobody takes away files where they come from. Whether something is a folder, or there at all, is only looked up once they are let go,
+on the thread that starts the app, because a disk on the network can take its time.
+
 ## Taskbar
 
 1. `hide` writes the current state of the taskbar to `taskbar.txt`, then sets it to hide itself and makes its windows entirely see-through, which

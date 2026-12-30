@@ -297,6 +297,7 @@ The one that comes with Windows = Ten z Windows
 Open window = Otevřené okno
 Open in the browser = Otevřít v prohlížeči
 Open with {} = Otevřít v aplikaci {}
+Files cannot be opened with {} = V aplikaci {} soubory otevřít nelze
 Search with {} = Hledat pomocí {}
 Display = Displej
 Bluetooth and devices = Bluetooth a zařízení

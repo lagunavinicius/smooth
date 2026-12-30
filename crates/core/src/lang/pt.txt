@@ -301,6 +301,7 @@ The one that comes with Windows = O do Windows
 Open window = Janela aberta
 Open in the browser = Abrir no navegador
 Open with {} = Abrir com {}
+Files cannot be opened with {} = Não dá para abrir arquivos com {}
 Search with {} = Pesquisar com {}
 Display = Tela
 Bluetooth and devices = Bluetooth e dispositivos

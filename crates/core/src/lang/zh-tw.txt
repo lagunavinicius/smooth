@@ -300,6 +300,7 @@ The one that comes with Windows = Windows 內建
 Open window = 開啟的視窗
 Open in the browser = 在瀏覽器中開啟
 Open with {} = 以 {} 開啟
+Files cannot be opened with {} = 無法以 {} 開啟檔案
 Search with {} = 搜尋引擎： {}
 Display = 顯示器
 Bluetooth and devices = 藍牙與裝置

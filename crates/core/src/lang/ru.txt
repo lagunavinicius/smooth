@@ -298,6 +298,7 @@ The one that comes with Windows = Из Windows
 Open window = Открытое окно
 Open in the browser = Открыть в браузере
 Open with {} = Открыть с помощью {}
+Files cannot be opened with {} = Нельзя открыть файлы с помощью {}
 Search with {} = Искать через {}
 Display = Дисплей
 Bluetooth and devices = Bluetooth и устройства
