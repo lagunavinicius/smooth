@@ -1376,6 +1376,25 @@ impl State {
     pub fn arrived(&self, monitor: isize) -> Option<Shown> {
         self.notices.shown().filter(|_| self.told_by_island(monitor) && self.notices_on.is_none_or(|m| m == monitor))
     }
+    /// Who tells what a program has just said: on which screen alone, if not on all of them, and whether there is an island for it
+    /// there, and a pill without one. `teller`: where new things are told now.
+    pub fn who_tells(&self, screens: &[isize], teller: Option<isize>) -> (Option<isize>, bool, bool) {
+        // What joins others is where they are.
+        let at = if self.notices.shown().is_some() { self.notices_on } else { teller };
+        let on = |by_island: bool| screens.iter().any(|m| at.is_none_or(|a| a == *m) && self.told_by_island(*m) == by_island);
+        (at, on(true), on(false))
+    }
+    /// Let the pill say it, or a card in the corner. Whoever wants neither, but has the island on another screen, has no banner of
+    /// Windows left either, so then it is said all the same.
+    pub fn pill_says(&mut self, n: os::notify::Note, at: Option<isize>, screens: &[isize]) -> bool {
+        let island = n.id != 0 && screens.iter().any(|m| self.told_by_island(*m));
+        let says = self.cfg.alerts.in_pill || island;
+        if says {
+            self.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.cfg.alerts.seconds as u64), to: To::Sender });
+            self.told_on = at;
+        }
+        says
+    }
     /// Is it there at all? Without anything to tell it is not, and leaves no gap.
     pub fn notices_there(&self, monitor: isize) -> bool {
         self.arranges(monitor) || self.notes_denied || self.notices_open || self.notices.count() > 0
@@ -2202,6 +2221,82 @@ pub mod tests {
         assert!(st.pill(1) == Pill::Idle && st.card(1) == Some(Corner::TopRight));
         st.told_on = Some(2);
         assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopRight)]);
+    }
+    /// As the shell does it when something comes that is not muted: what each screen shows of it.
+    fn comes(st: &mut State, teller: Option<isize>) -> [(bool, bool); 2] {
+        let n = crate::views::notices::tests::note(5, "Chat", "Ola", "Hello");
+        st.notes = vec![n.clone()];
+        let (at, island, pill) = st.who_tells(&[1, 2], teller);
+        st.notices_on = at;
+        st.file_notices(if island { &[5] } else { &[] }, Instant::now());
+        if pill {
+            st.pill_says(n, at, &[1, 2]);
+        }
+        [1, 2].map(|m| (st.arrived(m).is_some(), st.pill(m) == Pill::Toast || st.card(m).is_some()))
+    }
+    #[test]
+    fn a_message_is_never_told_nowhere_or_twice() {
+        use smooth_core::place::{Anchor, Place};
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let display = |monitor, key: &str| Display { monitor, key: key.into(), name: key.into() };
+        let places = [None, Some(Place { anchor: Anchor::Left, x: 0.0, y: 0.0 }), Some(Place::TOP)];
+        // On neither screen, on one of them, on both.
+        for (on, left_out) in [(false, None), (true, None), (true, Some("desk")), (true, Some("tv"))] {
+            for (place, teller, corner, in_pill) in
+                places.iter().flat_map(|p| [None, Some(1), Some(2)].into_iter().flat_map(move |t| [Corner::Off, Corner::TopRight].into_iter().flat_map(move |c| [true, false].map(|i| (*p, t, c, i)))))
+            {
+                let mut st = State::new(Config::default(), look);
+                st.displays = vec![display(1, "desk"), display(2, "tv")];
+                st.cfg.bar.show(Island::Notifications, on);
+                if let Some(p) = place.filter(|_| on) {
+                    st.cfg.bar.places.insert(Island::Notifications, p);
+                }
+                if let Some(key) = left_out {
+                    st.cfg.bar.on_screen(key, |s| s.without.push(Island::Notifications));
+                }
+                (st.cfg.alerts.card, st.cfg.alerts.in_pill) = (corner, in_pill);
+                let case = format!("{on} {left_out:?} {place:?} {teller:?} {corner:?} {in_pill}");
+                // Its own banners Windows only keeps to itself where something of ours is sure to say it.
+                assert_eq!(st.cfg.hides_banners(on), on, "{case}");
+                st.cfg.alerts.only_ours = true;
+                assert_eq!(st.cfg.hides_banners(on), on || in_pill, "{case}");
+                let shown = comes(&mut st, teller);
+                for (n, (island, pill)) in shown.into_iter().enumerate() {
+                    let wanted = teller.is_none_or(|t| t == n as isize + 1) && (on || in_pill);
+                    assert_eq!((island as u8 + pill as u8, island), (wanted as u8, wanted && on && left_out != Some(["desk", "tv"][n])), "screen {n}: {case}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn while_there_is_no_island_for_it_all_is_as_before() {
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Config::default(), look);
+        st.cfg.bar.show(Island::Notifications, false);
+        assert_eq!(comes(&mut st, None), [(false, true); 2]);
+        assert_eq!((st.notices.count(), st.notices.next()), (0, None), "it is not even counted");
+        assert!(st.toast.as_ref().is_some_and(|t| t.note.title == "Ola" && *st.told(t) == t.note));
+        assert!(!st.cfg.hides_banners(false) && st.cfg.alerts.in_pill);
+        // Without access, and while the islands are arranged, the pill says it too.
+        for denied in [true, false] {
+            let mut st = State::new(Config::default(), look);
+            st.notes_denied = denied;
+            st.arranging = (!denied).then(Default::default);
+            assert_eq!(comes(&mut st, None), [(false, true); 2]);
+            assert!(st.notices_there(0), "it is there to be seen");
+        }
+    }
+    #[test]
+    fn the_pill_keeps_what_no_program_has_filed() {
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Config::default(), look);
+        assert_eq!(comes(&mut st, None), [(true, false); 2]);
+        // Smooth itself, a timer, an agent, a download, a tray icon that Windows does not know.
+        let own = os::notify::Note { id: 0, ..st.notes[0].clone() };
+        assert!(st.pill_says(own, None, &[1, 2]));
+        assert_eq!([1, 2].map(|m| (st.arrived(m).is_some(), st.pill(m) == Pill::Toast)), [(true, true); 2]);
+        st.volume_until = Some(Instant::now() + Duration::from_secs(9));
+        assert_eq!(st.pill(1), Pill::Volume);
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         os::media::Track { app: app.into(), ..song(playing) }

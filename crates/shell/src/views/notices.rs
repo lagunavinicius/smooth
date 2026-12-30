@@ -168,7 +168,7 @@ const APP: f32 = 34.0;
 const ROW: f32 = 38.0;
 const GAP: f32 = 6.0;
 /// What stands to the right of the words: when that was, and the cross.
-const WHEN: f32 = 58.0;
+const WHEN: f32 = 70.0;
 const CROSS: f32 = 32.0;
 /// How many lines a message has at the most.
 const LINES: f32 = 3.0;
@@ -282,5 +282,160 @@ fn row(ui: &mut Ui, r: Rect, n: &Notice) {
         ui.text(&body, rect(x + from, line.y, line.w - from, 20.0), 12.5, 400, c.dim);
     } else {
         ui.p.text(&body, rect(x, r.y + 30.0, w, below), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::ui::tests::painter;
+    use crate::views;
+    use smooth_core::notices::Shows;
+    use smooth_core::toast::Face;
+    use smooth_platform::notify::Note;
+    use std::time::{Duration, Instant};
+
+    const HERE: Ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+    const LIST: What = What::Widget(Island::Notifications);
+
+    pub fn note(id: u32, app: &str, title: &str, body: &str) -> Note {
+        let face = Some(Face { path: format!(r"C:\{title}.png"), round: true });
+        let (app, title, body) = (app.to_string(), title.to_string(), body.to_string());
+        Note { id, aumid: format!("{app}.id"), app, title, body, at: 1000 + id as i64, face, click: None, source: None, asks: false, tray: None, tag: None }
+    }
+    /// The island is on, and these have just come, the last one first in the list.
+    pub fn with(new: Vec<Note>) -> State {
+        let mut st = crate::ui::tests::state();
+        assert!(st.cfg.bar.has(Island::Notifications), "new settings have it");
+        let ids: Vec<u32> = new.iter().map(|n| n.id).collect();
+        st.notes = new;
+        st.file_notices(&ids, Instant::now());
+        st
+    }
+    fn does(a: &Act) -> String {
+        match a {
+            Act::None => "nothing".into(),
+            Act::NoteOpen(id) => format!("open {id}"),
+            Act::NoteDismiss(id) => format!("dismiss {id}"),
+            Act::NotesDismiss(ids) => format!("dismiss {ids:?}"),
+            Act::NotesClear => "clear".into(),
+            Act::Url(u) => u.clone(),
+            Act::Open(w) | Act::Toggle(w) => format!("{w:?}"),
+            Act::Unfold(k) => k.clone(),
+            _ => "something else".into(),
+        }
+    }
+    /// What it looks like, and all that is said about it.
+    fn painted(gfx: &std::rc::Rc<smooth_compose::Gfx>, st: &State, what: &What) -> (Vec<u8>, Vec<Spot>, String) {
+        let (w, h) = views::size(st, &gfx.shared, HERE, what);
+        let mut spots = vec![];
+        let px = gfx
+            .offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+                p.inner(rect(0.0, 0.0, w, h), |p| {
+                    let out = crate::render::view(p, st, HERE, what, rect(0.0, 0.0, w, h), 0.0);
+                    spots.extend(out.spots);
+                    if out.body.is_some() {
+                        let mut ui = Ui::new(p, st, HERE);
+                        views::body(&mut ui, what);
+                        spots.extend(ui.out.spots);
+                    }
+                })
+            })
+            .unwrap();
+        let said = spots.iter().map(|s| format!("{} {} {:?} {} {}\n", s.label, s.detail, s.tip, does(&s.act), does(&s.alt))).collect();
+        (px, spots, said)
+    }
+
+    /// Every view that can show a notification.
+    fn views_of(st: &mut State) -> Vec<What> {
+        st.tab = Tab::Notes;
+        let one = st.notes[0].clone();
+        st.toast = Some(Toast { note: one, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        vec![What::Arrival, LIST, What::Island(Island::Notifications), What::Brief(Island::Notifications), What::Line(Island::Notifications), What::Note, What::Home]
+    }
+    #[test]
+    fn only_who_leaves_nothing_of_a_message_to_be_seen_or_heard() {
+        let (_queue, gfx) = painter();
+        let make = |word: &str, shows| {
+            let mut st = with(vec![note(1, "Chat", word, &format!("{word} says {word}")), note(2, "Mail", word, word)]);
+            st.cfg.alerts.shows = shows;
+            st.file_notices(&[], Instant::now());
+            st
+        };
+        for shows in [Shows::All, Shows::Sender] {
+            let (mut a, mut b) = (make("Zebra", shows), make("Quince and more", shows));
+            let hidden = shows == Shows::Sender;
+            for (what, _) in views_of(&mut a).into_iter().zip(views_of(&mut b)) {
+                let ((px, _, said), (other, ..)) = (painted(&gfx, &a, &what), painted(&gfx, &b, &what));
+                // At rest nobody reads anything anyway.
+                let reads = !matches!(what, What::Island(_) | What::Brief(_) | What::Line(_));
+                assert_eq!(px != other, reads && !hidden, "{what:?} looks the same whatever is written: {shows:?}");
+                assert_eq!(said.contains("Zebra"), reads && !hidden, "{what:?}: {said}");
+                assert_eq!(a.wanted.borrow().iter().any(|k| k.contains("Zebra")), !hidden && a.wanted.borrow().iter().any(|k| k.contains("Zebra")), "nor is there a face");
+            }
+            // The pill, where the island is left out, and the bar for those who cannot see it.
+            a.cfg.bar.show(Island::Notifications, false);
+            let (_, _, said) = painted(&gfx, &a, &What::Island(Island::Pill));
+            assert_eq!(said.contains("Zebra"), !hidden, "{said}");
+            let read = a.notices.shown().map(|s| spoken(&s)).unwrap_or_default() + &detail(&a);
+            assert_eq!(read.contains("Zebra"), !hidden, "{read}");
+        }
+    }
+    #[test]
+    fn one_app_can_have_its_own_choice() {
+        let mut st = with(vec![note(1, "Chat", "Zebra", "Zebra"), note(2, "Mail", "Letter", "Letter")]);
+        st.cfg.alerts.shows_of.insert("Chat.id".into(), Shows::Sender);
+        st.file_notices(&[], Instant::now());
+        let all = format!("{:?}", st.notices.groups());
+        assert!(!all.contains("Zebra") && all.contains("Letter"), "{all}");
+        assert_eq!((st.seen(&st.notes[0]).title.as_str(), st.seen(&st.notes[1]).title.as_str()), ("Chat", "Letter"));
+        // What Smooth itself says is never hidden.
+        let own = Note { aumid: String::new(), ..note(3, "Smooth", "Time is up", "") };
+        st.cfg.alerts.shows = Shows::Sender;
+        assert_eq!(st.seen(&own).title, "Time is up");
+    }
+    #[test]
+    fn a_card_opens_what_it_belongs_to_and_can_be_dismissed() {
+        let (_queue, gfx) = painter();
+        let st = with(vec![note(7, "Chat", "Ola", "Hello")]);
+        let (_, spots, _) = painted(&gfx, &st, &What::Arrival);
+        assert_eq!(spots.iter().map(|s| format!("{}: {}", s.label, does(&s.act))).collect::<Vec<_>>(), ["Chat: Ola. Hello: open 7", "Dismiss: dismiss 7"]);
+        assert_eq!(does(&spots[0].alt), r#"Menu(Sender("Chat.id", false))"#);
+        // Long words make it higher, but not without end.
+        let high = |body: &str| card_size(&with(vec![note(7, "Chat", "Ola", body)]), &gfx.shared, HERE).1;
+        assert!(high("") < high("Hello") && high("Hello") < high(&"Hello ".repeat(20)) && high(&"Hello ".repeat(100)) == high(&"Hello ".repeat(1000)));
+        assert!(high(&"Hello ".repeat(1000)) < 140.0);
+    }
+    #[test]
+    fn the_list_has_all_of_them_by_app() {
+        let (_queue, gfx) = painter();
+        let st = with(vec![note(1, "Chat", "Ola", "Hello"), note(2, "Mail", "Shop", "It is on its way"), note(3, "Chat", "Olek", "Hello")]);
+        let (_, spots, _) = painted(&gfx, &st, &LIST);
+        let acts: Vec<_> = spots.iter().map(|s| does(&s.act)).collect();
+        assert_eq!(acts, ["clear", "dismiss [3, 1]", "open 3", "dismiss 3", "open 1", "dismiss 1", "open 2", "dismiss 2"]);
+        assert!(spots.iter().all(|s| !s.label.is_empty()), "all of it can be heard");
+        // Many of them scroll.
+        let many = with((1..60).map(|i| note(i, "Chat", "Ola", "Hello")).collect());
+        assert!(size(&many, &gfx.shared, HERE).1 <= 620.0 && height(&many, &gfx.shared) > 1000.0);
+        // Without any there is nothing to press, and without access only the way to it.
+        let mut none = with(vec![]);
+        assert!(painted(&gfx, &none, &LIST).1.is_empty());
+        none.notes_denied = true;
+        assert_eq!(painted(&gfx, &none, &LIST).1.iter().map(|s| does(&s.act)).collect::<Vec<_>>(), [ACCESS]);
+    }
+    #[test]
+    fn without_notifications_the_island_is_not_there() {
+        let mut st = with(vec![note(1, "Chat", "Ola", "Hello")]);
+        let there = |st: &State| st.islands_on(1).any(|i| i == Island::Notifications);
+        assert!(there(&st));
+        st.notes.clear();
+        st.file_notices(&[], Instant::now());
+        assert!(!there(&st) && st.arrived(1).is_none() && st.notices.next().is_none());
+        // The same for one that lies by itself.
+        st.cfg.bar.places.insert(Island::Notifications, smooth_core::place::Place::TOP);
+        let apart = |st: &State| st.apart_on(1).any(|i| i == Island::Notifications);
+        assert!(!apart(&st));
+        st.notes_denied = true;
+        assert!(apart(&st), "it says how to allow it");
     }
 }

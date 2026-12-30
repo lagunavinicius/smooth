@@ -2705,7 +2705,7 @@ impl App {
                     || s.card(&self.st).is_some()
                     || s.arrives(&self.st, self.shown.panel.as_ref()) == Some(Arrives::Beside)
                     || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(id, full),
+                news: pointed || shot || news(&self.st, id, full),
             });
             let bar = self.st.bar_on(id);
             let called = self.called.filter(|c| c.0 == id).map(|c| c.1);
@@ -2718,7 +2718,7 @@ impl App {
                     // One that is being moved stays whole.
                     pointed: all || called.is_some_and(|c| s.together(c, i)) || self.shown.held.is_some_and(|h| (h.monitor, h.island) == (id, i)),
                     open: used.contains(&i) || open == Some(i) && i != Island::Music,
-                    news: self.telling(id, i, full),
+                    news: telling(&self.st, &self.told, id, i, full),
                     out: s.stand(i) == Stand::Out,
                     // Who stands by itself is a row of its own.
                     near: called.is_some_and(|c| c == i || !bar.is_apart(c) && !bar.is_apart(i)) && bar.hides(i),
@@ -2746,33 +2746,6 @@ impl App {
             self.told.retain(|t| t.0 != i);
             self.told.push((i, window, Instant::now() + time));
         }
-    }
-    /// Does an island have something to tell on this screen?
-    fn telling(&self, id: isize, i: Island, full: bool) -> bool {
-        match i {
-            Island::Pill => return self.news(id, full),
-            // However it rests, a notification brings it out. What must not be told is not shown there to begin with.
-            Island::Notifications => return self.st.arrived(id).is_some() && (!full || self.st.cfg.alerts.over_full),
-            _ => {}
-        }
-        let here = |w: isize| w == 0 || self.st.attention.contains(&w) && self.st.tasks_on(id).iter().any(|t| t.windows.contains(&w));
-        let now = Instant::now();
-        !full && self.told.iter().any(|t| t.0 == i && t.2 > now && here(t.1))
-    }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
-    /// unless notifications are wanted there too.
-    fn news(&self, monitor: isize, full: bool) -> bool {
-        let (st, now) = (&self.st, Instant::now());
-        let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
-        // A code is offered for longer than anyone wants the pill in the way.
-        let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
-        let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
-        let typing = st.keyboard_until.is_some_and(|t| t > now);
-        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
-        let toast = st.cfg.alerts.card == Corner::Off && st.toast_on(monitor).is_some();
-        let told = st.tells(monitor) && code || toast || st.prompt.is_some();
-        level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
     /// Where the pointer is on the desktop, or where a finger was a moment ago. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -3255,11 +3228,7 @@ impl App {
     /// Programs have something to say, the first of them first. On each screen the island for it does, or else the pill.
     fn tell_programs(&mut self, fresh: Vec<notify::Note>) {
         let now = Instant::now();
-        // What joins others is where they are.
-        let at = if self.st.notices.shown().is_some() { self.st.notices_on } else { self.teller() };
-        let on = |s: &Overlay| at.is_none_or(|m| m == s.m.id);
-        let island = self.screens.iter().any(|s| on(s) && self.st.told_by_island(s.m.id));
-        let pill = self.screens.iter().any(|s| on(s) && !self.st.told_by_island(s.m.id));
+        let (at, island, pill) = self.st.who_tells(&self.on_screens(), self.teller());
         if island && !fresh.is_empty() {
             self.st.notices_on = at;
             let hush = self.hushes() || self.shared();
@@ -3267,9 +3236,12 @@ impl App {
         }
         let new: Vec<u32> = if island { fresh.iter().map(|n| n.id).collect() } else { vec![] };
         self.st.file_notices(&new, now);
-        if let Some(n) = fresh.into_iter().next_back().filter(|_| pill || !island) {
+        if let Some(n) = fresh.into_iter().next_back().filter(|_| pill) {
             self.pill_says(n, at);
         }
+    }
+    fn on_screens(&self) -> Vec<isize> {
+        self.screens.iter().map(|s| s.m.id).collect()
     }
     /// Is nothing to come out by itself now? What comes is only counted then.
     fn hushes(&self) -> bool {
@@ -3358,12 +3330,7 @@ impl App {
         }
     }
     fn pill_says(&mut self, n: notify::Note, at: Option<isize>) {
-        // Where the pill keeps quiet the island is not either; but who has that on another screen has no banner of Windows left.
-        let island = n.id != 0 && self.screens.iter().any(|s| self.st.told_by_island(s.m.id));
-        if (self.st.cfg.alerts.in_pill || island) && !self.quiet() {
-            let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
-            self.st.told_on = at;
+        if !self.quiet() && self.st.pill_says(n, at, &self.on_screens()) {
             self.dirty |= topic::NOTES;
         }
     }
@@ -4158,6 +4125,34 @@ fn started(wins: &[wins::Win], known: &[isize], waiting_prompt: impl Fn(isize) -
     wins.iter().find(|w| !known.contains(&w.hwnd) && (!w.minimized || waiting_prompt(w.hwnd))).map(|w| w.hwnd)
 }
 
+/// Does an island have something to tell on this screen?
+fn telling(st: &State, told: &[(Island, isize, Instant)], id: isize, i: Island, full: bool) -> bool {
+    match i {
+        Island::Pill => return news(st, id, full),
+        // However it rests, a notification brings it out. What must not be told is not shown there to begin with.
+        Island::Notifications => return st.arrived(id).is_some() && (!full || st.cfg.alerts.over_full),
+        _ => {}
+    }
+    let here = |w: isize| w == 0 || st.attention.contains(&w) && st.tasks_on(id).iter().any(|t| t.windows.contains(&w));
+    let now = Instant::now();
+    !full && told.iter().any(|t| t.0 == i && t.2 > now && here(t.1))
+}
+/// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
+/// unless notifications are wanted there too.
+fn news(st: &State, monitor: isize, full: bool) -> bool {
+    let now = Instant::now();
+    let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
+    // A code is offered for longer than anyone wants the pill in the way.
+    let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
+    let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
+    let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
+    let typing = st.keyboard_until.is_some_and(|t| t > now);
+    let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+    let toast = st.cfg.alerts.card == Corner::Off && st.toast_on(monitor).is_some();
+    let told = st.tells(monitor) && code || toast || st.prompt.is_some();
+    level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
+}
+
 /// Does a game have this screen? One that is not seen on any may have them all.
 fn taken(covered: &[isize], screen: isize) -> bool {
     covered.is_empty() || covered.contains(&screen)
@@ -4283,6 +4278,65 @@ mod tests {
         }
         c.bar.rest.insert(Island::Music, Rest::Full);
         assert_eq!(tells(&c, Island::Music, false), None);
+    }
+    /// Every way to rest, at every edge, in the row and by itself, with and without a window on it, whatever the bar does.
+    #[test]
+    fn a_notification_brings_its_island_out_however_it_rests_and_then_it_rests_as_before() {
+        use smooth_core::config::{Edge, Finish};
+        use smooth_core::place::{Anchor, Place};
+        use smooth_core::stand::{Rest, Stand};
+        let i = Island::Notifications;
+        let anchors = [None, Some(Anchor::Top), Some(Anchor::Right), Some(Anchor::Bottom), Some(Anchor::Left), Some(Anchor::TopRight), Some(Anchor::Middle)];
+        let ways = [None, Some(Rest::Full), Some(Rest::Summary), Some(Rest::Detail)];
+        let mut seen = std::collections::HashSet::new();
+        for (edge, anchor, rest, turns) in
+            Edge::ALL.iter().flat_map(|e| anchors.into_iter().flat_map(move |a| ways.into_iter().flat_map(move |r| [true, false].map(move |t| (*e, a, r, t)))))
+        {
+            for (covered, side, finish) in
+                [false, true].into_iter().flat_map(|c| [Side::Here, Side::Pill, Side::Panel, Side::Gone].into_iter().flat_map(move |s| [Finish::default(), Finish::Capsule].map(move |f| (c, s, f))))
+            {
+                let mut st = views::notices::tests::with(vec![views::notices::tests::note(1, "Chat", "Ola", "Hello")]);
+                (st.cfg.bar.edge, st.cfg.bar.finish) = (edge, finish);
+                rest.map(|r| st.cfg.bar.rest.insert(i, r));
+                if let Some(anchor) = anchor {
+                    st.cfg.bar.places.insert(i, Place { anchor, x: 0.0, y: 0.0 });
+                    st.cfg.bar.set_turns(i, turns);
+                }
+                let stands = |st: &State, full| {
+                    let news = telling(st, &[], 1, i, full);
+                    stand(&st.cfg.bar, i, side, Known { covered, news, full, ..Default::default() })
+                };
+                let case = format!("{edge:?} {anchor:?} {rest:?} {turns} {covered} {side:?} {finish:?}");
+                assert_eq!(stands(&st, false), Stand::Out, "{case}");
+                // Over a video only if that is wanted. The bar is never there by itself then.
+                if side != Side::Here {
+                    assert_eq!(stands(&st, true), Stand::Away, "{case}");
+                }
+                st.cfg.alerts.over_full = true;
+                assert_eq!(stands(&st, true), Stand::Out, "{case}");
+                // On a screen that is not to tell it stays as it is.
+                st.notices_on = Some(2);
+                let before = stands(&st, false);
+                st.notices_on = None;
+                while let Some(t) = st.notices.next() {
+                    st.notices.tick(t);
+                }
+                let calm = stand(&st.cfg.bar, i, side, Known { covered, ..Default::default() });
+                assert_eq!((stands(&st, false), before), (calm, calm), "{case}");
+                seen.insert(format!("{calm:?}"));
+            }
+        }
+        assert_eq!(seen.len(), 5, "all the ways to stand were there: {seen:?}");
+    }
+    #[test]
+    fn what_the_island_tells_does_not_call_the_pill() {
+        let mut st = views::notices::tests::with(vec![views::notices::tests::note(1, "Chat", "Ola", "Hello")]);
+        assert!(telling(&st, &[], 1, Island::Notifications, false) && !telling(&st, &[], 1, Island::Pill, false));
+        // Without the island the pill comes out, as it always has.
+        st.cfg.bar.show(Island::Notifications, false);
+        let n = st.notes[0].clone();
+        assert!(st.pill_says(n, None, &[1]));
+        assert!(!telling(&st, &[], 1, Island::Notifications, false) && telling(&st, &[], 1, Island::Pill, false));
     }
     #[test]
     fn power_source_changed_tracks_ac_saver_and_presence() {
