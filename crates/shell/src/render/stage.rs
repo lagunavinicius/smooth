@@ -18,7 +18,7 @@ use smooth_platform::image::{self, Pixels};
 use std::rc::Rc;
 use windows::core::Result;
 
-/// An arrangement with some of everything, unless there is one in the settings already.
+/// An arrangement with some of everything.
 pub fn arrange(st: &mut State, name: &str) {
     use Island::*;
     let bar = &mut st.cfg.bar;
@@ -28,6 +28,7 @@ pub fn arrange(st: &mut State, name: &str) {
     }
     let at = |anchor, x, y| Place { anchor, x, y };
     bar.places = [(Github, at(Anchor::TopLeft, 0.0, 0.0)), (Cpu, at(Anchor::TopRight, 0.0, 0.0)), (Memory, at(Anchor::TopRight, 0.0, 47.0))].into();
+    bar.set_turns(Memory, false);
     bar.rest = [(Github, Rest::Summary), (Cpu, Rest::Detail)].into();
     if name == "edit-many" {
         (bar.right, bar.music_top) = (vec![Status], false);
@@ -113,7 +114,7 @@ fn lift(gfx: &Rc<Gfx>, st: &mut State, ctx: &mut Ctx, away: bool) -> Option<Lift
     let ground = Ground::new(st, sh, *ctx, i);
     let at = from.center_point();
     let mut drag: Drag<Slot> = Drag::press(before.at(i)?, from, at, st.cfg.bar.edge_of(i));
-    let to = if away { (ctx.w / 2.0 + 60.0, ctx.h * 0.25 + 30.0) } else { (ctx.w - 26.0, ctx.h / 2.0 + 4.0) };
+    let to = if away { (ctx.w / 2.0 + 60.0, ctx.h * 0.25 + 30.0) } else { (ctx.w - 26.0, layout::free(st, *ctx).cy() + 4.0) };
     let h = drag.moved(to, ground.sizes, &ground.around(), |_| Slot::In { row: 1, after: None })?;
     st.cfg.bar.set_arrangement(before.with(i, h.at));
     st.arranging.as_mut()?.taken = Some(Taken { i, home: Some(from), over: away });

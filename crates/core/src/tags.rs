@@ -74,8 +74,8 @@ fn choices((w, h): (f32, f32), r: Rect, long: f32) -> Vec<(Tag, f32)> {
 }
 
 /// A name for each island, `long` units each. `held`: the one on the pointer. The others do not care about it, or their names
-/// would flee wherever it goes. `panel`: what lies in front of them.
-pub fn place(screen: (f32, f32), islands: &[(Rect, f32)], held: Option<usize>, panel: Option<Rect>) -> Vec<Tag> {
+/// would flee wherever it goes. `home`: where it was taken from, which stays free. `panel`: what lies in front of them.
+pub fn place(screen: (f32, f32), islands: &[(Rect, f32)], held: Option<usize>, home: Option<Rect>, panel: Option<Rect>) -> Vec<Tag> {
     let mut out: Vec<Option<Tag>> = vec![None; islands.len()];
     let mut order: Vec<usize> = (0..islands.len()).filter(|n| Some(*n) != held).collect();
     // From left to right and from the top down, so that a small change of one moves few of the others.
@@ -86,7 +86,7 @@ pub fn place(screen: (f32, f32), islands: &[(Rect, f32)], held: Option<usize>, p
         let others = || islands.iter().enumerate().filter(|(i, _)| held != Some(*i) || held == Some(n)).map(|(i, o)| (i, o.0));
         let placed: Vec<Tag> = out.iter().flatten().copied().collect();
         let inside = |t: Rect| t.x >= MARGIN - 0.5 && t.right() <= screen.0 - MARGIN + 0.5 && t.y >= MARGIN - 0.5 && t.bottom() <= screen.1 - MARGIN + 0.5;
-        let free = |t: Rect| inside(t) && !others().any(|(_, o)| close(t, o, OFF, OFF)) && !placed.iter().any(|p| close(t, p.rect, BESIDE, ABOVE));
+        let free = |t: Rect| inside(t) && !others().map(|o| o.1).chain(home).any(|o| close(t, o, OFF, OFF)) && !placed.iter().any(|p| close(t, p.rect, BESIDE, ABOVE));
         let hidden = |t: Rect| panel.is_some_and(|p| close(t, p, OFF, OFF)) as u8 as f32 * 400.0;
         let crossed = |t: &Tag| {
             let on = |l: Rect, r: Rect| l.w > 0.0 && l.h > 0.0 && close(l, r, 0.0, 0.0);
@@ -167,7 +167,7 @@ mod tests {
         all.into_iter().enumerate().map(|(n, r)| (r, 70.0 + (n * 37 % 110) as f32)).collect()
     }
     fn check(screen: (f32, f32), all: &[(Rect, f32)], panel: Option<Rect>, what: &str) -> Vec<Tag> {
-        let tags = place(screen, all, None, panel);
+        let tags = place(screen, all, None, None, panel);
         assert_eq!(tags.len(), all.len());
         for (n, t) in tags.iter().enumerate() {
             let r = t.rect;
@@ -224,7 +224,7 @@ mod tests {
     }
     #[test]
     fn a_name_is_on_the_side_of_the_middle() {
-        let at = |r: Rect| place(FULL, &[(r, 90.0)], None, None)[0];
+        let at = |r: Rect| place(FULL, &[(r, 90.0)], None, None, None)[0];
         let (low, high) = (at(rect(900.0, 1034.0, 120.0, 38.0)), at(rect(900.0, 8.0, 120.0, 38.0)));
         assert_eq!((low.rect.bottom(), high.rect.y), (1034.0 - NEAR, 46.0 + NEAR));
         assert_eq!((low.rect.cx(), high.rect.cx()), (960.0, 960.0));
@@ -238,22 +238,22 @@ mod tests {
     #[test]
     fn those_that_stand_one_above_the_other_have_theirs_beside_them() {
         let two = [(rect(1772.0, 8.0, 140.0, 38.0), 80.0), (rect(1772.0, 54.0, 140.0, 38.0), 80.0)];
-        let tags = place(FULL, &two, None, None);
+        let tags = place(FULL, &two, None, None, None);
         assert_eq!((tags[0].rect.right(), tags[0].rect.cy()), (1772.0 - NEAR, 27.0));
     }
     #[test]
     fn the_panel_hides_no_name_if_there_is_another_place() {
         let panel = rect(680.0, 300.0, 560.0, 500.0);
         let r = rect(900.0, 250.0, 120.0, 38.0);
-        assert!(close(place(FULL, &[(r, 90.0)], None, None)[0].rect, panel, 0.0, 0.0));
-        assert!(!close(place(FULL, &[(r, 90.0)], None, Some(panel))[0].rect, panel, 0.0, 0.0));
+        assert!(close(place(FULL, &[(r, 90.0)], None, None, None)[0].rect, panel, 0.0, 0.0));
+        assert!(!close(place(FULL, &[(r, 90.0)], None, None, Some(panel))[0].rect, panel, 0.0, 0.0));
     }
     #[test]
     fn the_others_do_not_flee_from_the_one_on_the_pointer() {
         let mut all = named(row(500.0, 1034.0, &[120.0, 60.0, 60.0, 200.0]));
-        let still = place(FULL, &all, None, None);
+        let still = place(FULL, &all, None, None, None);
         all.push((rect(560.0, 980.0, 140.0, 38.0), 90.0));
-        let now = place(FULL, &all, Some(4), None);
+        let now = place(FULL, &all, Some(4), Some(all[4].0), None);
         assert_eq!(now[..4], still[..]);
         assert!(all.iter().all(|o| !close(now[4].rect, o.0, 0.0, 0.0)) && now[..4].iter().all(|o| !close(now[4].rect, o.rect, 0.0, 0.0)));
     }

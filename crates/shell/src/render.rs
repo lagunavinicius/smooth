@@ -57,6 +57,11 @@ pub fn run(args: &[String]) -> Result<()> {
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        let name = args.first().map_or("bar", |s| s.as_str());
+        let whole = name == "edit" || name.starts_with("edit-");
+        if whole {
+            stage::arrange(&mut st, name);
+        }
         if has("top") {
             st.cfg.bar.edge = Edge::Top;
         }
@@ -92,7 +97,6 @@ pub fn run(args: &[String]) -> Result<()> {
             st.keyboard = Default::default();
         }
         gfx.shared.set_family(&st.cfg.look.font);
-        let name = args.first().map_or("bar", |s| s.as_str());
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
         }
@@ -114,10 +118,6 @@ pub fn run(args: &[String]) -> Result<()> {
                 st
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
-        }
-        let whole = name == "edit" || name.starts_with("edit-");
-        if whole && !has("top") && !args.iter().any(|a| a.starts_with("set=bar.")) {
-            stage::arrange(&mut st, name);
         }
         let Some(list) = pick(&mut st, if whole { "bar" } else { name }) else {
             eprintln!("unknown view: {name}");

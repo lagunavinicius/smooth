@@ -59,7 +59,7 @@ fn taken(st: &State) -> Option<Taken> {
 /// The screen behind them: darker, with lines to find the middle by and the places of the rows.
 pub fn ground(p: &Painter, st: &State, ctx: Ctx) {
     p.fill(rect(0.0, 0.0, ctx.w, ctx.h), 0.0, Color::BLACK.alpha(DIM));
-    grid(p, ctx.w, ctx.h);
+    grid(p, st, ctx);
     let c = &st.black;
     let plain = st.black.edge;
     let there = |r: Rect| -> bool {
@@ -90,17 +90,14 @@ pub fn ground_key(st: &State, sh: &Shared, ctx: Ctx) -> String {
     let pieces = arranging(st).map_or(vec![], |a| a.pieces.borrow().iter().map(|p| p.r).chain(names(st, sh, ctx).iter().map(|t| t.rect)).filter(|r| on(*r)).collect());
     format!("{pieces:?} {:?} {:?} {:?} {:?} {}", taken(st).and_then(|t| t.home), st.cfg.bar.edge, st.cfg.bar.distance, (ctx.w, ctx.h, st.black.edge.is_some()), smooth_core::i18n::language_code())
 }
-/// Lines from the middle outwards, so that the middle is one of them on every screen.
-fn grid(p: &Painter, w: f32, h: f32) {
+/// Lines from the middle outwards, so that the middle is one of them on every screen: the one that islands snap to.
+fn grid(p: &Painter, st: &State, ctx: Ctx) {
     const STEP: f32 = 60.0;
     let shade = |n: i32| Color::WHITE.alpha(if n == 0 { 0.16 } else { 0.055 });
-    let reach = |len: f32| (len / 2.0 / STEP) as i32;
-    for n in -reach(w)..=reach(w) {
-        p.fill(rect((w / 2.0 + n as f32 * STEP).floor(), 0.0, 1.0, h), 0.0, shade(n));
-    }
-    for n in -reach(h)..=reach(h) {
-        p.fill(rect(0.0, (h / 2.0 + n as f32 * STEP).floor(), w, 1.0), 0.0, shade(n));
-    }
+    let (x, y) = layout::free(st, ctx).center_point();
+    let all = |at: f32, len: f32| (-(at / STEP) as i32..=((len - at) / STEP) as i32).map(move |n| (n, (at + n as f32 * STEP).floor()));
+    all(x, ctx.w).for_each(|(n, x)| p.fill(rect(x, 0.0, 1.0, ctx.h), 0.0, shade(n)));
+    all(y, ctx.h).for_each(|(n, y)| p.fill(rect(0.0, y, ctx.w, 1.0), 0.0, shade(n)));
 }
 /// Where the name of a row begins, or ends.
 enum Side {
@@ -169,7 +166,7 @@ fn names(st: &State, sh: &Shared, ctx: Ctx) -> Vec<tags::Tag> {
     let pieces = a.pieces.borrow();
     let all: Vec<_> = pieces.iter().map(|p| (p.r, tag(st, p.i).long(sh))).collect();
     let held = a.taken.and_then(|t| pieces.iter().position(|p| p.i == t.i));
-    tags::place((ctx.w, ctx.h), &all, held, Some(place(st, sh, ctx)))
+    tags::place((ctx.w, ctx.h), &all, held, a.taken.and_then(|t| t.home), Some(place(st, sh, ctx)))
 }
 pub fn stage(ui: &mut Ui) {
     let st = ui.st;
@@ -201,9 +198,9 @@ pub fn stage(ui: &mut Ui) {
         let s = ui.spot(t.rect, &name, t.rect.h / 2.0, open.clone());
         (s.alt, s.role) = (open.clone(), Role::Part);
         if eye {
-            let label = format!("{}, {name}", tr("Hide"));
+            let label = format!("{}, {name}", tr("Put it away"));
             let s = ui.spot(rect(t.rect.x, t.rect.y, 34.0, t.rect.h), &label, t.rect.h / 2.0, Act::Arrange(Arrange::Show(i, false)));
-            (s.alt, s.tip) = (open, Some(tr("Put away").into()));
+            (s.alt, s.tip) = (open, Some(tr("Put it away").into()));
         }
     }
 }
@@ -214,7 +211,7 @@ const W: f32 = 560.0;
 const PAD: f32 = 26.0;
 const CARD: f32 = 50.0;
 /// From above the list to the panel's upper edge, without the words below the title, and from the list down.
-const ABOVE: f32 = PAD + 36.0 + 8.0 + 26.0 + 42.0 + 20.0 + 26.0;
+const ABOVE: f32 = PAD + 36.0 + 16.0 + 26.0 + 42.0 + 20.0 + 26.0;
 const BELOW: f32 = 14.0 + FOOT + PAD;
 /// The lock and the buttons, or a question instead of them.
 const FOOT: f32 = 62.0 + 20.0 + 40.0;
@@ -282,18 +279,17 @@ pub fn draw(ui: &mut Ui) {
         let r = head.cut_right(34.0).center(34.0, 34.0);
         if on {
             ui.plate(r, 17.0, c.track);
+            ui.icon_button(r, glyph, label, act(does));
+        } else {
+            ui.p.icon(glyph, r, 15.0, c.faint);
+            let s = ui.spot(r, label, 17.0, Act::None);
+            (s.idle, s.glow) = (true, None);
         }
-        let s = ui.icon_button(r, glyph, label, if on { act(does) } else { Act::None });
-        s.idle = !on;
-        if !on {
-            s.glow = None;
-        }
-        ui.p.icon(glyph, r, 15.0, if on { c.text } else { c.faint });
         head.cut_right(6.0);
     }
     ui.text(tr("Arrange the islands"), head, 21.0, 600, c.text);
     let (words, all, list) = heights(st, ui.p.shared(), ui.ctx, whole.w);
-    ui.para(about(), a_.cut_top(words + 8.0).inset(0.0, 1.0), 13.0, c.dim);
+    ui.para(about(), a_.cut_top(words + 16.0).inset(0.0, 1.0), 13.0, c.dim);
 
     ui.text(tr("Ready-made modes"), a_.cut_top(26.0), 12.5, 600, c.dim);
     let now = st.cfg.bar.arrangement().mode();
@@ -353,8 +349,10 @@ fn question(ui: &mut Ui, r: Rect, q: Question) {
     };
     ui.card(rect(r.x, r.y, r.w, r.h - 50.0));
     let q_ = rect(r.x, r.y, r.w, r.h - 50.0).inset(16.0, 0.0);
-    ui.text(title, rect(q_.x, q_.y + 8.0, q_.w, 20.0), 13.5, 600, c.text);
-    ui.para(more, rect(q_.x, q_.y + 30.0, q_.w, 36.0), 12.0, c.dim);
+    let words = ui.p.shared().measure(more, 12.0, 400, Some(q_.w)).1.min(36.0);
+    let mut q_ = rect(q_.x, q_.cy() - (22.0 + words) / 2.0, q_.w, 24.0 + words);
+    ui.text(title, q_.cut_top(22.0), 13.5, 600, c.text);
+    ui.para(more, q_, 12.0, c.dim);
     let row = rect(r.x, r.bottom() - 40.0, r.w, 40.0);
     match q {
         Question::Restore => buttons(ui, row, &[(tr("Cancel"), Kind::Normal, act(Arrange::No)), (tr("Restore"), Kind::Primary, act(Arrange::Restore))]),
