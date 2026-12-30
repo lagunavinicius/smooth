@@ -43,6 +43,15 @@ pub fn delete(file: &Path) -> Result<(), Trouble> {
     let _disk = DISK.lock().unwrap();
     erase(file)
 }
+/// Delete the tokens if they are those of another app. What cannot be read stays: it may be this one's.
+pub fn delete_others(file: &Path, client: &ClientId) -> Result<(), Trouble> {
+    let _disk = DISK.lock().unwrap();
+    if read(file).and_then(|b| unseal(&b)).is_some_and(|b| Tokens::of_another(&b, client)) {
+        erase(file)
+    } else {
+        Ok(())
+    }
+}
 fn erase(file: &Path) -> Result<(), Trouble> {
     let gone = |p: &Path| patiently(|| std::fs::remove_file(p).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }));
     // Somebody may have it open. Then it stays, but with nothing in it.
@@ -943,6 +952,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let start = Instant::now();
         assert!(!account(&dir, |_, _, _, _| unreachable!()).signed_in() && start.elapsed() < Duration::from_millis(50));
+    }
+    #[test]
+    fn only_the_tokens_of_another_app_go() {
+        let _alone = alone();
+        let dir = folder("others");
+        let a = signed_in(&dir, 3600, |_, _, _, _| unreachable!());
+        let other = ClientId::parse(&"f".repeat(32)).unwrap();
+        assert_eq!((delete_others(&a.file, &a.client), a.file.exists()), (Ok(()), true));
+        // Nobody can say whose they are.
+        let held = hold(&a.file, 0);
+        assert_eq!(delete_others(&a.file, &other), Ok(()));
+        drop(held);
+        assert!(a.file.exists());
+        assert_eq!((delete_others(&a.file, &other), a.file.exists()), (Ok(()), false));
+        assert_eq!(delete_others(&a.file, &other), Ok(()));
+        std::fs::write(&a.file, "no tokens").unwrap();
+        assert_eq!((delete_others(&a.file, &other), a.file.exists()), (Ok(()), true));
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn a_file_that_cannot_be_deleted() {

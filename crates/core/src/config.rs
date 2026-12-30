@@ -1792,12 +1792,22 @@ impl Config {
         c
     }
     pub fn load(path: &Path) -> Config {
-        let Some(t) = crate::store::read(path) else { return Config::default() };
+        Config::load_told(path).0
+    }
+    /// The settings, and whether they say who may sign in to Spotify. If not, there is no Client ID only because there is no such file,
+    /// nobody can read it, or it is not whole, and that must not cost an account.
+    pub fn load_told(path: &Path) -> (Config, bool) {
+        let Some(t) = crate::store::read(path) else { return (Config::default(), false) };
         if t.parse::<toml::Table>().is_err() {
             // A slip made by hand would otherwise be lost for good with the next change.
             let _ = std::fs::copy(path, path.with_extension("broken.toml"));
         }
-        Config::parse(&t)
+        let told = |file: toml::Table| match file.get("feeds") {
+            Some(f) => f.as_table().is_some_and(|f| f.get("spotify").is_none_or(|s| s.is_str())),
+            None => !t.trim().is_empty(),
+        };
+        let told = t.parse().is_ok_and(told);
+        (Config::parse(&t), told)
     }
     /// What the settings file says.
     pub fn text(&self) -> std::io::Result<String> {
@@ -2681,6 +2691,16 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn a_file_that_says_nothing_is_not_one_without_an_account() {
+        let p = std::env::temp_dir().join(format!("smooth-told-{}.toml", std::process::id()));
+        assert!(!Config::load_told(&p).1);
+        for (text, told) in [("", false), ("[feeds\nspotify = ''", false), ("feeds = 3", false), ("[feeds]\nspotify = 3", false), ("[feeds]\nspotify = ''", true), ("[look]\ntint = 0.5", true)] {
+            std::fs::write(&p, text).unwrap();
+            assert_eq!(Config::load_told(&p).1, told, "{text}");
+        }
+        let _ = (std::fs::remove_file(p.with_extension("broken.toml")), std::fs::remove_file(p));
     }
     #[test]
     fn the_web_is_searched_with_what_was_chosen() {

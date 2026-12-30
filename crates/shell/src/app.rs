@@ -469,7 +469,7 @@ impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
         let config_at = written(&file(CONFIG));
-        let cfg = Config::load(&file(CONFIG));
+        let (cfg, told) = Config::load_told(&file(CONFIG));
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -652,7 +652,7 @@ impl App {
         }
         a.look_at_keyboard();
         a.look_for_drives();
-        a.open_spotify(true);
+        a.open_spotify(told);
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -4010,7 +4010,7 @@ impl App {
         }
         // The same one, only written in another way, stays signed in.
         if was.feeds.spotify() != now.feeds.spotify() {
-            self.open_spotify(false);
+            self.open_spotify(true);
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
             self.windows();

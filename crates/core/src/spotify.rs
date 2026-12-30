@@ -298,6 +298,10 @@ impl Tokens {
     pub fn load(b: &[u8], client: &ClientId) -> Option<Tokens> {
         serde_json::from_slice(b).ok().filter(|t: &Tokens| t.client == client.0 && t.whole())
     }
+    /// Whether these are tokens, but of another app. What cannot be understood is nobody's.
+    pub fn of_another(b: &[u8], client: &ClientId) -> bool {
+        serde_json::from_slice(b).is_ok_and(|t: Tokens| t.client != client.0)
+    }
     pub fn save(&self) -> Vec<u8> {
         serde_json::to_vec(self).unwrap_or_default()
     }

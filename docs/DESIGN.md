@@ -495,11 +495,13 @@ Whoever has Premium can connect an account of their own, for a heart and a queue
 signs in and keeps the tokens (`Account`), `shell/spotify.rs` decides whom to ask and when, `views/island.rs` has the lines on the page of the island and
 `views/music.rs` the two buttons.
 
-- The user registers an app with Spotify and gives its Client ID, which is no secret and stands in `config.toml`. Without one no file is read and nothing runs.
+- The user registers an app with Spotify and gives its Client ID, which is no secret and stands in `config.toml`. Without one no token is read and nobody is asked.
   What is no Client ID counts as none, and the page says so. There is no Client Secret, and nobody asks for it.
 - `Stage` is how things stand, and the page has one line for each, so a second *Connect* cannot be there while a browser is waited for.
 - Another Client ID, or none, ends the sign-in that waits and deletes the tokens of the old one before the next account is opened. That happens on a thread, one
   after the other (`exchange`); whoever types on in the meantime makes the ones before not count.
+- The same is made up for at the start, for settings that were changed while Smooth was not running: tokens of another Client ID go, and all of them if there
+  is none. Not if the settings could not be read (`Config::load_told`) or nobody can read the tokens at the moment: neither says anything about the account.
 - Every answer carries the number of its account and the song it is about (`Id`). One about another song is kept for that song and never shown for this one.
 - Nobody is asked but while the player is open, plays from Spotify's own app and has a title and an artist: at once when it opens, 700 ms after the song has
   changed. No clock repeats it. Spotify may be behind and still name the song before; then it is asked once more, 3 seconds later. What came to nothing is

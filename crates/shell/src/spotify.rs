@@ -9,7 +9,7 @@ use crate::views::topic;
 use smooth_core::i18n::{exact, tr};
 use smooth_core::spotify::{own_app, ClientId, Queue, Trouble, Words};
 use smooth_platform::media::Track;
-use smooth_platform::spotify::{delete, file, Account};
+use smooth_platform::spotify::{delete, delete_others, file, Account};
 use smooth_platform::util::{self, thread};
 use std::path::Path;
 use std::rc::Rc;
@@ -302,19 +302,22 @@ pub fn short(t: Trouble) -> String {
 }
 
 /// Let another account, or none, take the place of the one that is open. Returns nothing if there is a newer change, which
-/// then does all of this, and otherwise the new one and whether nothing is left of the old one.
-fn exchange(open: &Mutex<Option<Arc<Account>>>, client: Option<ClientId>, file: &Path, first: bool, counts: impl Fn() -> bool) -> Option<(Option<Arc<Account>>, bool)> {
+/// then does all of this, and otherwise the new one and whether nothing is left of the old one. Tokens may also be left
+/// from an earlier run, if the settings have changed since, or if they could not be deleted then. `sure`: without a Client ID
+/// there really is none.
+fn exchange(open: &Mutex<Option<Arc<Account>>>, client: Option<ClientId>, file: &Path, sure: bool, counts: impl Fn() -> bool) -> Option<(Option<Arc<Account>>, bool)> {
     let mut open = open.lock().unwrap_or_else(PoisonError::into_inner);
     if !counts() {
         return None;
     }
-    let gone = match open.take() {
-        Some(old) => old.disconnect().is_ok(),
-        // At the start the file is what the last run has left for this one.
-        None => first || delete(file).is_ok(),
+    let gone = match (open.take(), &client) {
+        (Some(old), _) => old.disconnect(),
+        (None, Some(c)) => delete_others(file, c),
+        (None, None) if sure => delete(file),
+        (None, None) => Ok(()),
     };
     *open = client.map(|c| Arc::new(Account::open(c, file.into())));
-    Some((open.clone(), gone))
+    Some((open.clone(), gone.is_ok()))
 }
 
 fn send(link: &Link, turn: u64, n: News) {
@@ -327,8 +330,9 @@ fn ask(link: &Link, account: &Arc<Account>, turn: u64, f: impl FnOnce(&Account) 
 }
 
 impl App {
-    /// The Client ID is another one, or this is the start (`first`).
-    pub fn open_spotify(&mut self, first: bool) {
+    /// This is the start, or the Client ID is another one. `sure`: without one there really is none, and the settings were not only
+    /// unreadable.
+    pub fn open_spotify(&mut self, sure: bool) {
         let client = self.st.cfg.feeds.spotify();
         if let Some(old) = &self.st.spotify.account {
             old.cancel();
@@ -337,12 +341,12 @@ impl App {
         let turn = ACCOUNT.next();
         self.st.spotify = Spotify { stage: if client.is_some() { Stage::Opening } else { Stage::None }, there: self.st.spotify.there, ..Default::default() };
         self.dirty |= topic::SPOTIFY;
-        if first && client.is_none() {
+        if client.is_none() && !sure {
             return;
         }
         let link = self.link.clone();
         thread("spotify", move || {
-            if let Some((account, gone)) = exchange(&OPEN, client, &file(), first, || ACCOUNT.counts(turn)) {
+            if let Some((account, gone)) = exchange(&OPEN, client, &file(), sure, || ACCOUNT.counts(turn)) {
                 send(&link, turn, News::Opened(account, gone));
             }
         });
@@ -678,19 +682,20 @@ mod tests {
         let client = |n: char| ClientId::parse(&n.to_string().repeat(32));
         let write = || std::fs::write(&file, "x").unwrap();
         write();
+        assert!(exchange(&open, None, &file, false, || true).is_some_and(|r| r.1) && file.exists(), "the settings could not be read");
         let (a, gone) = exchange(&open, client('a'), &file, true, || true).unwrap();
-        assert!(a.is_some() && gone && file.exists(), "what the last run has left is for this one");
+        assert!(a.is_some() && gone && file.exists(), "nobody can say that it is of another one");
         // Somebody has typed on in the meantime.
-        assert!(exchange(&open, client('b'), &file, false, || false).is_none());
+        assert!(exchange(&open, client('b'), &file, true, || false).is_none());
         assert!(file.exists() && open.lock().unwrap().as_ref().is_some_and(|o| Arc::ptr_eq(o, a.as_ref().unwrap())));
-        let (b, gone) = exchange(&open, client('b'), &file, false, || true).unwrap();
+        let (b, gone) = exchange(&open, client('b'), &file, true, || true).unwrap();
         assert!(b.is_some_and(|b| !Arc::ptr_eq(&b, &a.unwrap())) && gone && !file.exists());
         write();
-        let (none, gone) = exchange(&open, None, &file, false, || true).unwrap();
+        let (none, gone) = exchange(&open, None, &file, true, || true).unwrap();
         assert!(none.is_none() && gone && !file.exists() && open.lock().unwrap().is_none());
-        // Emptied before the first one was open: its file goes all the same.
+        // Emptied before the first one was open, or while Smooth was not running: its file goes all the same.
         write();
-        assert!(exchange(&open, None, &file, false, || true).is_some_and(|r| r.1) && !file.exists());
+        assert!(exchange(&open, None, &file, true, || true).is_some_and(|r| r.1) && !file.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
