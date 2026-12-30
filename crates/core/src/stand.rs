@@ -30,9 +30,10 @@ pub enum Rest {
 }
 impl Rest {
     pub const ALL: &'static [Rest] = &[Rest::Full, Rest::Summary, Rest::Detail];
-    /// What is chosen for an island.
+    /// What is chosen for an island. The notifications are out of the way unless told otherwise: they come out by themselves.
     pub fn of(chosen: &BTreeMap<Island, Rest>, i: Island) -> Option<Rest> {
-        chosen.get(&i).map(|r| if *r == Rest::Summary && !has_summary(i) { Rest::Full } else { *r })
+        let first = (i == Island::Notifications).then_some(Rest::Detail);
+        chosen.get(&i).map(|r| if *r == Rest::Summary && !has_summary(i) { Rest::Full } else { *r }).or(first)
     }
 }
 /// These are nothing but buttons and icons, so there is nothing to sum up.
@@ -226,7 +227,7 @@ mod tests {
             let button = [Island::Tray, Island::Wallpaper, Island::Desktops, Island::ShowDesktop].contains(&i);
             assert_eq!(of(Rest::Summary), Some(if button { Rest::Full } else { Rest::Summary }), "{i:?}");
             assert_eq!((of(Rest::Full), of(Rest::Detail)), (Some(Rest::Full), Some(Rest::Detail)));
-            assert_eq!(Rest::of(&BTreeMap::new(), i), None);
+            assert_eq!(Rest::of(&BTreeMap::new(), i), (i == Island::Notifications).then_some(Rest::Detail));
         }
     }
 

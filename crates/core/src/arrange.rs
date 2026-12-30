@@ -2,7 +2,7 @@
 //!
 //! A free island keeps its place in a row. It is not shown there, but that is where it goes back to, and what is switched off keeps
 //! the place where it was free.
-use crate::config::Island;
+use crate::config::{in_corner, Island};
 use crate::drag::At;
 use crate::place::Place;
 use crate::stand::Rest;
@@ -109,7 +109,7 @@ impl Arrangement {
         match to {
             At::Free(p) => {
                 if !a.has(i) {
-                    a.show(i, 1);
+                    a.show(i, if i == Island::Notifications { ROWS - 1 } else { 1 });
                 }
                 a.free.insert(i, p);
             }
@@ -135,7 +135,7 @@ impl Arrangement {
             self.music = true;
         } else if !self.has(i) {
             let r = &mut self.rows[row.min(ROWS - 1)];
-            r.insert(if row == ROWS - 1 && i != Island::ShowDesktop { 0 } else { r.len() }, i);
+            r.insert(if row == ROWS - 1 { in_corner(r, i) } else { r.len() }, i);
         }
     }
     /// Put an island away. Some always stay.
