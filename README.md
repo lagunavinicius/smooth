@@ -51,6 +51,9 @@ started may have to be restarted once. If you have used Smooth before, switch it
 **Lyrics** can stand beside the player at the top of the screen, lit word by word where somebody has timed them. Click a line to
 jump there. Switch them on under *Settings → Islands → Music*.
 
+**Spotify** goes further with Premium and your own account: a heart for the song that plays, and a list of what is up next, both in that player. Spotify
+wants everybody to register an app of their own for this, which takes a few minutes; the same page of the settings says how.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 The text in a picture can be copied, and a link becomes a QR code for your phone. How many things stay, and for how long, is up to you.
@@ -235,6 +238,7 @@ program is off for good.
 | Weather, and the air if you ask for it | what you type to find your town, then its coordinates (or those of where you are, to about a kilometre, if you choose that), to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Lyrics | title, artist and length of each song that plays, to [LRCLIB](https://lrclib.net) |
+| Spotify, once you have connected an account | while the player of the music island is open and Spotify's own app plays: the questions which song that is, whether you like it and, if you want to see it, what is up next; and that you like it or no longer do, when you press the heart. To Spotify only |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any; Claude Code and Codex ask their own makers when you let Smooth start them |
 
@@ -243,8 +247,9 @@ pin one. The clipboard list, pictures included, is a folder on your computer and
 you drag out or open is an ordinary file from then on. The list can be switched off, and
 leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app, Codex and, if you
 switch it on, Orca keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
-also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Smooth never signs in anywhere,
-and never reads the keys of another program. The pictures of people in notifications come from the list of notifications Windows keeps, which
+also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in, and Smooth never reads the keys of another
+program. The only place it can sign in itself is Spotify, in your browser and if you connect it; what it is given for that is encrypted for your Windows account and
+deleted when you disconnect. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill, the island of the notifications or login codes need it.
 
 A program in the place of the taskbar sees more than most. None of this leaves your computer:

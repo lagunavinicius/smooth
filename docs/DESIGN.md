@@ -489,6 +489,30 @@ Two switches want them, both off from the start: `pill.lyrics` for music in the 
 - Words without times stand still and are scrolled with the wheel. Elsewhere on the player the wheel is the volume.
 - Lines are list items for screen readers, the sung one is selected, and Tab only stops at that. Nothing is announced: it would talk over the song.
 
+### Spotify
+
+Whoever has Premium can connect an account of their own, for a heart and a queue in the player. `core/spotify.rs` knows the service, `platform/spotify.rs`
+signs in and keeps the tokens (`Account`), `shell/spotify.rs` decides whom to ask and when, `views/island.rs` has the lines on the page of the island and
+`views/music.rs` the two buttons.
+
+- The user registers an app with Spotify and gives its Client ID, which is no secret and stands in `config.toml`. Without one no file is read and nothing runs.
+  What is no Client ID counts as none, and the page says so. There is no Client Secret, and nobody asks for it.
+- `Stage` is how things stand, and the page has one line for each, so a second *Connect* cannot be there while a browser is waited for.
+- Another Client ID, or none, ends the sign-in that waits and deletes the tokens of the old one before the next account is opened. That happens on a thread, one
+  after the other (`exchange`); whoever types on in the meantime makes the ones before not count.
+- Every answer carries the number of its account and the song it is about (`Id`). One about another song is kept for that song and never shown for this one.
+- Nobody is asked but while the player is open, plays from Spotify's own app and has a title and an artist: at once when it opens, 700 ms after the song has
+  changed. No clock repeats it. Spotify may be behind and still name the song before; then it is asked once more, 3 seconds later. What came to nothing is
+  asked again when the player is opened the next time. The last 24 answers stay in memory.
+- The heart shows at once what was pressed, and goes back with a word if it did not work. One request at a time: pressed again in the meantime, only
+  the last wish is sent.
+- Until the answer is there, and for what cannot be liked, there is no heart. Its place is empty anyway: lying between two buttons, upright on a corner
+  of the cover. So nothing moves when it comes.
+- The queue stands where the words are, with the size they would have, also with the words switched off. Where they do not fit there is no button for it. With the next song
+  it is what was up next without that song, until the new one is there. The player always opens without it.
+- Spotify ends a sign-in after 180 days. Then the page says so and offers to connect again.
+- No token, code or name of a song is in a message, a log or a panic: the types for them cannot be printed.
+
 ## The island of the notifications
 
 What programs have to say can have an island (`Island::Notifications`, `views/notices.rs`). It is an ordinary one, in a row or anywhere, and there only while
@@ -884,6 +908,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 |---|---|
 | `config.toml` | settings; read again when somebody else changes it; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data; `stash.json` is sealed |
+| `spotify.bin` | the sign-in at Spotify, sealed; there only while an account is connected |
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
 | `unfinished` | where files are that are being made from dropped ones |
@@ -903,6 +928,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
   `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `player-lyrics`, `bar-quiet`, `menu-idle`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…
+  With an account that does not exist: `music-spotify`, also as `-liked`, `-unknown`, `-queue`, `-queue-coming`, `-queue-empty` and `-queue-failed`; the page is `settings-spotify` (no Client ID),
+  also as `-bad`, `-ready`, `-waiting`, `-connected`, `-late`, `-ended` and `-stuck`, and what the pill says `pill-spotify-ended` and `pill-spotify-failed`.
   `-over` is with windows beneath, `-out` with an island called. `detail` lets one island hide, `capsule` and `music-bar` are the choices for a detail and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the
   compositor and cannot be seen in these pictures.
   `settings-<page>` is any page of the settings, `settings-islands` the list of islands. `settings-island-<name>` and `menu-island-<name>` are the page
