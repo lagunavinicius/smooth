@@ -504,8 +504,10 @@ signs in and keeps the tokens (`Account`), `shell/spotify.rs` decides whom to as
   is none. Not if the settings could not be read (`Config::load_told`) or nobody can read the tokens at the moment: neither says anything about the account.
 - Every answer carries the number of its account and the song it is about (`Id`). One about another song is kept for that song and never shown for this one.
 - Nobody is asked but while the player is open, plays from Spotify's own app and has a title and an artist: at once when it opens, 700 ms after the song has
-  changed. No clock repeats it. Spotify may be behind and still name the song before; then it is asked once more, 3 seconds later. What came to nothing is
-  asked again when the player is opened the next time. The last 24 answers stay in memory.
+  changed. No clock repeats it. Spotify may be behind and still name the song before; then it is asked once more, 3 seconds later. The last 24 answers stay in memory.
+- What came to nothing is asked again when the player is opened the next time. So is a song whose answer is older than a minute, because it may have been liked
+  on a phone, and one where the answer to a press was lost. What is known stays on the screen meanwhile, and a press counts more than the answer to any question
+  from before it.
 - The heart shows at once what was pressed, and goes back with a word if it did not work. One request at a time: pressed again in the meantime, only
   the last wish is sent.
 - Until the answer is there, and for what cannot be liked, there is no heart. Its place is empty anyway: lying between two buttons, upright on a corner

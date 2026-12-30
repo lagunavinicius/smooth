@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 const SETTLED: u64 = 700;
 /// Spotify may be a moment behind and still name the song before. Then it is asked once more.
 const BEHIND: Duration = Duration::from_secs(3);
+/// Somebody may have liked the song in Spotify itself, or on a phone. After this long it is asked again when the player opens.
+const OLD: Duration = Duration::from_secs(60);
 /// So many songs are remembered.
 const KEPT: usize = 24;
 
@@ -49,7 +51,8 @@ pub enum News {
     /// Disconnected. Is its file gone too?
     Left(bool),
     Signed(u64, Result<(), Trouble>),
-    Liked(Id, Result<bool, Trouble>),
+    /// With the number of the question.
+    Liked(Id, u64, Result<bool, Trouble>),
     Set(Id, bool, Result<(), Trouble>),
     Queue(Id, Result<Queue, Trouble>),
 }
@@ -92,17 +95,37 @@ impl PartialEq for Id {
     }
 }
 
-/// What is known about a song.
+/// Whether a song is liked, as far as anybody knows.
+#[derive(Clone, Copy)]
+struct Like {
+    /// What Spotify had `at` that time. `lost`: it was told something since, and nobody knows whether that arrived.
+    sure: bool,
+    at: Instant,
+    lost: bool,
+    /// What the user wants.
+    shown: bool,
+    /// Spotify is being told.
+    sent: bool,
+}
+/// How things stand with the question whether a song is liked.
 #[derive(Clone, Copy, PartialEq)]
-enum Like {
-    /// The answer is on its way. `again`: it has been asked before.
-    Asked { again: bool },
+enum Look {
+    Wanted,
+    /// The answer to the question with this number is on its way. `again`: it is the second one.
+    Asked {
+        n: u64,
+        again: bool,
+    },
     /// Spotify was at another song. When to ask once more.
     Behind(Instant),
-    /// `sure` is what Spotify has, `shown` what the user wants, and `sent` whether Spotify is being told.
-    Known { sure: bool, shown: bool, sent: bool },
-    /// There is no telling, or nothing to like: a file of the user's own, a podcast, an advert.
-    Unknown,
+    /// Not before the player is opened again.
+    Done,
+}
+/// `like` is `None` while there is no telling, and for what cannot be liked: a file of the user's own, a podcast, an advert.
+struct Known {
+    id: Id,
+    look: Look,
+    like: Option<Like>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
@@ -111,64 +134,88 @@ enum Step {
     Wait(Duration),
 }
 #[derive(Default)]
-struct Likes(Vec<(Id, Like)>);
+struct Likes {
+    known: Vec<Known>,
+    /// So many questions have been asked.
+    asked: u64,
+}
 impl Likes {
-    fn get(&self, id: &Id) -> Option<Like> {
-        self.0.iter().find(|k| k.0 == *id).map(|k| k.1)
+    fn get(&mut self, id: &Id) -> Option<&mut Known> {
+        self.known.iter_mut().find(|k| k.id == *id)
     }
-    fn put(&mut self, id: Id, l: Like) {
-        self.0.retain(|k| k.0 != id);
-        if self.0.len() >= KEPT {
-            self.0.remove(0);
+    fn put(&mut self, k: Known) {
+        self.known.retain(|o| o.id != k.id);
+        if self.known.len() >= KEPT {
+            self.known.remove(0);
         }
-        self.0.push((id, l));
+        self.known.push(k);
     }
-    /// The player was opened: what came to nothing may be asked again.
-    fn opened(&mut self) {
-        self.0.retain(|k| k.1 != Like::Unknown);
+    /// The player was opened. What came to nothing may be asked again, and what may have changed elsewhere in the meantime.
+    fn opened(&mut self, now: Instant) {
+        for k in self.known.iter_mut().filter(|k| k.look == Look::Done) {
+            if k.like.is_none_or(|l| l.lost || now.saturating_duration_since(l.at) >= OLD) {
+                k.look = Look::Wanted;
+            }
+        }
     }
     fn step(&self, id: &Id, now: Instant) -> Step {
-        match self.get(id) {
-            None => Step::Ask,
-            Some(Like::Behind(at)) if at <= now => Step::Ask,
-            Some(Like::Behind(at)) => Step::Wait(at - now),
-            Some(_) => Step::Nothing,
+        let Some(k) = self.known.iter().find(|k| k.id == *id) else { return Step::Ask };
+        match k.look {
+            // What Spotify is being told is newer than any answer.
+            _ if k.like.is_some_and(|l| l.sent) => Step::Nothing,
+            Look::Wanted => Step::Ask,
+            Look::Behind(at) if at > now => Step::Wait(at - now),
+            Look::Behind(_) => Step::Ask,
+            Look::Asked { .. } | Look::Done => Step::Nothing,
         }
     }
-    fn asked(&mut self, id: Id) {
-        let again = matches!(self.get(&id), Some(Like::Behind(_)));
-        self.put(id, Like::Asked { again });
+    /// Returns the number of the question.
+    fn asked(&mut self, id: Id) -> u64 {
+        self.asked += 1;
+        let was = self.get(&id).map(|k| (k.look, k.like));
+        let again = matches!(was, Some((Look::Behind(_), _)));
+        self.put(Known { id, look: Look::Asked { n: self.asked, again }, like: was.and_then(|w| w.1) });
+        self.asked
     }
-    fn answered(&mut self, id: Id, r: Result<bool, Trouble>, now: Instant) {
-        let Some(Like::Asked { again }) = self.get(&id) else { return };
-        let l = match r {
-            Ok(on) => Like::Known { sure: on, shown: on, sent: false },
-            Err(Trouble::OtherSong) if !again => Like::Behind(now + BEHIND),
-            Err(_) => Like::Unknown,
+    fn answered(&mut self, id: &Id, n: u64, r: Result<bool, Trouble>, now: Instant) {
+        // The heart may have been pressed since, or it has been asked again.
+        let Some(k) = self.get(id) else { return };
+        let again = match k.look {
+            Look::Asked { n: last, again } if last == n => again,
+            _ => return,
         };
-        self.put(id, l);
+        k.look = if matches!(r, Err(Trouble::OtherSong)) && !again { Look::Behind(now + BEHIND) } else { Look::Done };
+        if let Ok(on) = r {
+            k.like = Some(Like { sure: on, at: now, lost: false, shown: on, sent: false });
+        }
     }
     /// The heart was pressed. Returns what Spotify is to be told, unless it is still being told something.
     fn pressed(&mut self, id: &Id) -> Option<bool> {
-        let Some(Like::Known { sure, shown, sent }) = self.get(id) else { return None };
-        let (shown, tell) = (!shown, !sent && !shown != sure);
-        self.put(id.clone(), Like::Known { sure, shown, sent: sent || tell });
-        tell.then_some(shown)
+        let k = self.get(id)?;
+        let l = k.like.as_mut()?;
+        // An answer that is on its way is older than this.
+        k.look = Look::Done;
+        l.shown ^= true;
+        let tell = !l.sent && (l.lost || l.shown != l.sure);
+        l.sent |= tell;
+        tell.then_some(l.shown)
     }
     /// Spotify was told. Returns what to tell next, if somebody has pressed again in the meantime.
-    fn told(&mut self, id: &Id, on: bool, done: bool) -> Option<bool> {
-        let Some(Like::Known { sure, shown, .. }) = self.get(id) else { return None };
-        let sure = if done { on } else { sure };
-        // What did not work is taken back, and not tried again by itself.
-        let (shown, sent) = if done { (shown, shown != sure) } else { (sure, false) };
-        self.put(id.clone(), Like::Known { sure, shown, sent });
-        sent.then_some(shown)
+    fn told(&mut self, id: &Id, on: bool, r: Result<(), Trouble>, now: Instant) -> Option<bool> {
+        let l = self.get(id)?.like.as_mut()?;
+        match r {
+            Ok(()) => (l.sure, l.at, l.lost, l.sent) = (on, now, false, l.shown != on),
+            // What did not work is taken back, and not tried again by itself.
+            Err(t) => {
+                // Here only the answer may have been lost.
+                l.lost |= matches!(t, Trouble::Offline | Trouble::Theirs | Trouble::Unclear);
+                (l.shown, l.sent) = (l.sure, false);
+            }
+        }
+        l.sent.then_some(l.shown)
     }
     fn shown(&self, id: &Id) -> Option<bool> {
-        match self.get(id) {
-            Some(Like::Known { shown, .. }) => Some(shown),
-            _ => None,
-        }
+        self.known.iter().find(|k| k.id == *id)?.like.map(|l| l.shown)
     }
 }
 
@@ -250,7 +297,7 @@ impl Spotify {
     pub fn seen(&mut self, there: bool) {
         if there && !std::mem::replace(&mut self.there, there) {
             self.up.open = false;
-            self.likes.opened();
+            self.likes.opened(Instant::now());
         }
         self.there = there;
     }
@@ -274,7 +321,8 @@ impl State {
         self.spotify = Spotify { stage: Stage::In, ..Default::default() };
         let Some(id) = self.track.as_ref().and_then(Id::of) else { return };
         if let Some(on) = liked {
-            self.spotify.likes.put(id.clone(), Like::Known { sure: on, shown: on, sent: false });
+            let like = Like { sure: on, at: Instant::now(), lost: false, shown: on, sent: false };
+            self.spotify.likes.put(Known { id: id.clone(), look: Look::Done, like: Some(like) });
         }
         (self.spotify.up.open, self.spotify.up.list) = (queue.is_some(), queue.map(|q| (id, q)));
     }
@@ -446,10 +494,10 @@ impl App {
             Step::Nothing => {}
             Step::Wait(d) => self.at(Tick::Spotify, now + d),
             Step::Ask => {
-                self.st.spotify.likes.asked(id.clone());
+                let n = self.st.spotify.likes.asked(id.clone());
                 ask(&self.link, &account, turn, move |a| {
                     let r = a.liked(&id.title, &id.artist).map(|(_, on)| on);
-                    News::Liked(id, r)
+                    News::Liked(id, n, r)
                 });
             }
         }
@@ -493,17 +541,17 @@ impl App {
                     }
                 }
             }
-            News::Liked(id, r) => {
+            News::Liked(id, n, r) => {
                 trouble = r.err();
                 let (now, here) = (Instant::now(), s.song.as_ref() == Some(&id));
-                s.likes.answered(id.clone(), r, now);
+                s.likes.answered(&id, n, r, now);
                 if let (true, Step::Wait(d)) = (here, s.likes.step(&id, now)) {
                     self.at(Tick::Spotify, now + d);
                 }
             }
             News::Set(id, on, r) => {
                 trouble = r.err();
-                match s.likes.told(&id, on, r.is_ok()) {
+                match s.likes.told(&id, on, r, Instant::now()) {
                     Some(next) => self.tell_spotify(id, next),
                     // An end is told below.
                     None => {
@@ -560,67 +608,132 @@ mod tests {
         }
     }
 
+    /// Ask about the song, and get this answer.
+    fn told_that(l: &mut Likes, id: &Id, r: Result<bool, Trouble>, now: Instant) {
+        let n = l.asked(id.clone());
+        l.answered(id, n, r, now);
+    }
+
     #[test]
     fn a_song_is_asked_about_once() {
         let (mut l, now) = (Likes::default(), Instant::now());
-        assert_eq!(l.step(&id("A"), now), Step::Ask);
-        l.asked(id("A"));
-        assert_eq!((l.step(&id("A"), now), l.shown(&id("A"))), (Step::Nothing, None));
+        let (a, b) = (id("A"), id("B"));
+        assert_eq!(l.step(&a, now), Step::Ask);
+        let n = l.asked(a.clone());
+        assert_eq!((l.step(&a, now), l.shown(&a)), (Step::Nothing, None));
         // Meanwhile another one. The answer stays with the song it is about.
-        l.asked(id("B"));
-        l.answered(id("A"), Ok(true), now);
-        assert_eq!((l.shown(&id("A")), l.shown(&id("B"))), (Some(true), None));
-        l.opened();
-        assert_eq!(l.step(&id("A"), now), Step::Nothing);
+        l.asked(b.clone());
+        l.answered(&a, n, Ok(true), now);
+        assert_eq!((l.shown(&a), l.shown(&b)), (Some(true), None));
+        l.opened(now);
+        assert_eq!(l.step(&a, now), Step::Nothing);
         // One that nobody has asked for is thrown away.
-        l.answered(id("C"), Ok(true), now);
+        l.answered(&id("C"), n, Ok(true), now);
         assert_eq!(l.shown(&id("C")), None);
         for n in 0..100 {
             l.asked(id(&n.to_string()));
         }
-        assert_eq!(l.0.len(), KEPT);
+        assert_eq!(l.known.len(), KEPT);
     }
     #[test]
     fn what_came_to_nothing_waits_until_the_player_is_opened_again() {
-        let (mut l, now) = (Likes::default(), Instant::now());
+        let (mut l, a, now) = (Likes::default(), id("A"), Instant::now());
         for t in [Trouble::Offline, Trouble::Nothing, Trouble::Busy(60)] {
-            l.asked(id("A"));
-            l.answered(id("A"), Err(t), now);
-            assert_eq!((l.step(&id("A"), now + Duration::from_secs(900)), l.shown(&id("A")), l.pressed(&id("A"))), (Step::Nothing, None, None));
-            l.opened();
-            assert_eq!(l.step(&id("A"), now), Step::Ask);
+            told_that(&mut l, &a, Err(t), now);
+            assert_eq!((l.step(&a, now + OLD * 9), l.shown(&a), l.pressed(&a)), (Step::Nothing, None, None));
+            l.opened(now);
+            assert_eq!(l.step(&a, now), Step::Ask);
         }
     }
     #[test]
     fn spotify_may_be_behind_once() {
-        let (mut l, now) = (Likes::default(), Instant::now());
-        l.asked(id("A"));
-        l.answered(id("A"), Err(Trouble::OtherSong), now);
-        assert_eq!((l.step(&id("A"), now), l.step(&id("A"), now + BEHIND)), (Step::Wait(BEHIND), Step::Ask));
-        l.asked(id("A"));
-        l.answered(id("A"), Err(Trouble::OtherSong), now);
-        assert_eq!(l.step(&id("A"), now + BEHIND * 9), Step::Nothing);
+        let (mut l, a, now) = (Likes::default(), id("A"), Instant::now());
+        told_that(&mut l, &a, Err(Trouble::OtherSong), now);
+        assert_eq!((l.step(&a, now), l.step(&a, now + BEHIND)), (Step::Wait(BEHIND), Step::Ask));
+        told_that(&mut l, &a, Err(Trouble::OtherSong), now);
+        assert_eq!(l.step(&a, now + BEHIND * 9), Step::Nothing);
     }
     #[test]
     fn a_heart_shows_what_was_pressed_and_takes_it_back() {
-        let mut l = Likes::default();
-        let a = id("A");
+        let (mut l, a, now) = (Likes::default(), id("A"), Instant::now());
         assert_eq!(l.pressed(&a), None, "nobody knows yet");
-        l.asked(a.clone());
+        let n = l.asked(a.clone());
         assert_eq!(l.pressed(&a), None);
-        l.answered(a.clone(), Ok(false), Instant::now());
+        l.answered(&a, n, Ok(false), now);
         assert_eq!((l.pressed(&a), l.shown(&a)), (Some(true), Some(true)));
-        assert_eq!((l.told(&a, true, true), l.shown(&a)), (None, Some(true)));
+        assert_eq!((l.told(&a, true, Ok(()), now), l.shown(&a)), (None, Some(true)));
         // It did not work.
         assert_eq!((l.pressed(&a), l.shown(&a)), (Some(false), Some(false)));
-        assert_eq!((l.told(&a, false, false), l.shown(&a)), (None, Some(true)));
+        assert_eq!((l.told(&a, false, Err(Trouble::OtherSong), now), l.shown(&a)), (None, Some(true)));
         // Pressed again and again: one request at a time, and the last one counts.
         assert_eq!((l.pressed(&a), l.pressed(&a), l.pressed(&a)), (Some(false), None, None));
-        assert_eq!((l.told(&a, false, true), l.shown(&a)), (None, Some(false)));
+        assert_eq!((l.told(&a, false, Ok(()), now), l.shown(&a)), (None, Some(false)));
         assert_eq!((l.pressed(&a), l.pressed(&a)), (Some(true), None));
-        assert_eq!((l.told(&a, true, true), l.shown(&a)), (Some(false), Some(false)));
-        assert_eq!((l.told(&a, false, true), l.pressed(&a)), (None, Some(true)));
-        assert_eq!(l.told(&id("gone"), true, false), None);
+        assert_eq!((l.told(&a, true, Ok(()), now), l.shown(&a)), (Some(false), Some(false)));
+        assert_eq!((l.told(&a, false, Ok(()), now), l.pressed(&a)), (None, Some(true)));
+        assert_eq!(l.told(&id("gone"), true, Err(Trouble::Offline), now), None);
+    }
+    /// It was liked on a phone.
+    #[test]
+    fn an_old_answer_is_checked_when_the_player_opens() {
+        let (mut l, a, now) = (Likes::default(), id("A"), Instant::now());
+        told_that(&mut l, &a, Ok(false), now);
+        let later = now + OLD;
+        // Not while it only stays open, and not when it was asked just now.
+        assert_eq!(l.step(&a, later), Step::Nothing);
+        l.opened(later - Duration::from_secs(1));
+        assert_eq!(l.step(&a, later), Step::Nothing);
+        l.opened(later);
+        assert_eq!((l.step(&a, later), l.shown(&a)), (Step::Ask, Some(false)));
+        // What is known stays until the answer is there, also if there is none.
+        let n = l.asked(a.clone());
+        assert_eq!((l.shown(&a), l.step(&a, later)), (Some(false), Step::Nothing));
+        l.answered(&a, n, Err(Trouble::Offline), later);
+        assert_eq!((l.shown(&a), l.step(&a, later)), (Some(false), Step::Nothing));
+        l.opened(later);
+        told_that(&mut l, &a, Ok(true), later);
+        assert_eq!((l.shown(&a), l.step(&a, later)), (Some(true), Step::Nothing));
+    }
+    #[test]
+    fn a_press_is_newer_than_the_answer_to_an_earlier_question() {
+        let (mut l, a, now) = (Likes::default(), id("A"), Instant::now());
+        told_that(&mut l, &a, Ok(false), now);
+        l.opened(now + OLD);
+        let n = l.asked(a.clone());
+        assert_eq!(l.pressed(&a), Some(true));
+        l.answered(&a, n, Ok(false), now + OLD);
+        assert_eq!(l.shown(&a), Some(true), "while Spotify is being told");
+        assert_eq!(l.told(&a, true, Ok(()), now + OLD), None);
+        l.answered(&a, n, Ok(false), now + OLD);
+        assert_eq!(l.shown(&a), Some(true), "and afterwards");
+        // Nobody asks while something is under way.
+        assert_eq!(l.pressed(&a), Some(false));
+        l.opened(now + OLD * 3);
+        assert_eq!(l.step(&a, now + OLD * 3), Step::Nothing);
+    }
+    #[test]
+    fn a_press_whose_answer_was_lost_is_checked() {
+        let now = Instant::now();
+        for (t, lost) in [(Trouble::Offline, true), (Trouble::Theirs, true), (Trouble::Unclear, true), (Trouble::Forbidden, false), (Trouble::OtherSong, false), (Trouble::Busy(9), false)] {
+            let (mut l, a) = (Likes::default(), id("A"));
+            told_that(&mut l, &a, Ok(false), now);
+            l.pressed(&a);
+            assert_eq!((l.told(&a, true, Err(t), now), l.shown(&a), l.step(&a, now)), (None, Some(false), Step::Nothing));
+            l.opened(now);
+            assert_eq!(l.step(&a, now) == Step::Ask, lost, "{t:?}");
+            // It arrived after all.
+            if lost {
+                told_that(&mut l, &a, Ok(true), now);
+                assert_eq!((l.shown(&a), l.pressed(&a)), (Some(true), Some(false)));
+            }
+        }
+        // Until then every press is told, because nobody knows what Spotify has.
+        let (mut l, a) = (Likes::default(), id("A"));
+        told_that(&mut l, &a, Ok(false), now);
+        l.pressed(&a);
+        l.told(&a, true, Err(Trouble::Offline), now);
+        assert_eq!((l.pressed(&a), l.pressed(&a)), (Some(true), None));
+        assert_eq!((l.told(&a, true, Ok(()), now), l.told(&a, false, Ok(()), now)), (Some(false), None));
     }
     #[test]
     fn the_queue_is_asked_for_only_while_it_is_open() {
