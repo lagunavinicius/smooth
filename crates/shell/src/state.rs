@@ -3,6 +3,7 @@ use crate::lyrics::{Id, Lyrics, Words};
 use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
+use smooth_core::arrange::Mode;
 use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Bar, Border, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
@@ -14,12 +15,14 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics;
+use smooth_core::place::Place;
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::{Aside, Task};
 use smooth_core::usage::Plan;
+use smooth_core::Rect;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::borrow::Cow;
@@ -70,6 +73,10 @@ pub enum What {
     Note,
     Settings(Page),
     Welcome(u8),
+    /// Arranging the islands on the whole screen: the panel in the middle of it.
+    Edit,
+    /// The names of the islands around them, and all that can be done with these.
+    Stage,
 }
 
 impl What {
@@ -108,6 +115,8 @@ pub enum Menu {
     Island(Island),
     /// One of the choices for it, by itself.
     Part(Island, Part),
+    /// All of them, while the islands are being arranged.
+    Choices(Island),
     /// The tools of Windows, as behind Win+X.
     System,
     Power,
@@ -325,9 +334,67 @@ impl Act {
     }
 }
 
+/// What can be done while the islands are being arranged on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrange {
+    /// Begin, on the screen where that is clicked.
+    Start,
+    /// Open what can be chosen for an island beside it.
+    Choices(Island),
+    /// Take an island out, or put it away.
+    Show(Island, bool),
+    Undo,
+    Redo,
+    Mode(Mode),
+    Lock(bool),
+    Ask(Question),
+    /// Answer it with no.
+    No,
+    Restore,
+    /// Keep all of it.
+    Save,
+    /// Keep nothing of it.
+    Cancel,
+}
+/// What the panel of that asks first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Question {
+    Restore,
+    Leave,
+}
+/// An island on the screen while they are being arranged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Piece {
+    pub i: Island,
+    pub r: Rect,
+}
+/// The one of them on the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Taken {
+    pub i: Island,
+    /// Where it was taken from. One from the panel was nowhere.
+    pub home: Option<Rect>,
+    /// Is it over the panel, which puts it away?
+    pub over: bool,
+}
+/// The islands are being arranged. What is tried out is in `State::cfg`; what the file says is known to whoever saves it.
+#[derive(Debug, Default)]
+pub struct Arranging {
+    pub monitor: isize,
+    pub ask: Option<Question>,
+    pub undo: bool,
+    pub redo: bool,
+    /// Is there anything to save?
+    pub changed: bool,
+    pub taken: Option<Taken>,
+    /// Where the islands are, for what is painted around them.
+    pub pieces: RefCell<Vec<Piece>>,
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Arrange(Arrange),
     None,
     Open(What),
     Toggle(What),
@@ -856,6 +923,7 @@ pub struct State {
     pub light: Option<(f32, Instant)>,
     /// Something from another program is held over the bar.
     pub carrying: bool,
+    pub arranging: Option<Arranging>,
     pub hint: Option<Hint>,
     pub keys: Option<Keys>,
     /// How bright the panel is in percent, if Windows tells.
@@ -1073,6 +1141,7 @@ impl State {
             no_place: Cell::new(None),
             light: None,
             carrying: false,
+            arranging: None,
             hint: None,
             keys: None,
             bright: None,
@@ -1340,7 +1409,31 @@ impl State {
     }
     /// Is there music for its own island on that screen?
     pub fn music_on(&self, monitor: isize) -> bool {
-        self.music_shown() && self.cfg.bar.is_on(Island::Music, self.key(monitor))
+        (self.music_shown() || self.arranges(monitor) && self.cfg.bar.music_apart()) && self.cfg.bar.is_on(Island::Music, self.key(monitor))
+    }
+    /// Are the islands being arranged on that screen? All that are switched on are there then, even those with nothing to show.
+    pub fn arranges(&self, monitor: isize) -> bool {
+        self.arranging.as_ref().is_some_and(|a| a.monitor == monitor)
+    }
+    /// Those that are not on that screen but could be, with what each of them is for.
+    pub fn put_away(&self, monitor: isize) -> Vec<Island> {
+        let bar = self.bar_on(monitor);
+        // With the bar at the top the pill has the music, unless that is taken somewhere else.
+        Island::ALL.iter().copied().filter(|i| !bar.has(*i)).collect()
+    }
+    /// Take an island out on that screen, or put it away everywhere.
+    pub fn shown(&self, monitor: isize, i: Island, on: bool) -> impl Fn(&mut Config) {
+        let key = self.key(monitor).to_string();
+        move |c| {
+            if !on {
+                return c.bar.show(i, false);
+            }
+            c.bar.show_on(i, &key);
+            // The edge where it hangs is taken by the bar.
+            if i == Island::Music && !c.bar.music_apart() {
+                c.bar.places.insert(i, Place::TOP);
+            }
+        }
     }
     /// The islands in the rows of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
@@ -1614,7 +1707,7 @@ impl State {
     }
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
-        self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle && !self.carrying
+        self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle && !self.carrying && !self.arranges(monitor)
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

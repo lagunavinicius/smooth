@@ -296,6 +296,14 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
 fn line(st: &State) -> f32 {
     st.cfg.bar.distance + (bar::PILL_H - bar::H) / 2.0
 }
+/// The places of the three rows for whoever looks for them: a third of the edge each, whatever is on it, and beyond it so that they are
+/// open there.
+pub fn row_places(st: &State, ctx: Ctx) -> [Rect; 3] {
+    const BEYOND: f32 = 24.0;
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let third = (edge.turn(screen).0 - 2.0 * GAP) / 3.0;
+    std::array::from_fn(|n| edge.place(screen, Seat { at: n as f32 * (third + GAP) + 1.0, len: third - 2.0, off: -BEYOND, deep: strip(st) + BEYOND }))
+}
 /// Where islands can stand by themselves: at the other edges as far away as those of the bar are from theirs, and beside the bar. What
 /// lies further out belongs to that, from one end to the other, even if there is nothing on it.
 pub fn free(st: &State, ctx: Ctx) -> Rect {

@@ -20,6 +20,8 @@ pub enum Under {
     Bar,
     /// An upright bar, where they follow it up and down.
     Column,
+    /// Something that can be taken anywhere, with nothing to scroll below it.
+    Free,
     Page,
     /// A list that was still on its way. The finger stops it and presses nothing.
     Moving,
@@ -92,7 +94,7 @@ impl Finger {
                 // The list starts to move from here, without a jump.
                 (self.y, self.at) = (y, now);
                 self.doing = match (self.under, dx.abs() > dy.abs()) {
-                    (Under::Slider | Under::Bar, true) | (Under::Column, false) => Doing::Dragging,
+                    (Under::Slider | Under::Bar, true) | (Under::Column, false) | (Under::Free, _) => Doing::Dragging,
                     (Under::Slider | Under::Page | Under::Moving, false) => Doing::Scrolling,
                     _ => Doing::Spent,
                 };
@@ -162,6 +164,16 @@ mod tests {
         let mut f = Finger::down(Under::Column, (0.0, 0.0), t);
         assert_eq!(f.moved((40.0, 3.0), ms(t, 10)), Step::Nothing);
         assert_eq!(f.lift(ms(t, 20)), Lift::Nothing);
+    }
+
+    #[test]
+    fn what_goes_anywhere_is_taken_in_any_direction() {
+        for to in [(14.0, 2.0), (-2.0, 14.0), (-9.0, -9.0)] {
+            let t = Instant::now();
+            let mut f = Finger::down(Under::Free, (0.0, 0.0), t);
+            assert_eq!(f.moved(to, ms(t, 10)), Step::Take);
+            assert_eq!(f.lift(ms(t, 20)), Lift::Drop);
+        }
     }
 
     #[test]

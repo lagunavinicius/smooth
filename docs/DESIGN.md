@@ -545,6 +545,32 @@ place where it stood.
 - *Lock the layout* (`bar.locked`) holds these too. It is in the menu of every island. *Back to the bar* is one of the rows of an island, and the
   page Islands puts all of them back, after a question. A ready-made layout does the same, but leaves the music.
 
+## Arranging the islands
+
+All islands can be arranged on the whole screen (`shell/src/arranging.rs`, `views/edit.rs`). The way in is in the menu of every island and on the page
+Islands. The screen gets darker, every island stands there whole and bright with a frame and its name, and a panel in the middle has what is for all of them.
+
+- Everything is tried out in a draft (`core/draft.rs`). `State::cfg` is the draft meanwhile, so the screen is drawn from it like from any settings.
+  `Draft` knows what the file says, `App::save` writes nothing but that, and so a crash leaves the settings as they were.
+- `App::set` asks who changes something (`arranging::put`). What is done in the panel, on the islands or in their choices is a step of the draft. Anything
+  else, a pinned app or the file itself, is written down at once and goes into every step (`Config::over`), so neither Save nor Cancel loses it.
+- What has to know that something belongs to the draft goes by where it was clicked (`App::tries`), not by what it is.
+- One step is one step for undo: a drag, a choice, a mode, an arrow key. A slider is one when it is let go.
+- An island is dragged by `core/drag.rs` as always, at once and also with the layout locked. The panel is only a hint then, a quarter down the screen, as the
+  middle is what islands snap to. Letting go on it puts the island away. If an island is in the middle afterwards, the panel stands beside it (`tags::panel`).
+- How an island will rest is said on its name, since here all of them are whole. Names lie on no island and no other name (`tags::place`), and stay
+  where they are while something is dragged past them.
+- The eye puts an island away on all screens. Taking it out brings it back on this one, even if it was left out there.
+- Esc ends the innermost thing first (`draft::back`): the drag, the choices, a question, and then all of it. If something was changed the panel asks before,
+  and so it does when something else wants to open. *Cancel* means what it says and does not ask.
+- The input window covers its screen, so nothing below gets a click, and the small ones of single islands are empty. `hit` knows only the choices, the
+  panel and the `Stage`: a surface without glass, as large as the screen, that has the names and a place for each island. Nothing that is on an island
+  can be pressed. A live wallpaper may take this for a program in full screen and rest.
+- The dark layer is painted again only when something on it changes (`ground_key`), never for a step of the pointer. It and the frames go once they have faded.
+- The windows are not moved about while islands are tried out: how much of the screen is kept free changes when it is over.
+- Other screens follow the draft. When a program fills the screen it is on, it ends, and what was changed waits for the next time, as long as the program
+  runs. A screen that is unplugged hands it to another one.
+
 ## An upright bar
 
 At the left or the right edge the bar is as narrow as it is high elsewhere, and its rows stand below each other. There is one translator for this,
@@ -833,7 +859,9 @@ Every file is written next to the old one and then swapped in, so a power cut le
   and the menu of one: `cpu`, `apps`, `showdesktop`… An island stands by itself with `set=bar.places={cpu={anchor="top-right",x=0,y=0}}`, all of them in one
   argument, and `lines` are those that catch it while it is dragged.
   Wallpaper Engine with wallpapers that do not exist: `wallpapers`, `wallpapers-odd` (without previews, long titles), `wallpapers-search`, `wallpapers-nothing`,
-  `wallpapers-empty`, `wallpapers-closed`, `wallpapers-starting`, `wallpapers-elevated`, `wallpapers-windows`, `wallpapers-missing`. `screen=1366x768` is a lower screen.
+  `wallpapers-empty`, `wallpapers-closed`, `wallpapers-starting`, `wallpapers-elevated`, `wallpapers-windows`, `wallpapers-missing`.
+  `edit` is the screen on which the islands are arranged, also as `-drag`, `-over`, `-choices`, `-restore`,
+  `-leave`, `-none` and `-many`. `screen=1366x768` is a lower screen.
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

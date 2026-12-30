@@ -759,6 +759,13 @@ impl Bar {
             s.without.clear();
         }
     }
+    /// All that arranging the islands can change about where they are and how they rest is as at the beginning. What else was chosen
+    /// for them stays.
+    pub fn restore(&mut self) {
+        let new = Bar::default();
+        self.reset_layout();
+        (self.music_top, self.rest, self.upright) = (new.music_top, new.rest, new.upright);
+    }
     /// Whether there is something for the island of the tray.
     pub fn has_tray(&self) -> bool {
         self.tray_arrow || !self.tray_pins.is_empty()
@@ -818,6 +825,13 @@ impl Bar {
             Island::Tray => self.place_tray(),
             Island::ShowDesktop => self.put(i, Some(Zone::Right)),
             _ => self.put(i, Some(Zone::Middle)),
+        }
+    }
+    /// The same for one that may only have been left out on that screen.
+    pub fn show_on(&mut self, i: Island, screen: &str) {
+        self.show(i, true);
+        if let Some(s) = self.screens.get_mut(screen) {
+            s.without.retain(|x| *x != i);
         }
     }
     /// All islands for a list: those that are there, in the order of the bar, and then the others.

@@ -155,6 +155,21 @@ impl Arrangement {
         self.free.clear();
     }
 
+    /// One place further along the rows, or back: past the next island that is shown there, and from the end of a row into the next
+    /// one. `None`: there is nowhere further to go. `left_out`: those that a screen does not show.
+    pub fn step(&self, i: Island, forward: bool, left_out: impl Fn(Island) -> bool) -> Option<Arrangement> {
+        let shown = |z: usize| self.row(z).into_iter().filter(|x| *x == i || !left_out(*x)).collect::<Vec<_>>();
+        let (row, n) = (0..ROWS).find_map(|z| Some((z, shown(z).iter().position(|x| *x == i)?)))?;
+        let last = shown(row).len() - 1;
+        let (row, n) = match forward {
+            true if n < last => (row, n + 1),
+            true => (Some(row + 1).filter(|r| *r < ROWS)?, 0),
+            false if n > 0 => (row, n - 1),
+            false => (row.checked_sub(1)?, shown(row - 1).len()),
+        };
+        Some(self.with(i, At::Row(self.behind(i, row, &shown(row), n))))
+    }
+
     /// See all that is there in that way. What was chosen for one that is away stays.
     pub fn choose(&mut self, m: Mode) {
         let all: Vec<Island> = self.islands().collect();
@@ -225,6 +240,22 @@ impl<T: Clone + PartialEq> History<T> {
         let can = self.can_redo();
         self.now += can as usize;
         can
+    }
+    /// The beginning is another one now, and every step is what `f` makes of it. Steps that have come to be the same are one.
+    pub fn rebase(&mut self, first: T, f: impl Fn(&T) -> T) {
+        self.first = first;
+        let mut now = 0;
+        let mut steps: Vec<T> = vec![];
+        for (n, s) in self.steps.iter().enumerate() {
+            let s = f(s);
+            if steps.last() != Some(&s) {
+                steps.push(s);
+            }
+            if n == self.now {
+                now = steps.len() - 1;
+            }
+        }
+        (self.steps, self.now) = (steps, now);
     }
 }
 
@@ -306,6 +337,27 @@ mod tests {
                 assert_eq!(to(i, 1, n).row(1).iter().position(|x| *x == i), Some(n), "it is seen where it was dropped");
             }
         }
+    }
+    #[test]
+    fn the_arrows_lead_through_all_the_rows_and_back() {
+        let first = Arrangement { rows: [vec![Apps], vec![Cpu, Pill, Memory], vec![Status]], free: BTreeMap::from([(Cpu, spot(Anchor::Top))]), ..Default::default() };
+        for left_out in [None, Some(Memory)] {
+            let (mut a, mut way) = (first.clone(), vec![first.clone()]);
+            while let Some(b) = a.step(Apps, true, |i| Some(i) == left_out) {
+                assert!(way.len() < 9 && b != a && b.islands().count() == 5);
+                a = b;
+                way.push(a.clone());
+            }
+            assert_eq!(a.rows[2], [Status, Apps]);
+            // Before the pill, behind it, behind the memory, and on both sides of the clock.
+            assert_eq!(way.len(), if left_out.is_some() { 5 } else { 6 });
+            for want in way.iter().rev().skip(1) {
+                a = a.step(Apps, false, |i| Some(i) == left_out).unwrap();
+                assert_eq!((0..ROWS).map(|z| a.row(z)).collect::<Vec<_>>(), (0..ROWS).map(|z| want.row(z)).collect::<Vec<_>>());
+            }
+            assert!(a.step(Apps, false, |_| false).is_none());
+        }
+        assert!(first.step(Cpu, true, |_| false).is_none() && first.step(Disk, true, |_| false).is_none(), "it is in no row");
     }
     #[test]
     fn a_free_island_finds_its_way_back() {

@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-mod edit;
+mod stage;
 
 /// `what out.png [light] [contrast] [top] [detail] [capsule] [music-bar] [12h] [many] [en|pl|ru|…] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb] [screen=1920x1080] [open=home] [lines=960,540]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
@@ -57,6 +57,11 @@ pub fn run(args: &[String]) -> Result<()> {
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        let name = args.first().map_or("bar", |s| s.as_str());
+        let whole = name == "edit" || name.starts_with("edit-");
+        if whole {
+            stage::arrange(&mut st, name);
+        }
         if has("top") {
             st.cfg.bar.edge = Edge::Top;
         }
@@ -92,7 +97,6 @@ pub fn run(args: &[String]) -> Result<()> {
             st.keyboard = Default::default();
         }
         gfx.shared.set_family(&st.cfg.look.font);
-        let name = args.first().map_or("bar", |s| s.as_str());
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
         }
@@ -115,7 +119,6 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
-        let whole = name == "edit" || name == "edit-drag";
         let Some(list) = pick(&mut st, if whole { "bar" } else { name }) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
@@ -132,7 +135,7 @@ pub fn run(args: &[String]) -> Result<()> {
         for _ in 0..2 {
             gfx.shared.cut();
             let (w, h, px) =
-                if whole { edit::paint(&gfx, &mut st, name, val("wall"), screen, scale)? } else { paint(&gfx, &st, &list, open.as_ref(), &resting(&st, name), lines, screen, scale, scroll)? };
+                if whole { stage::paint(&gfx, &mut st, name, val("wall"), screen, scale)? } else { paint(&gfx, &st, &list, open.as_ref(), &resting(&st, name), lines, screen, scale, scroll)? };
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));

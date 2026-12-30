@@ -766,6 +766,7 @@ fn islands(l: &mut List) {
         }
         return;
     }
+    l.button(tr("Arrange the islands"), tr("On the whole screen, and nothing is kept until you save it"), tr("Arrange"), Act::Arrange(Arrange::Start));
     l.section(tr("On the bar"));
     if !bar.locked {
         l.note(tr("Drag islands along the bar to arrange them, or away from it to put them anywhere."));
@@ -1268,7 +1269,8 @@ mod tests {
             assert!(ways(&painted(&gfx, &st, &What::Settings(Page::Bar)).1).iter().any(|w| w.0 == Page::Islands));
             let (_, list) = painted(&gfx, &st, &What::Settings(Page::Islands));
             assert_eq!(ways(&list), st.cfg.bar.listed().into_iter().map(|i| (Page::of(i), island_name(i))).collect::<Vec<_>>());
-            for (s, i) in list.spots.iter().zip(st.cfg.bar.listed()) {
+            assert!(list.spots.iter().any(|s| matches!(s.act, Act::Arrange(Arrange::Start))));
+            for (s, i) in list.spots.iter().filter(|s| matches!(s.act, Act::Open(What::Settings(_)))).zip(st.cfg.bar.listed()) {
                 assert_eq!(s.detail == "Off", !st.cfg.bar.has(i), "{i:?}: {}", s.detail);
                 assert!(!s.detail.is_empty(), "{i:?}");
             }

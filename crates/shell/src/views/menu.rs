@@ -76,6 +76,7 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
         v.extend(new.into_iter().map(Some));
     };
     let mut opened = vec![];
+    let arranging = st.arranging.is_some();
     // Those that would make the menu long are one line of it.
     let behind = |p: Part| match p {
         Part::Place => Some(g::SCREEN),
@@ -124,10 +125,15 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
                 None => std::iter::once(Item::new(HEAD, island::part_name(part), Act::None)).chain(choices(st, i, part).into_iter().flatten()).collect(),
             },
             Row::Slide { title, value, slide, .. } => vec![slider(title, value, slide)],
+            // Another panel would close the one the islands are being arranged with.
+            Row::Do { act: Act::Open(_), .. } if arranging => vec![],
             Row::Do { title, act, .. } => vec![Item::new(g::PIN, &title, act)],
             Row::Lead { .. } | Row::Write { .. } | Row::Note(_) | Row::Head(_) => vec![],
         };
         add(new, list);
+    }
+    if arranging {
+        return v;
     }
     add(vec![Item::new(island::glyph(i), tr("All settings of this island"), Act::Open(What::Settings(Page::of(i))))], false);
     v
@@ -315,12 +321,21 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        // There it is the way through all of them, and one can go back.
+        Menu::Part(island, part) if st.arranging.is_some() => {
+            let first = [i(g::BACK, tr("Back"), Act::Open(What::Menu(Menu::Choices(*island)))), None];
+            // A picture is chosen in a window of its own, for which all of this would have to go.
+            let here = |i: &Option<Item>| !i.as_ref().is_some_and(|i| matches!(i.act, Act::ChooseIcon(_)));
+            first.into_iter().chain(choices(st, *island, *part).into_iter().filter(here)).collect()
+        }
         Menu::Part(island, part) => choices(st, *island, *part),
+        Menu::Choices(island) => [i(HEAD, super::settings::island_name(*island), Act::None)].into_iter().chain(own(st, *island)).collect(),
         Menu::Islands => {
             let order = st.islands_on(ctx.monitor).chain(st.apart_on(ctx.monitor));
             // What the pill happens to say may be gone by the time it is chosen.
             let open = |island| if island == Island::Pill { Some(Act::Toggle(What::Home)) } else { super::bar::main(st, island, ctx.monitor).map(|m| m.1) };
-            order.filter_map(|island| i(NONE, super::settings::island_name(island), open(island)?)).map(Some).collect()
+            let all = order.filter_map(|island| i(NONE, super::settings::island_name(island), open(island)?)).map(Some);
+            all.chain([None, i(g::MOVE, tr("Arrange the islands"), Act::Arrange(Arrange::Start))]).collect()
         }
         Menu::Island(island) => {
             // First what was clicked, then the program.
@@ -333,6 +348,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
+                i(g::MOVE, tr("Arrange the islands"), Act::Arrange(Arrange::Start)),
                 Some(toggle(st.cfg.bar.locked, tr("Lock the layout"), Act::Set(std::rc::Rc::new(|c: &mut Config| c.bar.locked ^= true)))),
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
@@ -614,7 +630,7 @@ mod tests {
         st.track = Some(crate::state::tests::song(true));
         let v: Vec<Item> = items(&st, HERE, &Menu::Islands).into_iter().flatten().collect();
         let names: Vec<_> = v.iter().map(|i| i.label.as_str()).collect();
-        assert!(names.len() == Island::ALL.len() && Island::ALL.iter().all(|i| names.contains(&super::super::settings::island_name(*i))), "{names:?}");
+        assert!(names.len() == Island::ALL.len() + 1 && Island::ALL.iter().all(|i| names.contains(&super::super::settings::island_name(*i))), "{names:?}");
         assert!(v.iter().all(|i| !matches!(i.act, Act::None)));
     }
     /// Its page is made of the same rows, so this is all that could differ.
@@ -654,6 +670,36 @@ mod tests {
         assert!(v.iter().all(|i| i.label != tr("Black") && i.label != tr("As the bar")));
         assert_eq!(choices(&st, Island::Music, Part::Colour).len(), 2);
     }
+    /// What is chosen there is only tried out, and the panel in the middle stays.
+    #[test]
+    fn while_the_islands_are_arranged_their_choices_only_change_the_settings() {
+        use super::super::island::tests::cases;
+        for mut st in cases() {
+            for &island in Island::ALL {
+                st.arranging = None;
+                let usual = |st: &State| -> usize { items(st, HERE, &Menu::Island(island)).iter().flatten().filter(|i| matches!(i.act, Act::Set(_))).count() };
+                let before = usual(&st);
+                st.arranging = Some(Arranging::default());
+                let mut all: Vec<Item> = items(&st, HERE, &Menu::Choices(island)).into_iter().flatten().collect();
+                // The lock is in the panel.
+                assert_eq!(all.iter().filter(|i| matches!(i.act, Act::Set(_))).count(), before - 1, "{island:?}");
+                let mut at = 0;
+                while at < all.len() {
+                    match &all[at].act {
+                        Act::Open(What::Menu(m @ Menu::Part(..))) => {
+                            let v: Vec<Item> = items(&st, HERE, m).into_iter().flatten().collect();
+                            assert!(matches!(v[0].act, Act::Open(What::Menu(Menu::Choices(i))) if i == island), "the first line leads back");
+                            all.extend(v);
+                        }
+                        Act::None | Act::Set(_) | Act::Slide(_) | Act::Open(What::Menu(Menu::Choices(_))) => {}
+                        _ => panic!("{island:?}: {} leads somewhere else", all[at].label),
+                    }
+                    at += 1;
+                    assert!(at < 500);
+                }
+            }
+        }
+    }
     #[test]
     fn the_program_is_still_there_below_the_island() {
         let st = super::super::engine::tests::state();
@@ -662,7 +708,7 @@ mod tests {
             let last = v.iter().position(|i| i.as_ref().is_some_and(|i| matches!(i.act, Act::Open(What::Settings(p)) if p == Page::of(island)))).unwrap();
             assert!(v[last + 1].is_none(), "{island:?}");
             let below: Vec<_> = v[last..].iter().flatten().skip(1).map(|i| i.label.as_str()).collect();
-            assert_eq!(below, ["What is on the bar", "Lock the layout", "Settings", "Task Manager", "Restart Explorer", "Quit"], "{island:?}");
+            assert_eq!(below, ["What is on the bar", "Arrange the islands", "Lock the layout", "Settings", "Task Manager", "Restart Explorer", "Quit"], "{island:?}");
         }
     }
     #[test]
