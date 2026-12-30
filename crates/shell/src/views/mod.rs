@@ -62,6 +62,7 @@ pub mod topic {
     pub const LYRICS: u64 = 1 << 31;
     pub const KEYBOARD: u64 = 1 << 28;
     pub const CALLS: u64 = 1 << 33;
+    pub const SPOTIFY: u64 = 1 << 34;
     /// Another second on the clock of the bar.
     pub const SECOND: u64 = 1 << 29;
     pub const ALL: u64 = u64::MAX;
@@ -147,7 +148,7 @@ pub fn topics(w: &What) -> u64 {
         What::Line(I::Pill) => PILL | MEDIA | NOTES | LISTS,
         // Nothing of it is painted, so what an island shows does not matter here.
         What::Line(_) => VIEW,
-        What::Music => MEDIA | ICONS | APPS | VIEW | LYRICS,
+        What::Music => MEDIA | ICONS | APPS | VIEW | LYRICS | SPOTIFY,
         What::Home => MEDIA | LYRICS | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | LYRICS | SOUND | ICONS | VIEW,
         What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
@@ -164,10 +165,10 @@ pub fn topics(w: &What) -> u64 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
         What::Menu(Menu::Desktops) => VIEW | APPS,
-        What::Menu(_) => VIEW,
+        What::Menu(_) => VIEW | SPOTIFY,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS | SPOTIFY,
         What::Edit | What::Stage => VIEW,
     }
 }

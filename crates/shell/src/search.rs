@@ -483,13 +483,14 @@ mod tests {
                     walk(&f.path(), out);
                 } else if f.path().extension().is_some_and(|e| e == "rs") {
                     let s = std::fs::read_to_string(f.path()).unwrap();
-                    out.extend(s.split("tr(\"").skip(1).filter_map(|t| Some(t[..t.find("\")")?].to_string())));
+                    // A long one stands on a line of its own.
+                    out.extend(s.split("tr(").skip(1).filter_map(|t| t.trim_start().strip_prefix('"')?.split_once('"')).map(|t| t.0.to_string()));
                 }
             }
         }
         let mut all: Vec<String> = PAGES.iter().flat_map(|p| [p.0, p.1]).filter(|t| !t.is_empty()).map(String::from).collect();
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
-        all.retain(|t| !t.contains("\").skip"));
+        all.retain(|t| !t.starts_with(").skip("));
         assert!(all.len() > 300);
         let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
         assert!(missing.is_empty(), "{missing:?}");

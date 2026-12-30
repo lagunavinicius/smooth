@@ -1,5 +1,6 @@
 //! What can be chosen for one island, written down once. Its page in the settings shows it, and so does the menu of a
 //! right-click, so the two cannot offer different things.
+use crate::spotify::{advice, Ask, Stage};
 use crate::state::*;
 use crate::ui::g;
 use smooth_core::config::{
@@ -8,6 +9,7 @@ use smooth_core::config::{
 };
 use smooth_core::i18n::{percent, tr};
 use smooth_core::notices::Shows as Reads;
+use smooth_core::spotify::{DASHBOARD, REDIRECT};
 use smooth_core::stand::{has_summary, Rest};
 use smooth_core::tasks::Aside;
 use std::rc::Rc;
@@ -61,10 +63,21 @@ pub enum Row {
     Write {
         title: &'static str,
         sub: &'static str,
+        /// Is that what is wrong with what is in it?
+        warn: bool,
         field: Field,
         hint: String,
     },
+    /// Something that is done with one click, and has to be explained first. A menu has no room for that.
+    Only {
+        title: &'static str,
+        sub: &'static str,
+        label: &'static str,
+        act: Act,
+    },
     Note(&'static str),
+    /// What went wrong, and what to do about it.
+    Warn(String),
     /// What the rows below it are about.
     Head(&'static str),
 }
@@ -223,7 +236,7 @@ fn pill(st: &State) -> Vec<Row> {
     let items = all.map(|(label, how)| (label.to_string(), cfg.at_rest == how, set(move |c| c.pill.at_rest = how)));
     let mut v = vec![Row::Pick { part: Part::AtRest, sub: sub.into(), items: items.into() }];
     match cfg.at_rest {
-        AtRest::Words => v.push(Row::Write { title: tr("Your own words"), sub: tr("Without any, it greets you"), field: Field::Words, hint: super::bar::greeting(st) }),
+        AtRest::Words => v.push(Row::Write { title: tr("Your own words"), sub: tr("Without any, it greets you"), warn: false, field: Field::Words, hint: super::bar::greeting(st) }),
         AtRest::Weather if st.cfg.weather.town.is_none() => v.push(Row::Lead { page: Page::Feeds, sub: tr("Weather comes from Open-Meteo once you choose one") }),
         _ => {}
     }
@@ -463,6 +476,10 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
                 v.extend(players(st, Part::Players));
             }
             v.push(Row::Lead { page: Page::Look, sub: tr("Colour from the album cover") });
+            // Whoever has an account can leave it, whether the island is there or not.
+            if bar.has(i) || st.spotify.stage != Stage::None {
+                v.extend(spotify(st));
+            }
         }
         Island::Notifications => {
             if bar.has(i) {
@@ -485,6 +502,57 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         let items = [(tr("Full"), Meters::Full), (tr("Compact"), Meters::Compact), (tr("Only the number"), Meters::Number)];
         let items = items.map(|(label, how)| (label.to_string(), bar.meters == how, set(move |c| c.bar.meters = how)));
         v.push(Row::Pick { part: Part::Meters, sub: tr("Memory, processor and the like").into(), items: items.into() });
+    }
+    v
+}
+
+/// The account at Spotify, from the app the user has to register there to signing out. What there is to do comes first.
+fn spotify(st: &State) -> Vec<Row> {
+    let stage = st.spotify.stage;
+    let mut v = vec![Row::Head("Spotify")];
+    let place = [
+        Row::Only { title: tr("Spotify's dashboard for developers"), sub: "developer.spotify.com/dashboard", label: tr("Open"), act: Act::Url(DASHBOARD.into()) },
+        Row::Only { title: tr("Redirect address"), sub: REDIRECT, label: tr("Copy"), act: Act::Copy(REDIRECT.into()) },
+    ];
+    let bad = stage == Stage::None && !st.cfg.feeds.spotify.trim().is_empty();
+    let sub = match stage {
+        _ if bad => tr("This is not a Client ID. One has 32 letters and digits"),
+        Stage::In => tr("Another one disconnects the account"),
+        _ => "",
+    };
+    let own = Row::Write { title: "Client ID", sub, warn: bad, field: Field::Spotify, hint: String::new() };
+    if stage == Stage::None {
+        v.push(Row::Note(tr(
+            "With Spotify Premium the player gets a heart for the song and a list of what is up next. For this Spotify wants you to have an app of your own there: create one in the dashboard, tick Web API, give it the redirect address below, and copy its Client ID to here. Nobody asks for the Client Secret.",
+        )));
+        v.extend(place);
+        v.push(own);
+        return v;
+    }
+    v.extend(account(stage));
+    v.push(own);
+    // If it did not work, it is one of these.
+    if matches!(stage, Stage::Out(_)) {
+        v.extend(place);
+    }
+    v
+}
+/// How things stand with it, and what can be done about that.
+fn account(stage: Stage) -> Vec<Row> {
+    let ask = Act::Spotify;
+    let mut v = vec![];
+    match stage {
+        Stage::None | Stage::Opening | Stage::Leaving => {}
+        Stage::Out(t) => {
+            v.extend(t.map(|t| Row::Warn(advice(t))));
+            v.push(Row::Do { part: None, title: tr("Connect Spotify").into(), sub: tr("Its page to sign in opens in your browser"), label: tr("Connect"), act: ask(Ask::Connect) });
+        }
+        Stage::Waiting => v.push(Row::Only { title: tr("Waiting for the browser…"), sub: tr("Agree on Spotify's page, then come back"), label: tr("Cancel"), act: ask(Ask::Cancel) }),
+        Stage::In => v.push(Row::Only { title: tr("Connected to Spotify"), sub: tr("The sign-in is kept encrypted on this PC"), label: tr("Disconnect"), act: ask(Ask::Leave) }),
+        Stage::Stuck => {
+            v.push(Row::Warn(tr("The sign-in could not be deleted, so the next start would find it. Try again.").into()));
+            v.push(Row::Only { title: tr("Not quite disconnected"), sub: "", label: tr("Disconnect"), act: ask(Ask::Leave) });
+        }
     }
     v
 }
@@ -655,9 +723,9 @@ pub mod tests {
     }
     pub fn acts<'a>(rows: &'a [Row]) -> Vec<&'a Act> {
         let of = |r: &'a Row| match r {
-            Row::There { act, .. } | Row::Switch { act, .. } | Row::Do { act, .. } => vec![act],
+            Row::There { act, .. } | Row::Switch { act, .. } | Row::Do { act, .. } | Row::Only { act, .. } => vec![act],
             Row::Pick { items, .. } => items.iter().map(|i| &i.2).collect(),
-            Row::Slide { .. } | Row::Lead { .. } | Row::Write { .. } | Row::Note(_) | Row::Head(_) => vec![],
+            Row::Slide { .. } | Row::Lead { .. } | Row::Write { .. } | Row::Note(_) | Row::Warn(_) | Row::Head(_) => vec![],
         };
         rows.iter().flat_map(of).collect()
     }
@@ -712,6 +780,48 @@ pub mod tests {
                     assert!(c.bar.zone(i) == Some(z) && !c.bar.places.contains_key(&i));
                 }
             }
+        }
+    }
+    #[test]
+    fn a_sign_in_that_waits_can_only_be_cancelled() {
+        use smooth_core::spotify::Trouble;
+        let mut st = cases().remove(0);
+        let asks = |st: &State| -> Vec<char> {
+            let all = rows(st, Island::Music);
+            assert_eq!(all.iter().filter(|r| matches!(r, Row::Write { field: Field::Spotify, .. })).count(), 1);
+            let of = |a: &&Act| match a {
+                Act::Spotify(Ask::Connect) => Some('c'),
+                Act::Spotify(Ask::Cancel) => Some('x'),
+                Act::Spotify(Ask::Leave) => Some('d'),
+                _ => None,
+            };
+            acts(&all).iter().filter_map(of).collect()
+        };
+        for (stage, there) in [
+            (Stage::None, ""),
+            (Stage::Opening, ""),
+            (Stage::Out(None), "c"),
+            (Stage::Out(Some(Trouble::Ended)), "c"),
+            (Stage::Waiting, "x"),
+            (Stage::In, "d"),
+            (Stage::Leaving, ""),
+            (Stage::Stuck, "d"),
+        ] {
+            st.spotify.stage = stage;
+            assert_eq!(asks(&st).into_iter().collect::<String>(), there, "{stage:?}");
+            let warns = rows(&st, Island::Music).iter().filter(|r| matches!(r, Row::Warn(_))).count();
+            assert_eq!(warns, matches!(stage, Stage::Out(Some(_)) | Stage::Stuck) as usize, "{stage:?}");
+        }
+        // Who has an account can leave it without the island too.
+        st.cfg.bar.show(Island::Music, false);
+        st.spotify.stage = Stage::In;
+        assert_eq!(asks(&st), ['d']);
+        // What is no Client ID is told as that.
+        st.spotify.stage = Stage::None;
+        st.cfg.bar.show(Island::Music, true);
+        for (typed, wrong) in [("", false), ("  ", false), ("my app", true)] {
+            st.cfg.feeds.spotify = typed.into();
+            assert!(rows(&st, Island::Music).iter().any(|r| matches!(r, Row::Write { warn, sub, .. } if *warn == wrong && sub.is_empty() != wrong)), "{typed}");
         }
     }
     #[test]

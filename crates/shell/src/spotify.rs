@@ -1,0 +1,707 @@
+//! The user's own Spotify account: whether there is one, which songs are liked, and what is up next. Nothing of it is there
+//! without a Client ID in the settings, and nobody is asked before the user has signed in.
+//! What takes time runs on threads. Each answer carries the number of its question, and says nothing any more once another
+//! account, or none, has taken the place of the one it was about. No name of a song goes into a message.
+use crate::app::{App, Tick};
+use crate::jobs::{Link, Msg, Turn};
+use crate::state::*;
+use crate::views::topic;
+use smooth_core::i18n::{exact, tr};
+use smooth_core::spotify::{own_app, ClientId, Queue, Trouble, Words};
+use smooth_platform::media::Track;
+use smooth_platform::spotify::{delete, file, Account};
+use smooth_platform::util::{self, thread};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// How long, in milliseconds, a new song has to be there before anybody is asked, as with the words.
+const SETTLED: u64 = 700;
+/// Spotify may be a moment behind and still name the song before. Then it is asked once more.
+const BEHIND: Duration = Duration::from_secs(3);
+/// So many songs are remembered.
+const KEPT: usize = 24;
+
+/// Which account the answers are about.
+static ACCOUNT: Turn = Turn::new();
+/// Which sign-in is waited for.
+static SIGN_IN: Turn = Turn::new();
+/// The account that is open. Held while it makes way for another, so that this happens one after the other.
+static OPEN: Mutex<Option<Arc<Account>>> = Mutex::new(None);
+
+/// What somebody can ask for.
+#[derive(Clone)]
+pub enum Ask {
+    Connect,
+    /// Stop waiting for the browser.
+    Cancel,
+    Leave,
+    /// Like the song or take that back, whichever it is not. It is the one that was painted, not what may play by now.
+    Like(Id),
+    /// Show what is up next, or go back.
+    Queue,
+}
+/// What the threads tell. `Signed` is about a sign-in, all the others are about an account.
+pub enum News {
+    /// The one that is open now, and whether nothing is left of the one before.
+    Opened(Option<Arc<Account>>, bool),
+    /// Disconnected. Is its file gone too?
+    Left(bool),
+    Signed(u64, Result<(), Trouble>),
+    Liked(Id, Result<bool, Trouble>),
+    Set(Id, bool, Result<(), Trouble>),
+    Queue(Id, Result<Queue, Trouble>),
+}
+
+/// How things stand with the account.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Stage {
+    /// There is no Client ID.
+    #[default]
+    None,
+    /// The file is being read.
+    Opening,
+    /// Nobody is signed in. With what went wrong the last time.
+    Out(Option<Trouble>),
+    /// For the browser.
+    Waiting,
+    In,
+    Leaving,
+    /// Signed out, but the file is still there, so the next start would find it.
+    Stuck,
+}
+
+/// A song as its player names it. It is not to be printed, so it cannot be.
+#[derive(Clone)]
+pub struct Id {
+    title: String,
+    artist: String,
+    duration: f64,
+}
+impl Id {
+    fn of(t: &Track) -> Option<Id> {
+        // Without both it could not be compared with what Spotify says.
+        (!t.title.trim().is_empty() && !t.artist.trim().is_empty()).then(|| Id { title: t.title.clone(), artist: t.artist.clone(), duration: t.duration })
+    }
+}
+impl PartialEq for Id {
+    fn eq(&self, o: &Id) -> bool {
+        // The exact length may only be known while playing.
+        (&self.title, &self.artist) == (&o.title, &o.artist) && (self.duration - o.duration).abs() < 1.5
+    }
+}
+
+/// What is known about a song.
+#[derive(Clone, Copy, PartialEq)]
+enum Like {
+    /// The answer is on its way. `again`: it has been asked before.
+    Asked { again: bool },
+    /// Spotify was at another song. When to ask once more.
+    Behind(Instant),
+    /// `sure` is what Spotify has, `shown` what the user wants, and `sent` whether Spotify is being told.
+    Known { sure: bool, shown: bool, sent: bool },
+    /// There is no telling, or nothing to like: a file of the user's own, a podcast, an advert.
+    Unknown,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    Nothing,
+    Ask,
+    Wait(Duration),
+}
+#[derive(Default)]
+struct Likes(Vec<(Id, Like)>);
+impl Likes {
+    fn get(&self, id: &Id) -> Option<Like> {
+        self.0.iter().find(|k| k.0 == *id).map(|k| k.1)
+    }
+    fn put(&mut self, id: Id, l: Like) {
+        self.0.retain(|k| k.0 != id);
+        if self.0.len() >= KEPT {
+            self.0.remove(0);
+        }
+        self.0.push((id, l));
+    }
+    /// The player was opened: what came to nothing may be asked again.
+    fn opened(&mut self) {
+        self.0.retain(|k| k.1 != Like::Unknown);
+    }
+    fn step(&self, id: &Id, now: Instant) -> Step {
+        match self.get(id) {
+            None => Step::Ask,
+            Some(Like::Behind(at)) if at <= now => Step::Ask,
+            Some(Like::Behind(at)) => Step::Wait(at - now),
+            Some(_) => Step::Nothing,
+        }
+    }
+    fn asked(&mut self, id: Id) {
+        let again = matches!(self.get(&id), Some(Like::Behind(_)));
+        self.put(id, Like::Asked { again });
+    }
+    fn answered(&mut self, id: Id, r: Result<bool, Trouble>, now: Instant) {
+        let Some(Like::Asked { again }) = self.get(&id) else { return };
+        let l = match r {
+            Ok(on) => Like::Known { sure: on, shown: on, sent: false },
+            Err(Trouble::OtherSong) if !again => Like::Behind(now + BEHIND),
+            Err(_) => Like::Unknown,
+        };
+        self.put(id, l);
+    }
+    /// The heart was pressed. Returns what Spotify is to be told, unless it is still being told something.
+    fn pressed(&mut self, id: &Id) -> Option<bool> {
+        let Some(Like::Known { sure, shown, sent }) = self.get(id) else { return None };
+        let (shown, tell) = (!shown, !sent && !shown != sure);
+        self.put(id.clone(), Like::Known { sure, shown, sent: sent || tell });
+        tell.then_some(shown)
+    }
+    /// Spotify was told. Returns what to tell next, if somebody has pressed again in the meantime.
+    fn told(&mut self, id: &Id, on: bool, done: bool) -> Option<bool> {
+        let Some(Like::Known { sure, shown, .. }) = self.get(id) else { return None };
+        let sure = if done { on } else { sure };
+        // What did not work is taken back, and not tried again by itself.
+        let (shown, sent) = if done { (shown, shown != sure) } else { (sure, false) };
+        self.put(id.clone(), Like::Known { sure, shown, sent });
+        sent.then_some(shown)
+    }
+    fn shown(&self, id: &Id) -> Option<bool> {
+        match self.get(id) {
+            Some(Like::Known { shown, .. }) => Some(shown),
+            _ => None,
+        }
+    }
+}
+
+/// What there is to be shown in the place of the queue.
+#[derive(Clone)]
+pub enum List {
+    Coming,
+    Here(Rc<Queue>),
+    Failed(Trouble),
+}
+/// What is up next. Closed, it asks for nothing.
+#[derive(Default)]
+struct Up {
+    open: bool,
+    /// Just opened: what is there may be old.
+    stale: bool,
+    list: Option<(Id, List)>,
+    asked: Option<Id>,
+}
+impl Up {
+    fn toggle(&mut self) {
+        self.open = !self.open;
+        self.stale = self.open;
+    }
+    fn wants(&self, id: &Id) -> bool {
+        self.open && self.asked.as_ref() != Some(id) && (self.stale || self.list.as_ref().is_none_or(|l| l.0 != *id))
+    }
+    /// For a song that has just begun it is what was up next before, without that song.
+    fn list(&self, id: &Id) -> List {
+        match &self.list {
+            Some((of, l)) if of == id => l.clone(),
+            Some((_, List::Here(q))) => q.after(&id.title, &id.artist).map_or(List::Coming, |q| List::Here(Rc::new(q))),
+            _ => List::Coming,
+        }
+    }
+    fn asked(&mut self, id: Id) {
+        // One that failed is not on the screen while it is tried again.
+        let list = Some(self.list(&id)).filter(|l| !matches!(l, List::Failed(_))).unwrap_or(List::Coming);
+        (self.list, self.asked, self.stale) = (Some((id.clone(), list)), Some(id), false);
+    }
+    fn answered(&mut self, id: Id, r: Result<Queue, Trouble>) {
+        if self.asked.as_ref() != Some(&id) {
+            return;
+        }
+        self.asked = None;
+        let list = match r {
+            Ok(q) => List::Here(Rc::new(q.after(&id.title, &id.artist).unwrap_or(q))),
+            Err(t) => List::Failed(t),
+        };
+        self.list = Some((id, list));
+    }
+}
+
+#[derive(Default)]
+pub struct Spotify {
+    pub stage: Stage,
+    account: Option<Arc<Account>>,
+    likes: Likes,
+    up: Up,
+    /// The player was open the last time somebody looked.
+    there: bool,
+    /// The song it showed.
+    song: Option<Id>,
+}
+impl Spotify {
+    /// The player opens with the words, not with the queue.
+    pub fn seen(&mut self, there: bool) {
+        if there && !std::mem::replace(&mut self.there, there) {
+            self.up.open = false;
+            self.likes.opened();
+        }
+        self.there = there;
+    }
+}
+
+impl State {
+    /// The song that Spotify's own app plays, while there is an account to ask about it.
+    pub fn on_spotify(&self) -> Option<Id> {
+        self.track.as_ref().filter(|t| self.spotify.stage == Stage::In && self.music_shown() && own_app(&t.app)).and_then(Id::of)
+    }
+    /// Is the song liked? `None`: nobody knows, or it cannot be.
+    pub fn liked(&self) -> Option<bool> {
+        self.spotify.likes.shown(&self.on_spotify()?)
+    }
+    /// What is up next, while it is to be shown.
+    pub fn up_next(&self) -> Option<List> {
+        self.on_spotify().filter(|_| self.spotify.up.open).map(|id| self.spotify.up.list(&id))
+    }
+    /// An account nobody has, and something that nobody has said about the song that plays, for pictures and tests.
+    pub fn made_up_spotify(&mut self, liked: Option<bool>, queue: Option<List>) {
+        self.spotify = Spotify { stage: Stage::In, ..Default::default() };
+        let Some(id) = self.track.as_ref().and_then(Id::of) else { return };
+        if let Some(on) = liked {
+            self.spotify.likes.put(id.clone(), Like::Known { sure: on, shown: on, sent: false });
+        }
+        (self.spotify.up.open, self.spotify.up.list) = (queue.is_some(), queue.map(|q| (id, q)));
+    }
+}
+
+/// What to say about it, and what to do.
+pub fn advice(t: Trouble) -> String {
+    let wait = |s: u64| tr("Spotify asks for a pause. Try again in {}.").replace("{}", &exact(s.clamp(1, 30 * 86400) as i64));
+    match t {
+        Trouble::Busy(s) | Trouble::Quota(s) => return wait(s),
+        Trouble::SignedOut => tr("Nobody is signed in to Spotify. Connect in the settings of the music island."),
+        Trouble::Ended => tr("Spotify has ended the connection, as it does after 180 days. Connect again."),
+        Trouble::Declined => tr("You have declined on Spotify's page. If you did not mean to, connect once more."),
+        Trouble::Cancelled => tr("The sign-in was cancelled."),
+        Trouble::TooLate => tr("Nothing came back from the browser. If it showed an error, compare the Client ID and the redirect address with the dashboard."),
+        Trouble::NoBrowser => tr("The browser did not open. Choose a default browser in Windows, then connect once more."),
+        Trouble::Local => tr("Windows did not let Smooth wait for the browser or keep the sign-in. Restart Smooth, then connect once more."),
+        Trouble::BadClient => tr("Spotify does not know this Client ID. Copy it from the dashboard once more."),
+        Trouble::Offline => tr("Spotify cannot be reached. Check the internet connection and try again."),
+        Trouble::Theirs => tr("Spotify has a problem of its own. Try again later."),
+        Trouble::Forbidden => tr("Spotify does not allow this. It takes Premium, and the account has to be among the users of your app in the dashboard."),
+        Trouble::NotFound => tr("Spotify is not active on any device. Play a song there first."),
+        Trouble::Nothing => tr("This cannot be liked on Spotify."),
+        Trouble::OtherSong => tr("Spotify was at another song. Try again."),
+        Trouble::Unclear => tr("Spotify gave an answer that Smooth does not understand. Try again later."),
+    }
+    .into()
+}
+
+/// The same for the pill, which has room for one short line: only what is wrong.
+pub fn short(t: Trouble) -> String {
+    let all = advice(t);
+    match t {
+        Trouble::Busy(_) | Trouble::Quota(_) => all,
+        _ => all.split_inclusive(['.', '。']).next().unwrap_or_default().into(),
+    }
+}
+
+/// Let another account, or none, take the place of the one that is open. Returns nothing if there is a newer change, which
+/// then does all of this, and otherwise the new one and whether nothing is left of the old one.
+fn exchange(open: &Mutex<Option<Arc<Account>>>, client: Option<ClientId>, file: &Path, first: bool, counts: impl Fn() -> bool) -> Option<(Option<Arc<Account>>, bool)> {
+    let mut open = open.lock().unwrap_or_else(PoisonError::into_inner);
+    if !counts() {
+        return None;
+    }
+    let gone = match open.take() {
+        Some(old) => old.disconnect().is_ok(),
+        // At the start the file is what the last run has left for this one.
+        None => first || delete(file).is_ok(),
+    };
+    *open = client.map(|c| Arc::new(Account::open(c, file.into())));
+    Some((open.clone(), gone))
+}
+
+fn send(link: &Link, turn: u64, n: News) {
+    link.send(Msg::Spotify(turn, n));
+}
+/// Ask the account something, on a thread of its own.
+fn ask(link: &Link, account: &Arc<Account>, turn: u64, f: impl FnOnce(&Account) -> News + Send + 'static) {
+    let (link, account) = (link.clone(), account.clone());
+    thread("spotify", move || send(&link, turn, f(&account)));
+}
+
+impl App {
+    /// The Client ID is another one, or this is the start (`first`).
+    pub fn open_spotify(&mut self, first: bool) {
+        let client = self.st.cfg.feeds.spotify();
+        if let Some(old) = &self.st.spotify.account {
+            old.cancel();
+        }
+        SIGN_IN.next();
+        let turn = ACCOUNT.next();
+        self.st.spotify = Spotify { stage: if client.is_some() { Stage::Opening } else { Stage::None }, there: self.st.spotify.there, ..Default::default() };
+        self.dirty |= topic::SPOTIFY;
+        if first && client.is_none() {
+            return;
+        }
+        let link = self.link.clone();
+        thread("spotify", move || {
+            if let Some((account, gone)) = exchange(&OPEN, client, &file(), first, || ACCOUNT.counts(turn)) {
+                send(&link, turn, News::Opened(account, gone));
+            }
+        });
+    }
+
+    pub fn ask_spotify(&mut self, a: Ask) {
+        let Some(account) = self.st.spotify.account.clone() else { return };
+        let stage = self.st.spotify.stage;
+        self.dirty |= topic::SPOTIFY;
+        match a {
+            Ask::Connect if matches!(stage, Stage::Out(_)) => {
+                self.st.spotify.stage = Stage::Waiting;
+                // The browser is to come forward.
+                self.expect();
+                let words = Words { done: tr("You can close this page and go back to Smooth.").into(), failed: tr("Smooth was not connected. You can close this page.").into() };
+                let (sign, hands_off) = (SIGN_IN.next(), self.run.hands_off);
+                ask(&self.link, &account, ACCOUNT.now(), move |a| {
+                    // Cancelled before it began, it does not open anything.
+                    News::Signed(sign, a.sign_in(&words, |page| SIGN_IN.counts(sign) && !hands_off && util::open(page)))
+                });
+            }
+            Ask::Cancel if stage == Stage::Waiting => {
+                SIGN_IN.next();
+                account.cancel();
+                self.st.spotify.stage = Stage::Out(None);
+            }
+            Ask::Leave if matches!(stage, Stage::In | Stage::Stuck) => {
+                self.st.spotify = Spotify { stage: Stage::Leaving, account: Some(account.clone()), there: self.st.spotify.there, ..Default::default() };
+                ask(&self.link, &account, ACCOUNT.next(), |a| {
+                    // One that is not open any more has gone already, and the file may be that of the next.
+                    let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+                    News::Left(!open.as_ref().is_some_and(|o| std::ptr::eq(o.as_ref(), a)) || a.disconnect().is_ok())
+                });
+            }
+            Ask::Like(id) => {
+                if let Some(on) = self.st.spotify.likes.pressed(&id) {
+                    self.tell_spotify(id, on);
+                }
+            }
+            Ask::Queue => {
+                self.st.spotify.up.toggle();
+                self.after(Tick::Spotify, 0);
+            }
+            _ => {}
+        }
+    }
+    fn tell_spotify(&self, id: Id, on: bool) {
+        let Some(account) = &self.st.spotify.account else { return };
+        ask(&self.link, account, ACCOUNT.now(), move |a| {
+            let r = a.like(&id.title, &id.artist, on).map(|_| ());
+            News::Set(id, on, r)
+        });
+    }
+
+    /// Whether the player is open, and with which song. Nobody is asked unless that has changed.
+    pub fn mind_spotify(&mut self) {
+        let id = if self.st.spotify.there { self.st.on_spotify() } else { None };
+        if id != self.st.spotify.song {
+            let begun = self.st.spotify.song.is_none();
+            match &id {
+                Some(_) => self.later(Tick::Spotify, if begun { 0 } else { SETTLED }),
+                None => self.cancel(Tick::Spotify),
+            }
+            self.st.spotify.song = id;
+        }
+    }
+    /// Ask about the song in the open player what is not known yet.
+    pub fn look_at_spotify(&mut self) {
+        let s = &mut self.st.spotify;
+        let Some((id, account)) = s.song.clone().zip(s.account.clone()) else { return };
+        let turn = ACCOUNT.now();
+        let step = s.likes.step(&id, Instant::now());
+        if s.up.wants(&id) {
+            s.up.asked(id.clone());
+            self.dirty |= topic::SPOTIFY;
+            let id = id.clone();
+            ask(&self.link, &account, turn, move |a| News::Queue(id, a.queue()));
+        }
+        match step {
+            Step::Nothing => {}
+            Step::Wait(d) => self.at(Tick::Spotify, Instant::now() + d),
+            Step::Ask => {
+                self.st.spotify.likes.asked(id.clone());
+                ask(&self.link, &account, turn, move |a| {
+                    let r = a.liked(&id.title, &id.artist).map(|(_, on)| on);
+                    News::Liked(id, r)
+                });
+            }
+        }
+    }
+
+    pub fn spotify_says(&mut self, turn: u64, n: News) {
+        if !ACCOUNT.counts(turn) {
+            return;
+        }
+        self.dirty |= topic::SPOTIFY;
+        // Closed settings do not show how it went.
+        let away = !matches!(self.panel(), Some(What::Settings(_)));
+        let s = &mut self.st.spotify;
+        let signed_in = s.account.as_ref().is_some_and(|a| a.signed_in());
+        let mut trouble = None;
+        match n {
+            News::Opened(a, gone) => {
+                s.stage = match &a {
+                    None => Stage::None,
+                    Some(a) if a.signed_in() => Stage::In,
+                    Some(_) => Stage::Out(None),
+                };
+                s.account = a;
+                if !gone {
+                    self.say(tr("The old sign-in could not be deleted"), tr("It is spotify.bin in the folder with your data"));
+                }
+            }
+            News::Left(gone) => s.stage = if gone { Stage::Out(None) } else { Stage::Stuck },
+            // Too late to cancel is signed in too.
+            News::Signed(..) if signed_in => {
+                s.stage = Stage::In;
+                if away {
+                    self.say("Spotify", tr("Connected"));
+                }
+            }
+            News::Signed(sign, r) => {
+                if let Some(t) = r.err().filter(|_| SIGN_IN.counts(sign)) {
+                    s.stage = Stage::Out(Some(t).filter(|t| *t != Trouble::Cancelled));
+                    if away && t != Trouble::Cancelled {
+                        self.say(tr("Spotify is not connected"), tr("The settings of the music island say why"));
+                    }
+                }
+            }
+            News::Liked(id, r) => {
+                trouble = r.err();
+                let (now, here) = (Instant::now(), s.song.as_ref() == Some(&id));
+                s.likes.answered(id.clone(), r, now);
+                if let (true, Step::Wait(d)) = (here, s.likes.step(&id, now)) {
+                    self.at(Tick::Spotify, now + d);
+                }
+            }
+            News::Set(id, on, r) => {
+                trouble = r.err();
+                match s.likes.told(&id, on, r.is_ok()) {
+                    Some(next) => self.tell_spotify(id, next),
+                    // An end is told below.
+                    None => {
+                        if let Some(t) = r.err().filter(|t| *t != Trouble::Ended) {
+                            self.say(tr("That did not work"), &short(t));
+                        }
+                    }
+                }
+            }
+            News::Queue(id, r) => {
+                trouble = r.as_ref().err().copied();
+                s.up.answered(id, r);
+            }
+        }
+        // Spotify may take the account back at any time, or another copy of the program has signed out.
+        if trouble.is_some() && !signed_in && self.st.spotify.stage == Stage::In {
+            self.st.spotify.stage = Stage::Out(trouble.filter(|t| *t == Trouble::Ended));
+            if trouble == Some(Trouble::Ended) {
+                self.say(tr("Spotify has ended the connection"), tr("Connect again in the settings of the music island"));
+            }
+        }
+    }
+    /// The program ends.
+    pub fn leave_spotify(&self) {
+        SIGN_IN.next();
+        if let Some(a) = &self.st.spotify.account {
+            a.cancel();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::song;
+    use smooth_core::spotify::Song;
+
+    const NEVER: Trouble = Trouble::Offline;
+    fn id(title: &str) -> Id {
+        Id { title: title.into(), artist: "Band".into(), duration: 200.0 }
+    }
+    fn next(titles: &[&str]) -> Queue {
+        let song = |t: &&str| Song { id: None, title: t.to_string(), artists: vec!["Band".into()], album: String::new(), seconds: 200, cover: None };
+        Queue { now: None, next: titles.iter().map(song).collect() }
+    }
+    fn titles(l: &List) -> Option<Vec<&str>> {
+        match l {
+            List::Here(q) => Some(q.next.iter().map(|s| s.title.as_str()).collect()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_song_is_asked_about_once() {
+        let (mut l, now) = (Likes::default(), Instant::now());
+        assert_eq!(l.step(&id("A"), now), Step::Ask);
+        l.asked(id("A"));
+        assert_eq!((l.step(&id("A"), now), l.shown(&id("A"))), (Step::Nothing, None));
+        // Meanwhile another one. The answer stays with the song it is about.
+        l.asked(id("B"));
+        l.answered(id("A"), Ok(true), now);
+        assert_eq!((l.shown(&id("A")), l.shown(&id("B"))), (Some(true), None));
+        l.opened();
+        assert_eq!(l.step(&id("A"), now), Step::Nothing);
+        // One that nobody has asked for is thrown away.
+        l.answered(id("C"), Ok(true), now);
+        assert_eq!(l.shown(&id("C")), None);
+        for n in 0..100 {
+            l.asked(id(&n.to_string()));
+        }
+        assert_eq!(l.0.len(), KEPT);
+    }
+    #[test]
+    fn what_came_to_nothing_waits_until_the_player_is_opened_again() {
+        let (mut l, now) = (Likes::default(), Instant::now());
+        for t in [Trouble::Offline, Trouble::Nothing, Trouble::Busy(60)] {
+            l.asked(id("A"));
+            l.answered(id("A"), Err(t), now);
+            assert_eq!((l.step(&id("A"), now + Duration::from_secs(900)), l.shown(&id("A")), l.pressed(&id("A"))), (Step::Nothing, None, None));
+            l.opened();
+            assert_eq!(l.step(&id("A"), now), Step::Ask);
+        }
+    }
+    #[test]
+    fn spotify_may_be_behind_once() {
+        let (mut l, now) = (Likes::default(), Instant::now());
+        l.asked(id("A"));
+        l.answered(id("A"), Err(Trouble::OtherSong), now);
+        assert_eq!((l.step(&id("A"), now), l.step(&id("A"), now + BEHIND)), (Step::Wait(BEHIND), Step::Ask));
+        l.asked(id("A"));
+        l.answered(id("A"), Err(Trouble::OtherSong), now);
+        assert_eq!(l.step(&id("A"), now + BEHIND * 9), Step::Nothing);
+    }
+    #[test]
+    fn a_heart_shows_what_was_pressed_and_takes_it_back() {
+        let mut l = Likes::default();
+        let a = id("A");
+        assert_eq!(l.pressed(&a), None, "nobody knows yet");
+        l.asked(a.clone());
+        assert_eq!(l.pressed(&a), None);
+        l.answered(a.clone(), Ok(false), Instant::now());
+        assert_eq!((l.pressed(&a), l.shown(&a)), (Some(true), Some(true)));
+        assert_eq!((l.told(&a, true, true), l.shown(&a)), (None, Some(true)));
+        // It did not work.
+        assert_eq!((l.pressed(&a), l.shown(&a)), (Some(false), Some(false)));
+        assert_eq!((l.told(&a, false, false), l.shown(&a)), (None, Some(true)));
+        // Pressed again and again: one request at a time, and the last one counts.
+        assert_eq!((l.pressed(&a), l.pressed(&a), l.pressed(&a)), (Some(false), None, None));
+        assert_eq!((l.told(&a, false, true), l.shown(&a)), (None, Some(false)));
+        assert_eq!((l.pressed(&a), l.pressed(&a)), (Some(true), None));
+        assert_eq!((l.told(&a, true, true), l.shown(&a)), (Some(false), Some(false)));
+        assert_eq!((l.told(&a, false, true), l.pressed(&a)), (None, Some(true)));
+        assert_eq!(l.told(&id("gone"), true, false), None);
+    }
+    #[test]
+    fn the_queue_is_asked_for_only_while_it_is_open() {
+        let (mut u, a, b) = (Up::default(), id("A"), id("B"));
+        assert!(!u.wants(&a) && matches!(u.list(&a), List::Coming));
+        u.toggle();
+        assert!(u.wants(&a));
+        u.asked(a.clone());
+        assert!(!u.wants(&a));
+        u.answered(a.clone(), Ok(next(&["B", "C", "D"])));
+        assert_eq!((u.wants(&a), titles(&u.list(&a))), (false, Some(vec!["B", "C", "D"])));
+        // The next song: its queue is known until there is a newer one.
+        assert_eq!((u.wants(&b), titles(&u.list(&b))), (true, Some(vec!["C", "D"])));
+        u.asked(b.clone());
+        // An answer about the song before says nothing, and a late one of Spotify's still begins with this song.
+        u.answered(a.clone(), Ok(next(&["X"])));
+        assert_eq!(titles(&u.list(&b)), Some(vec!["C", "D"]));
+        u.answered(b.clone(), Ok(next(&["B", "C", "D", "E"])));
+        assert_eq!(titles(&u.list(&b)), Some(vec!["C", "D", "E"]));
+        // One that comes out of turn.
+        assert!(matches!(u.list(&id("Z")), List::Coming) && u.wants(&id("Z")));
+        u.toggle();
+        assert!(!u.wants(&a) && !u.wants(&id("Z")));
+        // Opened again it is asked for again, and what was there stays that long.
+        u.toggle();
+        assert!(u.wants(&b) && titles(&u.list(&b)).is_some());
+        u.asked(b.clone());
+        u.answered(b.clone(), Err(NEVER));
+        assert!(matches!(u.list(&b), List::Failed(NEVER)) && !u.wants(&b));
+        u.toggle();
+        u.toggle();
+        u.asked(b.clone());
+        assert!(matches!(u.list(&b), List::Coming));
+    }
+    #[test]
+    fn only_the_player_of_spotify_and_only_with_an_account() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.track = Some(Track { app: "Spotify.exe".into(), artist: "Band".into(), duration: 200.0, ..song(true) });
+        assert!(st.on_spotify().is_none(), "nobody is signed in");
+        st.made_up_spotify(Some(true), Some(List::Coming));
+        assert!(st.liked() == Some(true) && st.up_next().is_some());
+        // The answer is about that song.
+        st.track.as_mut().unwrap().title = "Another".into();
+        assert!(st.on_spotify().is_some() && st.liked().is_none());
+        for app in ["SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "MSEdge", "Player"] {
+            st.track.as_mut().unwrap().app = app.into();
+            assert_eq!((st.on_spotify().is_some(), st.up_next().is_some()), (app.starts_with("Spotify"), app.starts_with("Spotify")), "{app}");
+        }
+        st.track.as_mut().unwrap().app = "Spotify.exe".into();
+        st.cfg.bar.music_top = false;
+        assert!(st.on_spotify().is_none(), "there is no player for it");
+        st.cfg.bar.music_top = true;
+        st.track.as_mut().unwrap().artist.clear();
+        assert!(st.on_spotify().is_none(), "nobody could compare it");
+        st.track.as_mut().unwrap().artist = "Band".into();
+        st.spotify.stage = Stage::Out(Some(Trouble::Ended));
+        assert!(st.on_spotify().is_none());
+    }
+    #[test]
+    fn the_player_opens_with_the_words() {
+        let mut s = Spotify::default();
+        s.seen(true);
+        s.up.toggle();
+        s.seen(true);
+        assert!(s.up.open);
+        s.seen(false);
+        // While it goes it looks as it did.
+        assert!(s.up.open);
+        s.seen(true);
+        assert!(!s.up.open);
+    }
+    /// Nobody at Spotify hears of any of this: opening reads a file, and disconnecting deletes it.
+    #[test]
+    fn one_account_makes_way_for_another() {
+        let dir = std::env::temp_dir().join(format!("smooth-accounts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, open) = (dir.join("spotify.bin"), Mutex::new(None));
+        let client = |n: char| ClientId::parse(&n.to_string().repeat(32));
+        let write = || std::fs::write(&file, "x").unwrap();
+        write();
+        let (a, gone) = exchange(&open, client('a'), &file, true, || true).unwrap();
+        assert!(a.is_some() && gone && file.exists(), "what the last run has left is for this one");
+        // Somebody has typed on in the meantime.
+        assert!(exchange(&open, client('b'), &file, false, || false).is_none());
+        assert!(file.exists() && open.lock().unwrap().as_ref().is_some_and(|o| Arc::ptr_eq(o, a.as_ref().unwrap())));
+        let (b, gone) = exchange(&open, client('b'), &file, false, || true).unwrap();
+        assert!(b.is_some_and(|b| !Arc::ptr_eq(&b, &a.unwrap())) && gone && !file.exists());
+        write();
+        let (none, gone) = exchange(&open, None, &file, false, || true).unwrap();
+        assert!(none.is_none() && gone && !file.exists() && open.lock().unwrap().is_none());
+        // Emptied before the first one was open: its file goes all the same.
+        write();
+        assert!(exchange(&open, None, &file, false, || true).is_some_and(|r| r.1) && !file.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn every_trouble_has_its_own_words() {
+        use Trouble::*;
+        let all = [SignedOut, Ended, Declined, Cancelled, TooLate, NoBrowser, Local, BadClient, Offline, Theirs, Forbidden, NotFound, Busy(90), Nothing, OtherSong, Unclear];
+        let texts: std::collections::HashSet<String> = all.map(advice).into();
+        assert!(texts.len() == all.len() && texts.iter().all(|t| t.len() > 20 && t.ends_with('.') && !t.contains("{}")));
+        // What a press of the heart can meet has to fit in the pill.
+        let met = [Offline, Theirs, Forbidden, NotFound, Busy(90), Quota(86400), Nothing, OtherSong, Unclear];
+        assert!(met.map(short).iter().all(|t| t.chars().count() < 60 && t.ends_with('.')));
+        assert!(advice(Busy(90)).contains("1m 30s") && advice(Quota(u64::MAX)).contains("30d"));
+    }
+}

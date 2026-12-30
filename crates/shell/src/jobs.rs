@@ -28,6 +28,13 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 /// about was removed from the settings. Each answer carries the number of its question.
 pub struct Turn(AtomicU64);
 impl Turn {
+    pub const fn new() -> Turn {
+        Turn(AtomicU64::new(0))
+    }
+    /// The question that counts.
+    pub fn now(&self) -> u64 {
+        self.0.load(SeqCst)
+    }
     /// Another question: answers to the ones before no longer count.
     pub fn next(&self) -> u64 {
         self.0.fetch_add(1, SeqCst) + 1
@@ -36,11 +43,11 @@ impl Turn {
         self.0.load(SeqCst) == turn
     }
 }
-pub static WEATHER: Turn = Turn(AtomicU64::new(0));
-pub static TOWNS: Turn = Turn(AtomicU64::new(0));
-pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
-pub static GITHUB: Turn = Turn(AtomicU64::new(0));
-pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
+pub static WEATHER: Turn = Turn::new();
+pub static TOWNS: Turn = Turn::new();
+pub static CALENDARS: Turn = Turn::new();
+pub static GITHUB: Turn = Turn::new();
+pub static DOCUMENTS: Turn = Turn::new();
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -66,6 +73,8 @@ pub enum Msg {
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
+    /// The number is that of the account.
+    Spotify(u64, crate::spotify::News),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     /// Pictures dropped on the bar that were no files, and the text that came with them.

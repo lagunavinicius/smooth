@@ -682,6 +682,7 @@ impl App {
                 })
             }
             Act::Engine(a) => self.engine_act(a),
+            Act::Spotify(a) => self.ask_spotify(a),
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -1119,7 +1120,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::Spotify => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1142,6 +1143,7 @@ impl App {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
             }
+            Field::Spotify => self.set(|c| c.feeds.spotify = t),
             _ => {}
         }
     }

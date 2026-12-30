@@ -65,6 +65,8 @@ pub enum Tick {
     Second,
     /// Look for the words of the song.
     Lyrics,
+    /// Ask about the song in the open player.
+    Spotify,
     /// Another word of them is being sung.
     Sung,
     /// The next second on the clock of the bar.
@@ -650,6 +652,7 @@ impl App {
         }
         a.look_at_keyboard();
         a.look_for_drives();
+        a.open_spotify(true);
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -771,6 +774,7 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u64) {
+        self.st.spotify.seen(self.panel() == Some(&What::Music));
         let was = self.st.lyrics.beside && self.panel() == Some(&What::Music);
         self.st.lyrics.beside = crate::lyrics::beside(was, &self.st.words());
         let mut failed = false;
@@ -878,6 +882,7 @@ impl App {
             let _ = self.to.batteries.send(os::peripherals::Cmd::Show(batteries));
         }
         self.mind_engine();
+        self.mind_spotify();
         // Only the whole island has the seconds.
         if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.out(Island::Status) && !self.game) {
             self.cancel(Tick::Clock);
@@ -1005,6 +1010,7 @@ impl App {
                 self.dirty |= topic::TIMER | if self.st.song_runs() && (self.progress() || self.music_card()) { topic::MEDIA } else { 0 };
             }
             Tick::Lyrics => self.look_for_words(),
+            Tick::Spotify => self.look_at_spotify(),
             Tick::Sung => self.dirty |= topic::LYRICS,
             Tick::Stats => {
                 self.looks = self.looks.saturating_add(1);
@@ -1693,6 +1699,7 @@ impl App {
                     self.after(Tick::Lyrics, 0);
                 }
             }
+            Msg::Spotify(turn, n) => self.spotify_says(turn, n),
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
                 let Some(v) = active_levels(self.listening.is_some(), playing, v) else { return };
@@ -3045,7 +3052,7 @@ impl App {
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github), (Field::Spotify, &c.feeds.spotify)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -4001,6 +4008,10 @@ impl App {
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
+        // The same one, only written in another way, stays signed in.
+        if was.feeds.spotify() != now.feeds.spotify() {
+            self.open_spotify(false);
+        }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
             self.windows();
         }
@@ -4117,6 +4128,7 @@ impl App {
         self.screen_time();
         self.save_now();
         self.st.making.iter().for_each(|m| m.stop.store(true, Relaxed));
+        self.leave_spotify();
         audio::stop_listening();
         keys::stop();
         tray::stop();

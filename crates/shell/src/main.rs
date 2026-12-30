@@ -17,6 +17,7 @@ mod overlay;
 mod pick;
 mod render;
 mod search;
+mod spotify;
 mod start;
 mod state;
 mod surface;

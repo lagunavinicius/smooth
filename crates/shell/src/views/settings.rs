@@ -5,6 +5,7 @@ use super::welcome::mark;
 use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{english, percent, plural, tr};
@@ -313,8 +314,13 @@ impl List<'_, '_, '_> {
                 let (glyph, title) = page(to);
                 self.lead(Some(glyph), title, sub, Act::Open(What::Settings(to)));
             }
-            Row::Write { title, sub, field, hint } => self.field(title, sub, field, &hint),
+            Row::Only { title, sub, label, act } => self.button(title, sub, label, act),
+            Row::Write { title, sub, warn, field, hint } => {
+                self.warn = warn;
+                self.field(title, sub, field, &hint)
+            }
             Row::Note(s) => self.note(s),
+            Row::Warn(s) => self.say(&s, self.ui.c.warn),
         }
     }
     /// A slider with the number it stands for.
@@ -341,6 +347,9 @@ impl List<'_, '_, '_> {
         }
     }
     fn note(&mut self, s: &str) {
+        self.say(s, self.ui.c.dim);
+    }
+    fn say(&mut self, s: &str, ink: Color) {
         if self.find.is_some() {
             return;
         }
@@ -348,7 +357,7 @@ impl List<'_, '_, '_> {
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
         if !self.dry {
-            self.ui.para(s, rect(r.x + 4.0, r.y + 4.0, w, h), 12.5, self.ui.c.dim);
+            self.ui.para(s, rect(r.x + 4.0, r.y + 4.0, w, h), 12.5, ink);
         }
     }
 }
@@ -1185,6 +1194,9 @@ fn privacy(l: &mut List) {
     } else {
         tr("Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.")
     });
+    l.note(tr(
+        "Spotify is left alone until you connect an account. From then on, while the player of the music island is open and Spotify's own app plays, Spotify is asked which song that is and whether you like it, and what is up next if you want to see it. The sign-in stays encrypted on this PC until you disconnect.",
+    ));
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
@@ -1317,6 +1329,7 @@ mod tests {
         let (pages, names) = found("magnify");
         assert_eq!((pages, names.last().map(|n| n.as_str())), (vec![Page::Apps], Some("Magnify icons")));
         assert_eq!(found("lyrics").0, [Page::Island(Island::Music)]);
+        assert!(found("Spotify").0.contains(&Page::Island(Island::Music)) && found("client id").0 == [Page::Island(Island::Music)]);
         assert_eq!(found("memory").0, [Page::Islands, Page::Island(Island::Memory), Page::Island(Island::Memory)]);
         assert_eq!(found("no such thing"), (vec![], vec![]));
     }
@@ -1354,6 +1367,7 @@ mod tests {
             "alerts.shows_of",
             "weather.town",
             "feeds.github",
+            "feeds.spotify",
             "feeds.calendars",
             "ai.sources",
             "ai.accounts",

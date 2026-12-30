@@ -4,6 +4,7 @@ use crate::arrange::Arrangement;
 use crate::color::Color;
 use crate::feeds::Town;
 use crate::place::Place;
+use crate::spotify::ClientId;
 use crate::stand::{has_summary, Rest, Stand};
 use crate::stash::Stash;
 use serde::de::DeserializeOwned;
@@ -198,6 +199,13 @@ pub fn site(address: &str) -> Option<&str> {
     let (host, path) = rest.split_at(rest.find(['/', '?', '#'])?);
     let plain = |s: &str| !s.contains(|c: char| c.is_whitespace() || c.is_control());
     (!host.is_empty() && !host.contains(['%', '@']) && path.contains("%s") && plain(rest)).then(|| host.strip_prefix("www.").unwrap_or(host))
+}
+
+impl Feeds {
+    /// What is no Client ID counts as none.
+    pub fn spotify(&self) -> Option<ClientId> {
+        ClientId::parse(&self.spotify)
+    }
 }
 
 impl SearchCfg {
@@ -1296,6 +1304,8 @@ pub struct Games {
 #[serde(default)]
 pub struct Feeds {
     pub github: String,
+    /// The Client ID of the user's own app at Spotify. Without one nothing about Spotify is loaded.
+    pub spotify: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
     /// Leave out what looks like a key, a token or a private key.
@@ -1569,7 +1579,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self { github: String::new(), spotify: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
     }
 }
 
@@ -2622,6 +2632,13 @@ mod tests {
             assert_eq!(c.general.language, lang);
         }
         assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
+    }
+    #[test]
+    fn what_is_no_client_id_counts_as_none() {
+        let id = |text: &str| Config::changed(text).map(|c| c.feeds.spotify().map(|i| i.text().to_string()));
+        let good = "0123456789abcdef0123456789abcdef";
+        assert_eq!(id(&format!("[feeds]\nspotify = \" {} \"", good.to_uppercase())), Some(Some(good.into())));
+        assert_eq!((id("[feeds]\nspotify = \"my app\""), id("[feeds]\nspotify = 5"), id("[feeds]")), (Some(None), Some(None), Some(None)));
     }
     #[test]
     fn one_bad_value_costs_one_value() {

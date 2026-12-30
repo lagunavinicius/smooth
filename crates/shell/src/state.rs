@@ -276,6 +276,8 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    /// The Client ID of an app at Spotify.
+    Spotify,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -543,6 +545,7 @@ pub enum Act {
     TrayMenu(usize),
     Wallpaper(String),
     Engine(crate::engine::Ask),
+    Spotify(crate::spotify::Ask),
     ScreenDay(i64),
     /// The window that runs a command.
     RunDialog,
@@ -879,6 +882,7 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub lyrics: Lyrics,
+    pub spotify: crate::spotify::Spotify,
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
@@ -1124,6 +1128,7 @@ impl State {
             cover: None,
             levels: Default::default(),
             lyrics: Lyrics::default(),
+            spotify: Default::default(),
             sound: Default::default(),
             mixer: false,
             net: Default::default(),

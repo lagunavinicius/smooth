@@ -128,9 +128,10 @@ fn own(st: &State, i: Island) -> Vec<Option<Item>> {
             },
             Row::Slide { title, value, slide, .. } => vec![slider(title, value, slide)],
             // Another panel would close the one the islands are being arranged with.
-            Row::Do { act: Act::Open(_), .. } if arranging => vec![],
+            Row::Do { act: Act::Open(_) | Act::Spotify(_), .. } if arranging => vec![],
+            Row::Do { title, act: act @ Act::Spotify(_), .. } => vec![Item::new(g::MUSIC, &title, act)],
             Row::Do { title, act, .. } => vec![Item::new(g::PIN, &title, act)],
-            Row::Lead { .. } | Row::Write { .. } | Row::Note(_) | Row::Head(_) => vec![],
+            Row::Lead { .. } | Row::Write { .. } | Row::Only { .. } | Row::Note(_) | Row::Warn(_) | Row::Head(_) => vec![],
         };
         add(new, list);
     }
@@ -685,6 +686,22 @@ mod tests {
         assert_eq!(v.iter().filter(|i| i.leads() && matches!(i.act, Act::Open(What::Menu(Menu::Part(Island::Music, Part::Colour))))).count(), 1);
         assert!(v.iter().all(|i| i.label != tr("Black") && i.label != tr("As the bar")));
         assert_eq!(choices(&st, Island::Music, Part::Colour).len(), 2);
+    }
+    /// The way to an account is on the page of the island. Only for the last step nobody has to go there.
+    #[test]
+    fn a_right_click_only_connects_spotify() {
+        use crate::spotify::{Ask, Stage};
+        let mut st = super::super::engine::tests::state();
+        st.cfg.bar.show(Island::Music, true);
+        let mut count = |stage, arranging: bool| {
+            st.spotify.stage = stage;
+            st.arranging = arranging.then(Arranging::default);
+            let all: Vec<Item> = items(&st, HERE, &if arranging { Menu::Choices(Island::Music) } else { Menu::Island(Island::Music) }).into_iter().flatten().collect();
+            assert!(!all.iter().any(|i| matches!(&i.act, Act::Copy(_) | Act::Spotify(Ask::Cancel | Ask::Leave)) || matches!(&i.act, Act::Url(u) if u.contains("spotify"))));
+            all.iter().filter(|i| matches!(i.act, Act::Spotify(Ask::Connect))).count()
+        };
+        assert_eq!([Stage::None, Stage::Waiting, Stage::In, Stage::Out(None)].map(|s| count(s, false)), [0, 0, 0, 1]);
+        assert_eq!(count(Stage::Out(None), true), 0);
     }
     /// What is chosen there is only tried out, and the panel in the middle stays.
     #[test]
