@@ -1215,7 +1215,7 @@ impl App {
             self.dirty |= topic::VIEW;
         }
         // What is left of the panel puts it away, if it is let go on that.
-        let over = self.st.arranges(self.screens[n].m.id) && !i.fixed() && self.over_panel(n, at);
+        let over = self.st.arranges(self.screens[n].m.id) && (!i.fixed() || c.out_of.is_some()) && self.over_panel(n, at);
         if let Some(t) = self.st.arranging.as_mut().and_then(|a| a.taken.as_mut()).filter(|t| t.over != over) {
             t.over = over;
             self.dirty |= topic::VIEW;
@@ -2020,6 +2020,9 @@ impl App {
                 let (here, menu) = (self.here(), What::Menu(if k == Key::Islands { Menu::Islands } else { Menu::System }));
                 if answer(self.shown.menu.as_ref().map(|p| (&p.what, p.monitor)), &menu, here, false) == Answer::Close {
                     return self.leave_menu();
+                }
+                if self.draft.is_some() && !self.may_leave() {
+                    return;
                 }
                 // Not where the button is now: an open panel has pushed it aside, and is about to go.
                 let start = self.screen(here).and_then(|s| crate::layout::start(&self.st, &self.gfx.shared, s.ctx));

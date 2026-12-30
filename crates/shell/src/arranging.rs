@@ -219,6 +219,9 @@ impl App {
     }
     /// Something is full screen there now. What was tried out waits until the islands are arranged again.
     pub fn give_way(&mut self) {
+        if self.draft.is_none() {
+            return;
+        }
         let d = self.draft.clone().filter(Draft::changed);
         self.end(false);
         self.waits = d;
@@ -323,5 +326,117 @@ impl App {
         if let Some(p) = s.page.stops().into_iter().find(is) {
             self.show_focus(Some((self.screens[n].input, slot, p)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tests::{screen, state};
+    use smooth_core::config::Edge;
+    use smooth_core::place::Anchor;
+    use smooth_core::rect;
+
+    #[test]
+    fn nothing_goes_into_the_file_before_it_is_saved() {
+        let mut cfg = Config::default();
+        assert!(put(&mut cfg, None, None, |c| c.bar.locked = true), "outside of it all is kept at once");
+        assert!(!put(&mut cfg, None, None, |c| c.bar.locked = true));
+        let first = cfg.clone();
+        let mut d = Draft::new(cfg.clone());
+        let hide = |i: Island| move |c: &mut Config| c.bar.show(i, false);
+        for how in [Trying::Step, Trying::Touch] {
+            assert!(!put(&mut cfg, Some(&mut d), Some(how), hide(if how == Trying::Step { Island::Ai } else { Island::Disk })));
+        }
+        assert!(!cfg.bar.has(Island::Ai) && !cfg.bar.has(Island::Disk), "but it is seen");
+        assert_eq!(*d.kept(), first);
+        // Something else in the program, such as a pinned app, is written down, and only that.
+        assert!(put(&mut cfg, Some(&mut d), None, |c| c.bar.pins = Some(vec!["a".into()])));
+        assert!(!cfg.bar.has(Island::Ai) && cfg.bar.pins.is_some());
+        assert_eq!(*d.kept(), Config { bar: smooth_core::config::Bar { pins: Some(vec!["a".into()]), ..first.bar.clone() }, ..first });
+        assert!(!put(&mut cfg, Some(&mut d), None, |c| c.bar.pins = Some(vec!["a".into()])));
+    }
+
+    const LEFT: (f32, f32) = (-1.0, 0.0);
+    const RIGHT: (f32, f32) = (1.0, 0.0);
+    const UP: (f32, f32) = (0.0, -1.0);
+    const DOWN: (f32, f32) = (0.0, 1.0);
+
+    #[test]
+    fn arrows_lead_along_the_row_and_out_of_it() {
+        let mut st = state();
+        let ctx = screen(1080.0);
+        let r = rect(900.0, 1030.0, 120.0, 40.0);
+        let go = |st: &State, i, by| moved(st, ctx, i, r, by, false);
+        let row = |st: &State| st.cfg.bar.in_rows().collect::<Vec<_>>();
+        let before = row(&st);
+        let at = before.iter().position(|i| *i == Island::Status).unwrap();
+        let a = go(&st, Island::Status, LEFT).unwrap();
+        st.cfg.bar.set_arrangement(a);
+        assert!(row(&st).iter().position(|i| *i == Island::Status).unwrap() < at || st.cfg.bar.zone(Island::Status) != Config::default().bar.zone(Island::Status));
+        // Against the edge there is nothing, and away from it is the rest of the screen.
+        assert_eq!(go(&st, Island::Pill, DOWN), None);
+        let a = go(&st, Island::Pill, UP).unwrap();
+        assert!(matches!(a.at(Island::Pill), Some(At::Free(_))));
+        // An upright bar has its row the other way.
+        st.cfg.bar.edge = Edge::Left;
+        assert!(go(&st, Island::Status, UP).is_some_and(|a| !matches!(a.at(Island::Status), Some(At::Free(_)))));
+        assert!(matches!(go(&st, Island::Status, RIGHT).unwrap().at(Island::Status), Some(At::Free(_))));
+        assert_eq!(go(&st, Island::Status, LEFT), None);
+    }
+    #[test]
+    fn arrows_move_a_free_island_by_a_step_and_back_into_the_row() {
+        let mut st = state();
+        let ctx = screen(1080.0);
+        let area = layout::free(&st, ctx);
+        let i = Island::Status;
+        let mut r = rect(700.0, 500.0, 200.0, 40.0);
+        st.cfg.bar.places.insert(i, Place::of(r, area));
+        let zone = st.cfg.bar.zone(i);
+        for (by, far) in [(LEFT, false), (UP, false), (RIGHT, true), (DOWN, true)] {
+            let a = moved(&st, ctx, i, r, by, far).unwrap();
+            let step = if far { LEAP } else { STEP };
+            r = r.offset(by.0 * step, by.1 * step);
+            let Some(At::Free(p)) = a.at(i) else { panic!() };
+            let is = p.lay((r.w, r.h), area);
+            assert!((is.x - r.x).abs() < 1.0 && (is.y - r.y).abs() < 1.0, "{is:?} {r:?}");
+            st.cfg.bar.set_arrangement(a);
+        }
+        // Down to the bar, and one more leads into it.
+        for _ in 0..100 {
+            let Some(a) = moved(&st, ctx, i, r, DOWN, true) else { panic!("it stays out") };
+            st.cfg.bar.set_arrangement(a);
+            let Some(p) = st.cfg.bar.places.get(&i) else {
+                assert_eq!(st.cfg.bar.zone(i), zone);
+                return;
+            };
+            r = p.lay((r.w, r.h), area);
+        }
+        panic!("it never got there");
+    }
+    #[test]
+    fn at_the_other_edges_an_arrow_goes_no_further() {
+        let mut st = state();
+        let ctx = screen(1080.0);
+        let area = layout::free(&st, ctx);
+        st.cfg.bar.places.insert(Island::Cpu, Place { anchor: Anchor::TopLeft, x: 0.0, y: 0.0 });
+        st.cfg.bar.show(Island::Cpu, true);
+        let r = rect(area.x, area.y, 150.0, 40.0);
+        assert_eq!((moved(&st, ctx, Island::Cpu, r, LEFT, true), moved(&st, ctx, Island::Cpu, r, UP, true)), (None, None));
+        assert!(moved(&st, ctx, Island::Cpu, r, RIGHT, false).is_some());
+    }
+    #[test]
+    fn the_music_hangs_at_the_top_and_comes_off_like_the_others() {
+        let mut st = state();
+        let ctx = screen(1080.0);
+        let r = rect(860.0, 0.0, 200.0, 40.0);
+        assert_eq!(moved(&st, ctx, Island::Music, r, UP, false), None);
+        let a = moved(&st, ctx, Island::Music, r, DOWN, false).unwrap();
+        assert!(matches!(a.at(Island::Music), Some(At::Free(_))));
+        st.cfg.bar.set_arrangement(a);
+        let top = layout::free(&st, ctx).y;
+        let a = moved(&st, ctx, Island::Music, rect(860.0, top, 200.0, 40.0), UP, false).unwrap();
+        st.cfg.bar.set_arrangement(a);
+        assert!(!st.cfg.bar.places.contains_key(&Island::Music));
     }
 }

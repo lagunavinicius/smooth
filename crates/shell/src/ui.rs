@@ -713,6 +713,9 @@ pub mod tests {
             let (_queue, gfx) = painter();
             Self { gfx, _queue }
         }
+        pub fn shared(&self) -> Rc<Shared> {
+            self.gfx.shared.clone()
+        }
         pub fn draw(&self, st: &State, ctx: Ctx, (w, h): (f32, f32), view: impl FnOnce(&mut Ui)) -> Out {
             let mut out = Out::default();
             let paint = |p: &mut Painter| {

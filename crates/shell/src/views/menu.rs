@@ -324,7 +324,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         // There it is the way through all of them, and one can go back.
         Menu::Part(island, part) if st.arranging.is_some() => {
             let first = [i(g::BACK, tr("Back"), Act::Open(What::Menu(Menu::Choices(*island)))), None];
-            first.into_iter().chain(choices(st, *island, *part)).collect()
+            // A picture is chosen in a window of its own, for which all of this would have to go.
+            let here = |i: &Option<Item>| !i.as_ref().is_some_and(|i| matches!(i.act, Act::ChooseIcon(_)));
+            first.into_iter().chain(choices(st, *island, *part).into_iter().filter(here)).collect()
         }
         Menu::Part(island, part) => choices(st, *island, *part),
         Menu::Choices(island) => [i(HEAD, super::settings::island_name(*island), Act::None)].into_iter().chain(own(st, *island)).collect(),
@@ -667,6 +669,36 @@ mod tests {
         assert_eq!(v.iter().filter(|i| i.leads() && matches!(i.act, Act::Open(What::Menu(Menu::Part(Island::Music, Part::Colour))))).count(), 1);
         assert!(v.iter().all(|i| i.label != tr("Black") && i.label != tr("As the bar")));
         assert_eq!(choices(&st, Island::Music, Part::Colour).len(), 2);
+    }
+    /// What is chosen there is only tried out, and the panel in the middle stays.
+    #[test]
+    fn while_the_islands_are_arranged_their_choices_only_change_the_settings() {
+        use super::super::island::tests::cases;
+        for mut st in cases() {
+            for &island in Island::ALL {
+                st.arranging = None;
+                let usual = |st: &State| -> usize { items(st, HERE, &Menu::Island(island)).iter().flatten().filter(|i| matches!(i.act, Act::Set(_))).count() };
+                let before = usual(&st);
+                st.arranging = Some(Arranging::default());
+                let mut all: Vec<Item> = items(&st, HERE, &Menu::Choices(island)).into_iter().flatten().collect();
+                // The lock is in the panel.
+                assert_eq!(all.iter().filter(|i| matches!(i.act, Act::Set(_))).count(), before - 1, "{island:?}");
+                let mut at = 0;
+                while at < all.len() {
+                    match &all[at].act {
+                        Act::Open(What::Menu(m @ Menu::Part(..))) => {
+                            let v: Vec<Item> = items(&st, HERE, m).into_iter().flatten().collect();
+                            assert!(matches!(v[0].act, Act::Open(What::Menu(Menu::Choices(i))) if i == island), "the first line leads back");
+                            all.extend(v);
+                        }
+                        Act::None | Act::Set(_) | Act::Slide(_) | Act::Open(What::Menu(Menu::Choices(_))) => {}
+                        _ => panic!("{island:?}: {} leads somewhere else", all[at].label),
+                    }
+                    at += 1;
+                    assert!(at < 500);
+                }
+            }
+        }
     }
     #[test]
     fn the_program_is_still_there_below_the_island() {

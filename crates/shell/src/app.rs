@@ -2576,6 +2576,7 @@ impl App {
         if changed {
             self.game = game;
             if game {
+                self.give_way();
                 self.close(false);
                 self.take_keys();
             } else {

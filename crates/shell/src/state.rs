@@ -1419,7 +1419,7 @@ impl State {
     pub fn put_away(&self, monitor: isize) -> Vec<Island> {
         let bar = self.bar_on(monitor);
         // With the bar at the top the pill has the music, unless that is taken somewhere else.
-        Island::ALL.iter().copied().filter(|i| !i.fixed() && !bar.has(*i)).collect()
+        Island::ALL.iter().copied().filter(|i| !bar.has(*i)).collect()
     }
     /// Take an island out on that screen, or put it away everywhere.
     pub fn shown(&self, monitor: isize, i: Island, on: bool) -> impl Fn(&mut Config) {

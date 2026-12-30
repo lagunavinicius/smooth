@@ -396,3 +396,182 @@ fn hint(ui: &mut Ui, over: bool) {
 pub fn nothing(i: Island) -> (char, &'static str) {
     (island::glyph(i), settings::island_name(i))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tests::{state, Easel};
+    use smooth_core::place::{Anchor, Place};
+
+    const SIZES: [(f32, f32); 3] = [(1920.0, 1080.0), (2752.0, 1152.0), (1366.0, 768.0)];
+    fn here((w, h): (f32, f32)) -> Ctx {
+        Ctx { apps: 6, monitor: 0, w, h }
+    }
+    /// While they are arranged, with every island where the layout has it.
+    fn begun(sh: &Shared, mut ctx: Ctx, change: impl FnOnce(&mut State)) -> (State, Ctx) {
+        let mut st = state();
+        change(&mut st);
+        st.arranging = Some(Arranging { monitor: ctx.monitor, ..Default::default() });
+        let mut all = layout::islands(&st, sh, &mut ctx, None);
+        all.extend(layout::all_apart(&st, sh, ctx, None, &Default::default()).0);
+        *st.arranging.as_ref().unwrap().pieces.borrow_mut() = all.into_iter().map(|(i, r)| Piece { i, r }).collect();
+        (st, ctx)
+    }
+    fn all_on(st: &mut State) {
+        st.track = Some(crate::state::tests::song(true));
+        Island::ALL.iter().for_each(|i| st.cfg.bar.show(*i, true));
+    }
+    fn eye(s: &Spot) -> Option<Island> {
+        if let Act::Arrange(Arrange::Show(i, false)) = s.act {
+            Some(i)
+        } else {
+            None
+        }
+    }
+
+    #[test]
+    fn every_island_can_be_taken_and_all_but_the_fixed_ones_put_away() {
+        let easel = Easel::new();
+        let sh = easel.shared();
+        for (edge, size) in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right].into_iter().flat_map(|e| SIZES.map(|s| (e, s))) {
+            let (st, ctx) = begun(&sh, here(size), |st| {
+                all_on(st);
+                st.cfg.bar.edge = edge;
+            });
+            let out = easel.draw(&st, ctx, size, stage);
+            let pieces = st.arranging.as_ref().unwrap().pieces.borrow().clone();
+            let seen: Vec<Island> = pieces.iter().map(|p| p.i).collect();
+            assert!([Island::Pill, Island::Apps, Island::Status].iter().all(|i| seen.contains(i)));
+            for p in &pieces {
+                let own: Vec<&Spot> = out.spots.iter().filter(|s| matches!(s.act, Act::Arrange(Arrange::Choices(i)) if i == p.i)).collect();
+                assert_eq!(own.len(), 2, "the island and its name: {:?}", p.i);
+                assert!(own[0].r == p.r && own[0].role.stops() && !own[1].role.stops(), "the keyboard stops once: {:?}", p.i);
+                assert_eq!(own[0].label, settings::island_name(p.i));
+                let eyes: Vec<&Spot> = out.spots.iter().filter(|s| eye(s) == Some(p.i)).collect();
+                assert_eq!(eyes.len(), !p.i.fixed() as usize, "{:?}", p.i);
+                assert!(eyes.iter().all(|e| e.label.contains(own[0].label.as_str()) && e.label != own[0].label && own[1].r.contains(e.r.cx(), e.r.cy())));
+            }
+            assert!(!out.spots.iter().any(|s| eye(s).is_some_and(|i| i.fixed())));
+        }
+    }
+    #[test]
+    fn names_lie_on_nothing_with_the_real_islands() {
+        let easel = Easel::new();
+        let sh = easel.shared();
+        let sides = [(Island::Cpu, Anchor::Right, -170.0), (Island::Memory, Anchor::Right, 0.0), (Island::Disk, Anchor::Left, 0.0), (Island::Ai, Anchor::Left, 150.0)];
+        for (free, size) in [false, true].into_iter().flat_map(|f| SIZES.map(|s| (f, s))) {
+            let (st, ctx) = begun(&sh, here(size), |st| {
+                all_on(st);
+                if free {
+                    st.cfg.bar.places.extend(sides.map(|(i, anchor, y)| (i, Place { anchor, x: 0.0, y })));
+                }
+            });
+            let pieces = st.arranging.as_ref().unwrap().pieces.borrow().clone();
+            let names = names(&st, &sh, ctx);
+            assert_eq!(names.len(), pieces.len());
+            let over = |a: Rect, b: Rect| a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom();
+            for (n, t) in names.iter().enumerate() {
+                assert!(t.rect.x >= 0.0 && t.rect.right() <= size.0 && t.rect.y >= 0.0 && t.rect.bottom() <= size.1);
+                assert!(pieces.iter().all(|p| !over(p.r, t.rect)), "{size:?} {:?}", pieces[n].i);
+                assert!(names[n + 1..].iter().all(|o| !over(o.rect, t.rect)), "{size:?} {:?}", pieces[n].i);
+            }
+        }
+    }
+    #[test]
+    fn it_says_how_an_island_will_rest() {
+        let mut st = state();
+        for (rest, says) in [(Rest::Full, ""), (Rest::Summary, "Summary"), (Rest::Detail, "Only a detail")] {
+            st.cfg.bar.rest.insert(Island::Status, rest);
+            assert_eq!(tag(&st, Island::Status).note, says);
+        }
+        assert_eq!(tag(&st, Island::Pill).note, "");
+        // In an upright row it is always whole.
+        st.cfg.bar.edge = Edge::Left;
+        assert_eq!(tag(&st, Island::Status).note, "");
+    }
+    /// All that can be pressed in the panel.
+    fn does(o: &Out) -> Vec<&Arrange> {
+        o.spots.iter().filter_map(|s| if let Act::Arrange(a) = &s.act { Some(a) } else { None }).collect()
+    }
+    #[test]
+    fn the_panel_offers_what_can_be_done() {
+        let easel = Easel::new();
+        let sh = easel.shared();
+        let (mut st, ctx) = begun(&sh, here(SIZES[0]), |_| {});
+        let show = |st: &State| easel.draw(st, ctx, size(st, &sh, ctx), draw);
+        let out = show(&st);
+        assert!(out.spots.iter().all(|s| !s.label.is_empty()));
+        let all = does(&out);
+        assert!([Arrange::Ask(Question::Restore), Arrange::Cancel, Arrange::Save, Arrange::Lock(true)].iter().all(|a| all.contains(&a)), "{all:?}");
+        assert_eq!(all.iter().filter(|a| matches!(a, Arrange::Mode(_))).count(), 3);
+        assert!(!all.iter().any(|a| matches!(a, Arrange::Undo | Arrange::Redo)), "there is nothing to take back");
+        (st.arranging.as_mut().unwrap().undo, st.arranging.as_mut().unwrap().redo) = (true, true);
+        let out = show(&st);
+        assert!(does(&out).contains(&&Arrange::Undo) && does(&out).contains(&&Arrange::Redo));
+        // A question stands in the place of the buttons, and nothing else is behind it.
+        for (q, yes) in [(Question::Restore, Arrange::Restore), (Question::Leave, Arrange::Save)] {
+            st.arranging.as_mut().unwrap().ask = Some(q);
+            let out = show(&st);
+            let all = does(&out);
+            assert!(all.contains(&&yes) && all.contains(&&Arrange::No));
+            assert_eq!(all.contains(&&Arrange::Cancel), q == Question::Leave);
+            assert!(!all.iter().any(|a| matches!(a, Arrange::Ask(_) | Arrange::Lock(_))));
+            assert_eq!(all.contains(&&Arrange::Save), q == Question::Leave);
+        }
+        // While something is held there is only the hint.
+        st.arranging.as_mut().unwrap().taken = Some(Taken { i: Island::Pill, home: None, over: false });
+        assert!(show(&st).spots.is_empty() && size(&st, &sh, ctx).1 < 60.0);
+    }
+    #[test]
+    fn what_is_put_away_is_in_the_panel_and_what_does_not_fit_scrolls() {
+        let easel = Easel::new();
+        let sh = easel.shared();
+        for size_ in SIZES {
+            let (mut st, ctx) = begun(&sh, here(size_), |st| {
+                Island::ALL.iter().for_each(|i| st.cfg.bar.show(*i, false));
+                st.cfg.bar.music_top = false;
+            });
+            let s = size(&st, &sh, ctx);
+            assert!(s.1 <= size_.1 - 24.0 && s.0 <= size_.0);
+            let (r, high) = easel.draw(&st, ctx, s, draw).body.unwrap();
+            let out = easel.draw(&st, ctx, (r.w, high), body);
+            let there: Vec<_> = out.spots.iter().map(|s| if let Act::Arrange(Arrange::Show(i, true)) = s.act { i } else { panic!() }).collect();
+            assert_eq!(there, Island::ALL.iter().copied().filter(|i| !i.fixed()).collect::<Vec<_>>());
+            assert!(out.spots.iter().all(|s| s.r.bottom() <= high));
+            assert_eq!(r.h < high - 0.5, size_.1 < 800.0, "{size_:?}");
+            // One less with each that is taken out, by the eye as by dragging.
+            let f = st.shown(ctx.monitor, there[0], true);
+            f(&mut st.cfg);
+            assert_eq!(st.put_away(ctx.monitor).len(), there.len() - 1);
+            Island::ALL.iter().for_each(|i| st.shown(ctx.monitor, *i, true)(&mut st.cfg));
+            assert!(st.put_away(ctx.monitor).is_empty() && easel.draw(&st, ctx, size(&st, &sh, ctx), draw).body.is_none());
+        }
+    }
+    #[test]
+    fn an_island_comes_back_on_the_screen_it_was_taken_from() {
+        let mut st = state();
+        st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into() }).into();
+        st.cfg.bar.on_screen("desk", |s| s.without = vec![Island::Disk, Island::Status]);
+        // One that is always on the bar can still be missing on one of the screens.
+        assert!(st.put_away(1).contains(&Island::Status) && !st.put_away(2).contains(&Island::Status));
+        assert!(st.put_away(1).contains(&Island::Disk) && !st.put_away(2).contains(&Island::Disk));
+        st.shown(1, Island::Disk, true)(&mut st.cfg);
+        assert!(!st.put_away(1).contains(&Island::Disk) && !st.put_away(2).contains(&Island::Disk));
+        st.shown(1, Island::Disk, false)(&mut st.cfg);
+        assert!(st.put_away(1).contains(&Island::Disk) && st.put_away(2).contains(&Island::Disk));
+    }
+    #[test]
+    fn the_choices_open_beside_their_island() {
+        let easel = Easel::new();
+        let sh = easel.shared();
+        for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+            let (st, ctx) = begun(&sh, here(SIZES[0]), |st| st.cfg.bar.edge = edge);
+            for p in st.arranging.as_ref().unwrap().pieces.borrow().iter() {
+                let r = beside(&st, ctx, p.i, (250.0, 380.0));
+                assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= ctx.w && r.bottom() <= ctx.h);
+                let over = r.x < p.r.right() && p.r.x < r.right() && r.y < p.r.bottom() && p.r.y < r.bottom();
+                assert!(!over, "{edge:?} {:?}: {r:?} on {:?}", p.i, p.r);
+            }
+        }
+    }
+}
