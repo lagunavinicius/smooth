@@ -44,7 +44,8 @@ separately and leaves the islands in place.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`). Nothing is painted behind them, as it would show
-at their edges. If there is no picture of a window, the icon of its app stands there (`Likeness` in `core/tasks.rs`), and Windows is not asked again
+at their edges. They hang in a tree of DirectComposition, which cuts round corners in whole pixels unless it is told `BORDER_MODE_SOFT`.
+If there is no picture of a window, the icon of its app stands there (`Likeness` in `core/tasks.rs`), and Windows is not asked again
 while the preview is open. Of a minimised window that was never open Windows makes one up, an icon on a grey ground. That counts as none.
 From one app to the next they fade, in the compositor like everything else: no timer runs for it.
 
@@ -80,8 +81,11 @@ What hangs on the edge of the screen is no glass (`Glass::join`, `compose/seam.r
 It widens in a soft curve where it meets the edge and is round on the other side. A mark, an island and a panel are the same shape in
 different sizes: `compose/notch.rs` works the curves out from the height, once as expressions for the compositor and once in Rust for tests and
 `--render`. There is one formula for all four edges, in what is along the edge and what goes away from it, and `notch::Way` turns that into x and y. One sheet reaches from the tip of one soft end to that of the other, and four clips, one in the other, cut the corners out of it. They
-are paths of one unit that expressions scale and move. Their edges and the line are smoothed (`CompositionBorderMode::Soft`), because Windows
-otherwise cuts in whole pixels; the cut on a shared side is not, or the two pieces would show a gap. The line follows the shape and is open along the edge of the screen. There are two of these (`Solid`):
+are paths of one unit that expressions scale and move. Their edges and the line are smoothed (`CompositionBorderMode::Soft`). In a window every
+visual of a `Compositor` is like that without being told, all other glass and what lies in it too, so nothing there may ask for `Hard`. A picture
+taken of visuals that are in no window is cut in whole pixels all the same, so how smooth something is can only be judged in a window. The cut on
+a shared side lies between two pixels, so the two pieces show no gap at rest. The line follows the shape and is open along the edge of the
+screen. There are two of these (`Solid`):
 
 What stands upright at the side of the screen by itself is a solid piece too, in the colour of the mark: so the mark grows into the island and back,
 as it does with the music. It cannot be glass. The live backdrop does not come through clips that lie in each other and have soft edges, and without them

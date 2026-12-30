@@ -1398,6 +1398,24 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// In a window Windows smooths whatever nobody has told it to cut in whole pixels.
+    #[test]
+    fn what_lies_in_glass_is_smooth_whether_it_hangs_on_the_edge_or_not() {
+        use smooth_compose::notch::Way;
+        use smooth_compose::{Backdrop, GlassStyle, Solid};
+        let (_queue, gfx) = crate::ui::tests::painter();
+        let pal = crate::ui::tests::state().pal;
+        let style = GlassStyle::new(&gfx, Backdrop::Solid, 1.25, (1.0, 1.0), (0.0, 1.0)).unwrap();
+        for way in [None, Some(Way::Top), Some(Way::Bottom), Some(Way::Left), Some(Way::Right)] {
+            let glass = Glass::new(&gfx, (400.0, 300.0)).unwrap();
+            way.map_or_else(|| glass.style(&style, &pal), |w| glass.join(w, 1.25, Solid::Black, &style, &pal)).unwrap();
+            let mut up = Some(glass.content.cast::<Visual>().unwrap());
+            while let Some(v) = up {
+                assert_ne!(v.BorderMode().unwrap(), CompositionBorderMode::Hard, "{way:?}");
+                up = v.Parent().ok().and_then(|p| p.cast().ok());
+            }
+        }
+    }
     #[test]
     fn tray_hover_slides_in_both_directions_at_110_dpi() {
         let [a, b, c] = [5.0, 37.0, 69.0].map(|x| px(rect(x, 0.0, 32.0, 32.0), 110.0 / 96.0));

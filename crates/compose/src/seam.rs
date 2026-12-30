@@ -147,13 +147,10 @@ impl Seam {
             clip.StartAnimation(h!("Offset"), &self.expr(glass, &at)?)?;
             clip.StartAnimation(h!("Scale"), &self.expr(glass, &large)?)?;
             inner.SetClip(&clip)?;
-            // Windows cuts in steps of whole pixels unless it is told not to, and a mark is only a few of them high.
+            // A mark is only a few pixels high. In a window this is what Windows does by itself, but not in a picture of the visuals alone.
             inner.SetBorderMode(CompositionBorderMode::Soft)?;
         }
         kids.InsertAbove(&inner, &glass.shadow)?;
-        // What is in it stays as sharp as in any other glass. So does the cut of `close`, or a trace of the wallpaper would show
-        // between two that are one.
-        glass.content.SetBorderMode(CompositionBorderMode::Hard)?;
         glass.rim.SetBorderMode(CompositionBorderMode::Soft)?;
 
         // The line goes round the far corners.

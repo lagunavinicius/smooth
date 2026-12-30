@@ -19,6 +19,7 @@ those who use Smooth: what they will notice, in plain words.
   other.
 - Files held over an app that opens none, such as Explorer or a game of Steam, now say so beside the pointer, and nothing happens when you
   let go. They went to the stash before.
+- The round corners of the live pictures in the previews of windows are smooth. They were cut in steps.
 
 ### Fixed
 
@@ -30,6 +31,7 @@ those who use Smooth: what they will notice, in plain words.
   now it only brought their window to the front.
 - Pressing Win over a program that runs as administrator, such as the Task Manager, no longer shows the Start menu of Windows for a moment
   before ours.
+- The bars of the sound wave in the island of the music are round and move smoothly. At the edge of the screen they were cut in steps.
 - The buttons below the preview of Spotify, and of other programs that hand over their pictures the same way, show their icons. There were only
   letters.
 
