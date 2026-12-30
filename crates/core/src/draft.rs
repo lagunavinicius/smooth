@@ -280,7 +280,8 @@ mod tests {
                 change(&mut dice)(&mut a);
                 change(&mut dice)(&mut b);
             }
-            (a.repair(), b.repair());
+            a.repair();
+            b.repair();
             let c = a.over(&was, &b);
             for i in Island::ALL {
                 assert!(c.bar.islands().filter(|x| x == i).count() <= 1, "{seed} {i:?}");

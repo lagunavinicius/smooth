@@ -95,7 +95,7 @@ pub fn place(screen: (f32, f32), islands: &[(Rect, f32)], held: Option<usize>, h
             (names * 45 + islands * 60) as f32
         };
         let best = choices(screen, r, long).into_iter().filter(|(t, _)| free(t.rect)).map(|(t, bad)| (t, bad + hidden(t.rect) + crossed(&t))).min_by(|a, b| a.1.total_cmp(&b.1));
-        out[n] = Some(best.map_or_else(|| Tag { rect: anywhere(screen, r, long, |t| free(t)), line: Rect::default() }, |b| b.0));
+        out[n] = Some(best.map_or_else(|| Tag { rect: anywhere(screen, r, long, free), line: Rect::default() }, |b| b.0));
     }
     out.into_iter().flatten().collect()
 }
