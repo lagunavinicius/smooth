@@ -519,7 +519,8 @@ signs in and keeps the tokens (`Account`), `shell/spotify.rs` decides whom to as
 - An account that is signed in may still not be let in: without Premium, or if it is not among the users of the app. Then there is no heart, and the page says why below
   *Connected* until an answer comes.
 - Spotify ends a sign-in after 180 days. Then the page says so and offers to connect again.
-- No token, code or name of a song is in a message, a log or a panic: the types for them cannot be printed.
+- No token, code or name of a song is in a message, a log or a panic. The types for tokens and codes cannot be printed at all (`Secret`); `Song` and `Queue` can, for the
+  tests, and nothing prints them.
 
 ## The island of the notifications
 
