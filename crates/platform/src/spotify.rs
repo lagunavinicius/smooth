@@ -55,6 +55,15 @@ fn erase(file: &Path) -> Result<(), Trouble> {
         Err(Trouble::Local)
     }
 }
+/// What is in the file, or nothing if there is none. `None` if nobody can read it at the moment.
+fn read(file: &Path) -> Option<Vec<u8>> {
+    let mut got = None;
+    patiently(|| {
+        got = Some(std::fs::read(file).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(vec![]) } else { Err(e) })?);
+        Ok(())
+    });
+    got
+}
 /// Virus scanners hold on to a new file for a moment.
 fn patiently(mut f: impl FnMut() -> std::io::Result<()>) -> bool {
     [0, 50, 150, 400].iter().any(|wait| {
@@ -119,7 +128,7 @@ impl Account {
             signing: Default::default(),
             web,
         };
-        *a.kept.lock().unwrap() = std::fs::read(&a.file).ok().and_then(|b| a.load(&b)).map(Kept::new);
+        *a.kept.lock().unwrap() = read(&a.file).and_then(|b| a.load(&b)).map(Kept::new);
         a.signed.store(a.kept.lock().unwrap().is_some(), SeqCst);
         a
     }
@@ -356,12 +365,7 @@ impl Account {
     }
 
     fn look(&self, filed: &Secret) -> Found {
-        let mut got = None;
-        patiently(|| {
-            got = Some(std::fs::read(&self.file).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(vec![]) } else { Err(e) })?);
-            Ok(())
-        });
-        match got.map(|b| self.load(&b)) {
+        match read(&self.file).map(|b| self.load(&b)) {
             Some(Some(t)) if filed.is(t.access().show()) => Found::Same,
             Some(Some(t)) => Found::Newer(t),
             Some(None) => Found::Gone,
@@ -920,6 +924,25 @@ mod tests {
         assert_eq!(a.disconnect(), Ok(()));
         assert!(!a.file.exists() && !left.iter().any(|f| f.exists()) && others.exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// At the start of Windows everybody wants to look at everything.
+    #[test]
+    fn a_file_that_somebody_holds_for_a_moment() {
+        let _alone = alone();
+        let dir = folder("moment");
+        let a = signed_in(&dir, 3600, |_, _, _, _| unreachable!());
+        let held = hold(&a.file, 0);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(held);
+            });
+            assert!(account(&dir, |_, _, _, _| unreachable!()).signed_in());
+        });
+        // One that is not there is not waited for.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let start = Instant::now();
+        assert!(!account(&dir, |_, _, _, _| unreachable!()).signed_in() && start.elapsed() < Duration::from_millis(50));
     }
     #[test]
     fn a_file_that_cannot_be_deleted() {
