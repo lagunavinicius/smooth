@@ -400,6 +400,15 @@ fn exchange(open: &Mutex<Option<Arc<Account>>>, client: Option<ClientId>, file: 
     Some((open.clone(), gone.is_ok()))
 }
 
+/// Sign in, unless that was cancelled before this thread got its turn. Then a newer sign-in may be waiting, and beginning would end that one.
+fn unless_late(turn: &Turn, sign: u64, begin: impl FnOnce() -> Result<(), Trouble>) -> Result<(), Trouble> {
+    if turn.counts(sign) {
+        begin()
+    } else {
+        Err(Trouble::Cancelled)
+    }
+}
+
 fn send(link: &Link, turn: u64, n: News) {
     link.send(Msg::Spotify(turn, n));
 }
@@ -444,8 +453,8 @@ impl App {
                 let words = Words { done: tr("You can close this page and go back to Smooth.").into(), failed: tr("Smooth was not connected. You can close this page.").into() };
                 let (sign, hands_off) = (SIGN_IN.next(), self.run.hands_off);
                 ask(&self.link, &account, ACCOUNT.now(), move |a| {
-                    // Cancelled before it began, it does not open anything.
-                    News::Signed(sign, a.sign_in(&words, |page| SIGN_IN.counts(sign) && !hands_off && util::open(page)))
+                    let begin = || a.sign_in(&words, |page| SIGN_IN.counts(sign) && !hands_off && util::open(page));
+                    News::Signed(sign, unless_late(&SIGN_IN, sign, begin))
                 });
             }
             Ask::Cancel if stage == Stage::Waiting => {
@@ -901,6 +910,15 @@ mod tests {
         write();
         assert!(exchange(&open, None, &file, true, || true).is_some_and(|r| r.1) && !file.exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_late_sign_in_does_not_begin() {
+        let turn = Turn::new();
+        let old = turn.next();
+        assert_eq!(unless_late(&turn, old, || Err(Trouble::Declined)), Err(Trouble::Declined));
+        let new = turn.next();
+        assert_eq!(unless_late(&turn, old, || unreachable!()), Err(Trouble::Cancelled));
+        assert_eq!(unless_late(&turn, new, || Ok(())), Ok(()));
     }
     #[test]
     fn every_trouble_has_its_own_words() {
