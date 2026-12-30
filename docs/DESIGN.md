@@ -193,6 +193,11 @@ Start, whatever we do. But it also tells everybody which window comes to the fro
 command its button has, and ours opens (`shell/start.rs`). While theirs is open, Windows gives the keyboard to nobody else, so it has to go first. If
 ours was open already, the key was meant to close it, and it stays closed. Win+E and the like, and Alt+Tab, are left to Windows there.
 
+Theirs would be seen for a fifth of a second that way. But its search gets the keyboard some 35 ms before the window of Start is uncloaked, so that is
+the moment to make the window see-through (`platform/veil.rs`), as is done with the taskbar. It can be seen again as soon as it is closed, and after a
+second whatever happens: if it could not be closed, it must not lie there unseen with the keyboard. The guard, the next start and `--restore` do the
+same for a Smooth that ended in between. Search is another window of another program, and is never touched.
+
 Who wants the Start menu of Windows can have it. Then the hook leaves Win alone and Ctrl+Esc to Windows, nothing is closed any more, and our button
 presses Ctrl+Esc: a hidden taskbar may not listen to its own command.
 

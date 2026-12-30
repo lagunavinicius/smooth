@@ -33,7 +33,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
+use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, veil, wins};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -2247,6 +2247,7 @@ impl App {
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
                 keys::stop();
+                veil::replace(false);
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
             }
@@ -2326,6 +2327,7 @@ impl App {
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
         keys::THEIR_START.store(self.st.cfg.search.windows_start, Relaxed);
+        veil::replace(self.theirs_unwanted());
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::SAME_APP.store(alt_tab && self.st.cfg.switcher.same_app, Relaxed);
@@ -4131,6 +4133,7 @@ impl App {
         self.leave_spotify();
         audio::stop_listening();
         keys::stop();
+        veil::replace(false);
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();

@@ -15,6 +15,8 @@ those who use Smooth: what they will notice, in plain words.
 - Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
 - A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until
   now it only brought their window to the front.
+- Pressing Win over a program that runs as administrator, such as the Task Manager, no longer shows the Start menu of Windows for a moment
+  before ours.
 
 ## 0.7.0
 

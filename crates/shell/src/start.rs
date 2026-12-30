@@ -1,6 +1,7 @@
 //! The Start menu of Windows, when it opens although the key is ours. The keyboard hook hears nothing while a program that
 //! runs as administrator is in front, and some games see to it that nobody else hears their keys. But Windows tells
-//! everybody which window comes to the front, its own Start too. Then that one is closed and ours takes its place.
+//! everybody which window comes to the front, its own Start too. Then that one is closed and ours takes its place. What there would be to
+//! see of it until then is hidden by `veil` in `platform`.
 use crate::app::{App, Tick};
 use crate::state::What;
 use smooth_platform::{keys, taskbar, wins};
@@ -47,10 +48,13 @@ fn meant_to_close(ours: Option<Duration>) -> bool {
 }
 
 impl App {
+    /// The key is ours, so theirs is closed whenever it opens.
+    pub fn theirs_unwanted(&self) -> bool {
+        !self.run.trial && !self.run.hands_off && self.st.cfg.general.win_key && !self.st.cfg.search.windows_start
+    }
     /// Another window came to the front, or it is time for another look.
     pub fn replace_start(&mut self) {
-        let welcome = !self.st.cfg.general.win_key || self.st.cfg.search.windows_start;
-        if self.run.trial || self.run.hands_off || welcome || self.theirs.next.is_none() && !wins::start_host(wins::foreground()) {
+        if !self.theirs_unwanted() || self.theirs.next.is_none() && !wins::start_host(wins::foreground()) {
             self.theirs.tries = 0;
             return;
         }

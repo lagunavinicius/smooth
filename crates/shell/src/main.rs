@@ -28,7 +28,7 @@ mod update;
 mod views;
 mod win;
 
-use smooth_platform::{keys, taskbar, tray, util};
+use smooth_platform::{keys, taskbar, tray, util, veil};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -106,6 +106,8 @@ fn run(trial: bool) {
     // A copy that did not end properly may have left the taskbar hidden. A trial puts it back too, because the guard of that copy
     // leaves as soon as it sees another one.
     taskbar::give_back(PATIENCE);
+    // The same for their Start, but nobody waits for that.
+    util::thread("veil", veil::restore);
     if !trial {
         guard::start();
         if !how.hands_off {

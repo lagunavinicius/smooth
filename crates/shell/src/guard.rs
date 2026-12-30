@@ -51,6 +51,8 @@ pub fn give_back() {
     if let Some(rooms) = rooms {
         rooms.follow_soon();
     }
+    // Last, because it waits for a program that is none of Explorer's.
+    smooth_platform::veil::restore();
 }
 
 /// The guard itself.
