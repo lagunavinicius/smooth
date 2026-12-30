@@ -22,7 +22,7 @@ use windows::core::Result;
 pub fn arrange(st: &mut State, name: &str) {
     use Island::*;
     let bar = &mut st.cfg.bar;
-    (bar.left, bar.order, bar.right) = (vec![Apps], vec![Pill], vec![Disk, Ai, Status, ShowDesktop, Cpu, Memory, Github]);
+    (bar.left, bar.order, bar.right) = (vec![Apps], vec![Call, Pill], vec![Disk, Ai, Status, ShowDesktop, Cpu, Memory, Github]);
     if name == "edit-none" {
         bar.right.extend([Network, Batteries, ScreenTime, Wallpaper, Tray]);
     }

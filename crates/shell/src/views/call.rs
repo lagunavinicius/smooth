@@ -4,6 +4,7 @@ use super::bar::Flow;
 use super::widgets::{thumb_sign, thumb_spot};
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::Align;
 use smooth_core::calls::Call;
 use smooth_core::config::Island;
 use smooth_core::i18n::tr;
@@ -94,7 +95,8 @@ pub fn detail(st: &State) -> String {
 const W: f32 = 324.0;
 const PAD: f32 = 16.0;
 const HEAD: f32 = 44.0;
-const TILE: f32 = 62.0;
+/// Room for a sign and two rows of a name, so that nothing moves when a button gets another one.
+const TILE: f32 = 68.0;
 const GAP: f32 = 8.0;
 /// Between two calls.
 const NEXT: f32 = 20.0;
@@ -160,9 +162,13 @@ fn one(ui: &mut Ui, mut a: Rect, call: &Call) {
             ui.plate(r, 14.0, c.track);
         }
         let label = named(&name, n, b);
-        thumb_sign(ui, call.window, n, b, rect(r.x, r.y + 10.0, r.w, 22.0), 20.0);
+        thumb_sign(ui, call.window, n, b, rect(r.x, r.y + 9.0, r.w, 22.0), 20.0);
         let ink = if b.enabled { c.text } else { c.faint };
-        ui.center(&label, rect(r.x + 6.0, r.y + 36.0, r.w - 12.0, 17.0), 12.0, 400, ink);
+        // A long word is smaller rather than broken.
+        let room = r.w - 8.0;
+        let size = [12.0, 11.5, 11.0, 10.5].into_iter().find(|s| label.split(' ').all(|w| ui.p.measure(w, *s, 400) <= room)).unwrap_or(10.5);
+        let high = ui.p.shared().rows(&label, size, 400, room).0.min(32.5).ceil();
+        ui.p.verse(&label, rect(r.x + 4.0, (r.y + 48.0 - high / 2.0).round(), room, high), Ui::style(size, 400, ink, Align::Center), (0, ink));
         thumb_spot(ui, r, 14.0, &label, call.window, b);
     }
 }
@@ -303,6 +309,9 @@ pub mod tests {
         st.mind_calls(Instant::now());
         assert!(there(&st) && presses(&drawn(&st, &what)).is_empty() && presses(&drawn(&st, &PANEL)).is_empty());
         assert_eq!(size(&st), whole);
+        for what in [What::Island(Island::Call), What::Brief(Island::Call), PANEL] {
+            assert!(views::topics(&what) & topic::CALLS != 0, "{what:?} is painted again when one of them changes");
+        }
     }
     #[test]
     fn of_two_calls_the_last_one_is_on_the_island_and_both_in_the_panel() {
@@ -346,6 +355,19 @@ pub mod tests {
         assert!(w == 40.0 && h > 90.0);
         let spots = drawn(&st, &What::Island(Island::Call));
         assert!(spots[1].r.x == spots[2].r.x && spots[1].r.bottom() < spots[2].r.y && spots[0].tip.is_some(), "it has no name there");
+    }
+    #[test]
+    fn a_short_bar_gives_up_everything_else_first() {
+        let mut st = state();
+        call(&mut st, 5, "Chat", &["Mute", "Deafen"], true);
+        st.cfg.bar.order.extend([Island::Network, Island::Gpu]);
+        st.cfg.bar.right = vec![Island::ShowDesktop];
+        let easel = Easel::new();
+        for (edge, w, h) in [(Edge::Left, 1280.0, 800.0), (Edge::Bottom, 1080.0, 800.0)] {
+            st.cfg.bar.edge = edge;
+            let left = crate::layout::no_room(&st, &easel.shared(), Ctx { w, h, ..HERE });
+            assert!(!left.is_empty() && !left.contains(&Island::Call), "{edge:?} {left:?}");
+        }
     }
     #[test]
     fn while_the_islands_are_arranged_it_is_there_without_a_call() {

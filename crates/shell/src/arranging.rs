@@ -387,6 +387,22 @@ mod tests {
         assert!(crate::views::size(&st, &sh, ctx, &What::Island(i)).0 > 60.0, "it says its name");
     }
 
+    #[test]
+    fn the_island_of_a_call_is_tried_out_like_the_others() {
+        let i = Island::Call;
+        let mut cfg = Config::default();
+        let first = cfg.clone();
+        let mut d = Draft::new(cfg.clone());
+        assert!(!put(&mut cfg, Some(&mut d), Some(Trying::Step), |c| {
+            c.bar.places.insert(i, smooth_core::place::Place::TOP);
+            c.bar.rest.insert(i, smooth_core::stand::Rest::Detail);
+        }));
+        assert!(cfg.bar.is_apart(i) && d.changed() && *d.kept() == first);
+        assert!(!put(&mut cfg, Some(&mut d), Some(Trying::Step), |c| c.bar.show(i, false)));
+        assert!(!cfg.bar.has(i) && d.kept().bar.has(i), "cancelled, it is where it was");
+        assert!(!d.now().bar.has(i));
+    }
+
     const LEFT: (f32, f32) = (-1.0, 0.0);
     const RIGHT: (f32, f32) = (1.0, 0.0);
     const UP: (f32, f32) = (0.0, -1.0);

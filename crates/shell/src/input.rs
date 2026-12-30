@@ -2666,8 +2666,8 @@ fn thumb_of(act: &Act) -> Option<u32> {
 fn is_still(s: &Spot, label: &str, window: Option<isize>, thumb: Option<u32>) -> bool {
     (window_of(&s.act), thumb_of(&s.act)) == (window, thumb) && (thumb.is_some() || s.label == label)
 }
-/// Where in the previews, or on the island of a call, the keyboard goes on that was on `was`, at number `at`. Buttons of programs come and go, and whatever is
-/// behind them gets another number. `None` rather than a button nobody has chosen.
+/// Where in the previews, or in a call, the keyboard goes on that was on `was`, at number `at`. Buttons of programs come and go,
+/// and whatever is behind them gets another number. `None` rather than a button nobody has chosen.
 fn moved_on(spots: &[Spot], was: &Act, at: usize) -> Option<usize> {
     let same = |a: &Act| match (a, was) {
         (Act::Window(a), Act::Window(b)) | (Act::CloseWindow(a), Act::CloseWindow(b)) => a == b,

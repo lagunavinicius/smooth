@@ -134,7 +134,9 @@ pub fn topics(w: &What) -> u64 {
         What::Island(I::Batteries) | What::Widget(I::Batteries) => PERIPHERALS,
         // Its times go by.
         What::Widget(I::Notifications) => NOTES | ICONS | CLOCK | VIEW,
-        What::Island(I::Call) | What::Widget(I::Call) => CALLS | ICONS,
+        What::Island(I::Call) => CALLS | ICONS,
+        // Its window can be put away meanwhile.
+        What::Widget(I::Call) => CALLS | ICONS | APPS,
         What::Widget(_) => VIEW,
         What::Island(I::Notifications) | What::Arrival => NOTES | ICONS,
 

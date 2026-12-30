@@ -302,6 +302,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             notices(st, 4);
             What::Widget(Island::Notifications)
         }
+        "call" => {
+            call(st, "")?;
+            What::Widget(Island::Call)
+        }
         "start" => What::Start,
         "start-small" => {
             st.cfg.search.start_size = StartSize::Small;
@@ -701,6 +705,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     _ => What::Music,
                 }
             }
+            // A call, in its place on the bar.
+            Some(("bar", mode)) if mode.starts_with("call") => {
+                st.cfg.bar.order = vec![Island::Cpu, Island::Status, Island::Pill, Island::Apps];
+                call(st, mode.strip_prefix("call")?.trim_start_matches('-'))?;
+                return Some(vec![]);
+            }
+            Some(("call", mode)) => {
+                call(st, mode)?;
+                What::Widget(Island::Call)
+            }
             // What has just come, and the list. The bar has the island for it at its end.
             Some(("bar", mode)) if mode.starts_with("notices") => {
                 st.cfg.bar.right = vec![Island::Notifications];
@@ -774,7 +788,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.only = one.map(|_| st.displays[1].key.clone());
                 let p = one.unwrap_or(p);
                 What::Settings(match p.strip_prefix("island-") {
-                    Some(i) => Page::Island(island(i)?),
+                    Some(i) => {
+                        // A page has nothing but its switch while the island is not shown.
+                        if i == "call" {
+                            st.cfg.bar.show(Island::Call, true);
+                        }
+                        Page::Island(island(i)?)
+                    }
                     None => page(p)?,
                 })
             }
@@ -968,20 +988,92 @@ fn many(st: &mut State) {
     ];
     st.cfg.ai.accounts = st.accounts.iter().map(|p| (p.id.clone(), Showing::Bar)).collect();
 }
+/// A sign in one colour on nothing, 32 by 32, with the middle at 0.
+fn sign(ink: [u8; 3], inside: fn(f32, f32) -> bool) -> Option<Arc<Pixels>> {
+    // Four by four points in each pixel.
+    let points: Vec<bool> = (0..32 * 32 * 16).map(|i| inside((i % 128) as f32 / 4.0 - 15.875, (i / 128) as f32 / 4.0 - 15.875)).collect();
+    let a = |i: usize| (0..16).filter(|n| points[(i / 32 * 4 + n / 4) * 128 + i % 32 * 4 + n % 4]).count() as u8 * 15;
+    let bgra = (0..1024).flat_map(|i| [ink[2], ink[1], ink[0], 255].map(|c| (c as u32 * a(i) as u32 / 240) as u8)).collect();
+    Some(Arc::new(Pixels { w: 32, h: 32, bgra }))
+}
+/// Somebody is in a call, in a program that does not exist.
+fn call(st: &mut State, mode: &str) -> Option<()> {
+    use smooth_platform::thumbs::{Button, Row};
+    let (white, red) = ([255; 3], [242, 63, 67]);
+    let mic: fn(f32, f32) -> bool = |x, y| {
+        let cup = x.hypot(y - y.clamp(-7.0, -2.0));
+        let arc = x.hypot(y);
+        (3.0..5.2).contains(&cup) || (8.0..10.2).contains(&arc) && y > 0.0 || x.abs() < 1.1 && (10.0..14.0).contains(&y)
+    };
+    let slash: fn(f32, f32) -> bool = |x, y| (x + y).abs() < 1.8 && x.abs() < 11.5;
+    let ears: fn(f32, f32) -> bool = |x, y| {
+        let band = (10.0..12.2).contains(&x.hypot(y + 1.0)) && y < 0.0 || (10.0..12.2).contains(&x.abs()) && (-1.0..5.0).contains(&y);
+        let (dx, dy) = (x.abs() - 9.2, y - 6.5);
+        band || (dx.abs() < 3.0 && dy.abs() < 4.6) && !(dx.abs() < 1.0 && dy.abs() < 2.6)
+    };
+    let hang: fn(f32, f32) -> bool = |x, y| {
+        let r = x.hypot(y - 9.0);
+        (9.0..14.0).contains(&r) && y < 4.0 || (7.5..13.2).contains(&x.abs()) && (0.0..5.5).contains(&y)
+    };
+    let film: fn(f32, f32) -> bool = |x, y| (-12.0..4.0).contains(&x) && y.abs() < 7.0 && !((-9.8..1.8).contains(&x) && y.abs() < 4.8) || (5.5..12.0).contains(&x) && y.abs() < 1.5 + (x - 5.5) * 0.8;
+    let make = |id: u32, tip: &str, image| Button { id, tip: tip.into(), image, enabled: true, ..Default::default() };
+    // A program has one language, and this one the same as the picture.
+    let say = |n: usize| {
+        let all: [&'static str; 6] = match smooth_core::i18n::language_code() {
+            "pt" => ["Mudo", "Ativar som", "Áudio", "Sair", "Câmera", "Sala do porto com um nome comprido"],
+            "de" => ["Stummschalten", "Stummschaltung aufheben", "Ton aus", "Verlassen", "Kamera", "Hafenrunde mit einem langen Namen"],
+            "ru" => ["Выключить микрофон", "Включить микрофон", "Звук", "Выйти", "Камера", "Портовая комната с длинным именем"],
+            _ => ["Mute", "Unmute", "Deafen", "Leave", "Camera", "Harbour voices for everybody"],
+        };
+        all[n]
+    };
+    let muted = mode == "muted";
+    let first = if muted {
+        // Both in one picture, as the program draws it.
+        let both: fn(f32, f32) -> bool = |x, y| {
+            let cup = x.hypot(y - y.clamp(-7.0, -2.0));
+            let mic = (3.0..5.2).contains(&cup) || (8.0..10.2).contains(&x.hypot(y)) && y > 0.0 || x.abs() < 1.1 && (10.0..14.0).contains(&y);
+            mic && (x + y).abs() > 4.0 || (x + y).abs() < 1.6 && x.abs() < 11.5
+        };
+        make(1, say(1), sign(red, both))
+    } else {
+        make(1, say(0), sign(white, mic))
+    };
+    let mut few = vec![first, make(2, say(2), sign(white, ears)), make(3, say(3), sign(white, hang))];
+    match mode {
+        "" | "muted" | "two" | "long" => {}
+        "many" => few.extend([make(4, say(4), sign(white, film)), make(5, "Record", None), Button { enabled: false, ..make(6, "Raise a hand", None) }, make(7, "", sign(white, slash))]),
+        _ => return None,
+    }
+    // A bubble on a plate of one colour.
+    let icon = |plate: [u8; 3], inside: fn(f32, f32) -> bool| {
+        let (back, front) = (sign(plate, |x, y| (x.abs().max(9.0) - 9.0).hypot(y.abs().max(9.0) - 9.0) < 6.5)?, sign([255; 3], inside)?);
+        let over = |i: usize| back.bgra[i] as u32 * (255 - front.bgra[i / 4 * 4 + 3] as u32) / 255 + front.bgra[i] as u32;
+        Some(Bitmap::new(32, 32, (0..back.bgra.len()).map(|i| over(i).min(255) as u8).collect()))
+    };
+    let bubble: fn(f32, f32) -> bool = |x, y| (x / 9.5).hypot((y + 1.0) / 7.5) < 1.0 || (-7.0..-1.0).contains(&x) && y > 0.0 && y < 10.0 - (x + 7.0);
+    let mut put = |window: isize, name: &str, icon, row: Vec<Button>| {
+        let (id, exe) = (format!("call{window}"), format!(r"C:\Apps\{window}.exe"));
+        st.wins.push(os::wins::Win { hwnd: window, title: name.into(), aumid: String::new(), exe: exe.clone(), pid: 1, minimized: false, monitor: 1 });
+        st.owner.insert(window, id.clone());
+        st.names.insert(id.clone(), name.into());
+        st.icons.borrow_mut().insert(id, icon);
+        let mut all = st.buttons.clone();
+        all.insert(window, Row::new(window, 1, row));
+        st.take_buttons(all, false);
+        st.in_use.microphone.push(exe);
+        st.mind_calls(Instant::now());
+    };
+    if mode == "two" {
+        put(402, "Pier Meet", icon([40, 150, 110], film), vec![make(1, say(0), sign(white, mic)), make(2, say(4), sign(white, film))]);
+    }
+    put(401, if mode == "long" { say(5) } else { "Harbour" }, icon([88, 100, 235], bubble), few);
+    st.cfg.bar.show(Island::Call, true);
+    Some(())
+}
 /// Signs in one colour, as most programs have them, and one in several.
 fn thumb_buttons(st: &mut State) {
     use smooth_platform::thumbs::{Button, Row};
-    let sign = |ink: [u8; 3], inside: fn(f32, f32) -> bool| {
-        let mut bgra = vec![];
-        for i in 0..32 * 32 * 16 {
-            // Four by four points in each pixel.
-            let (x, y) = ((i % 128) as f32 / 4.0 - 15.875, (i / 128) as f32 / 4.0 - 15.875);
-            bgra.push(inside(x, y));
-        }
-        let a = |i: usize| (0..16).filter(|n| bgra[(i / 32 * 4 + n / 4) * 128 + i % 32 * 4 + n % 4]).count() as u8 * 15;
-        let bgra = (0..1024).flat_map(|i| [ink[2], ink[1], ink[0], 255].map(|c| (c as u32 * a(i) as u32 / 240) as u8)).collect();
-        Some(Arc::new(Pixels { w: 32, h: 32, bgra }))
-    };
     let (white, black, red) = ([255; 3], [0; 3], [225, 70, 70]);
     let ring: fn(f32, f32) -> bool = |x, y| (8.0..12.0).contains(&x.hypot(y));
     let play: fn(f32, f32) -> bool = |x, y| x > -8.0 && y.abs() * 1.6 < 11.0 - x;

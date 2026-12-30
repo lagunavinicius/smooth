@@ -395,6 +395,14 @@ mod tests {
         assert_eq!(a.rows[2], [Network, Disk, Status, ShowDesktop]);
     }
     #[test]
+    fn a_call_comes_beside_the_pill() {
+        let mut a = some();
+        a.show(Call, 1);
+        assert_eq!(a.row(1), [Call, Pill, Memory]);
+        a.hide(Call);
+        assert_eq!(a, some());
+    }
+    #[test]
     fn a_mode_is_for_all_that_are_there() {
         let mut a = some();
         a.rest.insert(Github, Rest::Detail);
