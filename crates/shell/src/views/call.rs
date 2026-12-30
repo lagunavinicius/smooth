@@ -310,7 +310,7 @@ pub mod tests {
         assert!(there(&st) && presses(&drawn(&st, &what)).is_empty() && presses(&drawn(&st, &PANEL)).is_empty());
         assert_eq!(size(&st), whole);
         for what in [What::Island(Island::Call), What::Brief(Island::Call), PANEL] {
-            assert!(views::topics(&what) & topic::CALLS != 0, "{what:?} is painted again when one of them changes");
+            assert!(views::topics(&what) & views::topic::CALLS != 0, "{what:?} is painted again when one of them changes");
         }
     }
     #[test]
