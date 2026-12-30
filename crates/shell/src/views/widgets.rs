@@ -820,13 +820,13 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
         (Likeness::Cover, Some(cover)) => {
             let side = (shot.h - 16.0).min(104.0);
             let tint = music_color(ui.st, &ui.c);
-            ui.plate(shot, 9.0, ui.c.card);
-            ui.wash(shot, 9.0, tint, 0.08);
+            ui.plate(shot, super::PICTURE_ROUND, ui.c.card);
+            ui.wash(shot, super::PICTURE_ROUND, tint, 0.08);
             ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
             return;
         }
         (Likeness::Icon, _) => {
-            ui.plate(shot, 9.0, ui.c.card);
+            ui.plate(shot, super::PICTURE_ROUND, ui.c.card);
             ui.picture(&IconRef::App(ui.st.owner.get(&w.hwnd).cloned().unwrap_or_default()), shot.center(40.0, 40.0));
         }
         _ => {}

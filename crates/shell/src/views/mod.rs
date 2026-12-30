@@ -314,6 +314,9 @@ pub fn palette(st: &State, w: &What) -> Palette {
     }
 }
 
+/// How round the live picture of a window is, and what stands in its place.
+pub const PICTURE_ROUND: f32 = 9.0;
+
 /// Corner radius of glass of that size.
 pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
     let round = match what {
