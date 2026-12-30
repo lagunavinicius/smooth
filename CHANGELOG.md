@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### Fixed
+
+- Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
+- A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until
+  now it only brought their window to the front.
+
 ## 0.7.0
 
 Not released yet. This is what is in so far; more is on its way.
@@ -363,6 +371,8 @@ Not released yet. This is what is in so far; more is on its way.
 - Volume keys together with Ctrl, Shift or Alt reach the programs that have them as a shortcut again.
 - The menu of a single window no longer offers what belongs to the app whose menu was open before.
 - Buttons and icons in a panel say their names again when the pointer rests on them.
+- Screen readers are told where things are after a list was scrolled.
+- "This evening" is understood in every language: "Film heute Abend um 8:30" is no longer in the morning.
 
 ## 0.6.0
 

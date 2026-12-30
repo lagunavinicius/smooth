@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
-use smooth_core::toast::{asks, click, face, lines, session, source, Click, Face};
+use smooth_core::toast::{asks, click_named, face, lines, session, source, tag_words, Click, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -11,10 +11,8 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
-use windows::Win32::Foundation::WAIT_OBJECT_0;
-use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
-use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Notifications::INotificationActivationCallback;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
@@ -59,17 +57,15 @@ pub enum Cmd {
     Look,
     Remove(u32),
     Clear,
-    /// Something may have been written.
-    Changed,
     /// Do not disturb was switched, by hand or by a rule.
     Mode,
     /// The end of it. Without this it goes on, even when nobody can ask for anything any more.
     Stop,
 }
 
-/// How long to wait before looking again when there is something to wait for, and when there is not.
+/// How long to wait before looking again. Windows could tell when something is written to that folder, but does so many
+/// seconds late or not at all while it keeps the list open, so somebody has to go and see.
 pub(crate) const TURN: Duration = Duration::from_millis(1500);
-const IDLE: Duration = Duration::from_secs(60);
 
 /// Windows counts tenths of a microsecond since 1601.
 pub(crate) const SECOND: i64 = 10_000_000;
@@ -114,7 +110,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         if boot.parse::<i64>().is_ok_and(|b| b != 0 && b.saturating_add(300 * SECOND) < booted) {
             continue;
         }
-        let tag = tags.iter().find(|t| t[0] == id).map(|t| format!("{}/{}", t[2], t[1]));
+        let named = tags.iter().find(|t| t[0] == id);
         let id: u32 = id.parse().ok()?;
         // Without that table there is still the text.
         let values = if xml.contains('{') { db.rows(VALUES, id as i64).unwrap_or_default() } else { vec![] };
@@ -124,7 +120,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         out.push(Note {
             id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
-            click: session(&sender, &group).map(Click::Open).or_else(|| click(&xml)),
+            click: session(&sender, &group).map(Click::Open).or_else(|| click_named(&xml, named.map_or("", |t| &t[1]))),
             aumid: sender,
             title,
             body: lines.join("\n"),
@@ -133,7 +129,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             source: source(&xml, &values),
             asks: asks(&xml),
             tray: None,
-            tag,
+            tag: named.map(|t| format!("{}/{}", t[2], t[1])),
         });
     }
     Some(out)
@@ -186,9 +182,19 @@ fn quiet(m: &ToastNotificationManagerForUser) -> bool {
 }
 
 /// Tell a program which of its notifications was clicked, so that it can go to the right place, as the banners of Windows
-/// do. It is started if it does not run. `false` when it named nobody to tell.
-pub fn clicked(aumid: &str, words: &str) -> bool {
-    crate::apps::listener(aumid).is_some_and(|class| tell(&class, aumid, words).is_ok())
+/// do. It is started if it does not run. `false` when it named nobody to tell, or would not know what is meant.
+pub fn clicked(aumid: &str, click: &Click) -> bool {
+    let Some(class) = crate::apps::listener(aumid) else { return false };
+    let words = match click {
+        Click::Tell(words) => words.clone(),
+        Click::Named(tag) if by_name(&class) => tag_words(tag).unwrap_or_default(),
+        _ => return false,
+    };
+    !words.is_empty() && tell(&class, aumid, &words).is_ok()
+}
+/// Whether this class goes by the names of notifications. Electron writes this about each that it registers.
+fn by_name(class: &GUID) -> bool {
+    crate::util::reg_text(HKEY_CURRENT_USER, &format!(r"Software\Classes\CLSID\{{{class:?}}}"), "").is_some_and(|name| name == "Electron Notification Activator")
 }
 fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
     unsafe {
@@ -207,35 +213,9 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32]) {
     gone.retain(|id| present.contains(id));
 }
 
-/// Windows tells when something is written to the folder of the list, so nobody has to go and see. If it does not, this
-/// is a clock.
-pub(crate) fn watch(tx: Sender<Cmd>) {
-    crate::util::thread("notifications-watch", move || unsafe {
-        let what = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME;
-        let mut h = database().and_then(|p| FindFirstChangeNotificationW(&HSTRING::from(p.parent()?.as_os_str()), false, what).ok());
-        loop {
-            let told = h.is_some_and(|h| WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 && FindNextChangeNotification(h).is_ok());
-            if tx.send(Cmd::Changed).is_err() {
-                break;
-            }
-            if !told {
-                if let Some(h) = h.take() {
-                    let _ = FindCloseChangeNotification(h);
-                }
-            }
-            // One notification is dozens of writes within a second.
-            std::thread::sleep(if told { Duration::from_millis(250) } else { TURN });
-        }
-        if let Some(h) = h {
-            let _ = FindCloseChangeNotification(h);
-        }
-    });
-}
-
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let _ = tx.send(Cmd::Look);
-    watch(tx.clone());
     let own = tx.clone();
     crate::util::thread("notifications", move || {
         let (modes, mut hushed) = (modes(&own), false);
@@ -260,11 +240,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut seen: Option<HashSet<u32>> = None;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
-        let (mut looks, mut before) = (Looks::default(), Instant::now());
+        let mut looks = Looks::default();
         loop {
             // The change event only works for packaged apps, so see whether something was written. Now and then look
             // anyway: some run out.
-            match rx.recv_timeout(if looks.quiet() { IDLE.saturating_sub(before.elapsed()) } else { TURN }) {
+            match rx.recv_timeout(TURN) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
@@ -283,17 +263,13 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     continue;
                 }
                 Ok(Cmd::Look) => looks.again(),
-                Ok(Cmd::Changed) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => {}
                 Ok(Cmd::Stop) | Err(_) => break,
-            }
-            if before.elapsed() >= IDLE {
-                looks.again();
             }
             // Before the look: what is written during it counts for the next one.
             if !looks.due(stamp()) {
                 continue;
             }
-            before = Instant::now();
             let access = l.GetAccessStatus();
             if !allowed(access.clone()) {
                 // It can be taken back at any time. No answer is not a no.
@@ -429,6 +405,7 @@ mod tests {
         }
         let tagged = notes(&db, 1000, 500 * SECOND, &[]).unwrap();
         assert_eq!(tagged.iter().map(|n| n.tag.as_deref()).collect::<Vec<_>>(), [Some("b/a"), None, None, None]);
+        assert_eq!(tagged.iter().map(|n| n.click.clone()).collect::<Vec<_>>(), [Some(Click::Named("a".into())), None, None, None], "its program knows it by that name alone");
         for sql in [
             c"CREATE TEMP TABLE NotificationData (NotificationId, Key, Value)",
             c"INSERT INTO NotificationData VALUES (1, 'who', 'Jan'), (3, 'who', 'Ola')",

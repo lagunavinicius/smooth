@@ -1295,6 +1295,13 @@ impl App {
             let what = s.what.clone();
             s.page.drag(cx, &what, y - s.rect.y)
         });
+        self.scrolled();
+    }
+    /// A list was moved, and nothing else has changed.
+    fn scrolled(&mut self) {
+        if crate::uia::listening() {
+            self.later(Tick::Rested, 100);
+        }
     }
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
@@ -1371,6 +1378,7 @@ impl App {
             let (what, at) = (s.what.clone(), s.local(x, y));
             s.page.scroll(cx, &what, at, turn)
         });
+        self.scrolled();
         self.hover = None;
         if matches!(self.grab, Grab::Start { .. }) {
             self.drag_pin(n, x, y);
@@ -2424,6 +2432,7 @@ impl App {
             let (what, at) = (s.what.clone(), s.local(x, y));
             s.page.finger(cx, &what, at, does)
         });
+        self.scrolled();
         matches!(done, Some(Ok(true)))
     }
     /// The keyboard on the screen covers a part of it, or nothing any more.
