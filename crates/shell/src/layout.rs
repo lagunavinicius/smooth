@@ -1623,9 +1623,9 @@ mod tests {
             assert!(row.places.is_empty() && row.rest.is_empty() && row.runs.is_empty());
             assert_eq!(st.cfg.bar.strip(strip(&st)), 0.0, "windows get the edge back");
             assert!(ctx.apps >= 12 && !more_apps(&st, &sh, ctx) && no_room(&st, &sh, ctx).is_empty());
-            // All of them are there but the tray and the notifications, which have nothing to show, and the way to Start is known.
+            // All of them are there but the tray, the notifications and the call, which have nothing to show, and the way to Start is known.
             let there = all_apart(&st, &sh, ctx, None, &Stands::default()).0;
-            assert_eq!(there.len(), all.iter().filter(|i| !matches!(i, Island::Tray | Island::Notifications)).count());
+            assert_eq!(there.len(), all.iter().filter(|i| !matches!(i, Island::Tray | Island::Notifications | Island::Call)).count());
             let apps = there.iter().find(|p| p.0 == Island::Apps).unwrap().1;
             let at = start(&st, &sh, ctx).unwrap();
             assert!(apps.contains(at.0, at.1));

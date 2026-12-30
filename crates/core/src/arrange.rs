@@ -2,7 +2,7 @@
 //!
 //! A free island keeps its place in a row. It is not shown there, but that is where it goes back to, and what is switched off keeps
 //! the place where it was free.
-use crate::config::{in_corner, Island};
+use crate::config::{joins, Island};
 use crate::drag::At;
 use crate::place::Place;
 use crate::stand::Rest;
@@ -135,7 +135,7 @@ impl Arrangement {
             self.music = true;
         } else if !self.has(i) {
             let r = &mut self.rows[row.min(ROWS - 1)];
-            r.insert(if row == ROWS - 1 { in_corner(r, i) } else { r.len() }, i);
+            r.insert(joins(r, i, row == ROWS - 1), i);
         }
     }
     /// Put an island away. Some always stay.

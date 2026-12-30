@@ -332,7 +332,8 @@ impl App {
             }
             Act::CloseWindow(h) => self.close_window(h),
             Act::Thumb(w, id) => {
-                if !self.run.hands_off && self.st.press_button(w, id) == Some(true) {
+                // Only a preview is meant to close with it.
+                if !self.run.hands_off && self.st.press_button(w, id) == Some(true) && matches!(self.panel(), Some(What::Windows(_))) {
                     self.close(!self.soft);
                 }
             }

@@ -1907,16 +1907,12 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        // Without music there is no island to send away, nor without notifications: `refresh` takes it apart.
-        let stays = |i: Island| match i {
-            Island::Music => st.music_on(self.m.id),
-            Island::Notifications => st.notices_there(self.m.id),
-            _ => true,
-        };
+        // Without music there is no island to send away, nor without notifications or a call: `refresh` takes it apart.
+        let stays = |i: Island| st.there(i, self.m.id);
         let time = self.carry(st, motion, from, |i| Some(self.shows(i)).filter(|on| stays(i) && *on != before.get(&i).is_some_and(|s| *s != Stand::Away)));
         if !self.out() {
             // An island that is taken apart needs its time as well.
-            let time = if stays(Island::Music) && stays(Island::Notifications) { time } else { time.max(motion.popover()) };
+            let time = if [Island::Music, Island::Notifications, Island::Call].into_iter().all(stays) { time } else { time.max(motion.popover()) };
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {
