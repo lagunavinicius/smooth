@@ -357,6 +357,36 @@ mod tests {
         assert!(!put(&mut cfg, Some(&mut d), None, |c| c.bar.pins = Some(vec!["a".into()])));
     }
 
+    #[test]
+    fn the_island_of_the_notifications_is_tried_out_like_the_others() {
+        let i = Island::Notifications;
+        // Settings from before there was one: it is only put on the bar here.
+        let mut cfg = Config::default();
+        cfg.bar.show(i, false);
+        let first = cfg.clone();
+        let mut d = Draft::new(cfg.clone());
+        assert!(!put(&mut cfg, Some(&mut d), Some(Trying::Step), |c| c.bar.show(i, true)));
+        assert!(!put(&mut cfg, Some(&mut d), Some(Trying::Step), |c| {
+            c.bar.places.insert(i, smooth_core::place::Place::TOP);
+            c.bar.rest.insert(i, smooth_core::stand::Rest::Summary);
+        }));
+        assert!(cfg.bar.has(i) && cfg.bar.is_apart(i) && cfg.hides_banners(true));
+        // Cancelled, nothing is left of it. Saved, all of it is.
+        assert_eq!(*d.kept(), first);
+        assert!(!d.kept().bar.has(i) && d.changed());
+        assert_eq!(d.now().bar.places.get(&i), Some(&smooth_core::place::Place::TOP));
+        // It can be seen and taken without a single message, and nobody else's is shown meanwhile.
+        let mut st = crate::views::notices::tests::with(vec![crate::views::notices::tests::note(1, "Chat", "Ola", "Hello")]);
+        let ctx = screen(1080.0);
+        st.arranging = Some(Arranging { monitor: ctx.monitor, ..Default::default() });
+        assert!(st.arrived(ctx.monitor).is_none());
+        st.notes.clear();
+        st.file_notices(&[], std::time::Instant::now());
+        assert!(st.islands_on(ctx.monitor).any(|x| x == i));
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        assert!(crate::views::size(&st, &sh, ctx, &What::Island(i)).0 > 60.0, "it says its name");
+    }
+
     const LEFT: (f32, f32) = (-1.0, 0.0);
     const RIGHT: (f32, f32) = (1.0, 0.0);
     const UP: (f32, f32) = (0.0, -1.0);

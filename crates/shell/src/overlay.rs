@@ -2540,6 +2540,62 @@ mod tests {
         }
     }
     #[test]
+    fn a_notification_moves_no_other_island_and_stays_on_the_screen() {
+        use smooth_core::place::{Anchor, Place};
+        use views::notices::tests::{note, with};
+        let (sh, out) = (Gfx::fonts().unwrap(), layout::Stands::default());
+        let own = Island::Notifications;
+        let mut ways = [0; 2];
+        let anchors = Anchor::ALL.into_iter().map(Some).chain([None]);
+        for (edge, anchor, w, turns) in
+            Edge::ALL.iter().flat_map(|e| anchors.clone().flat_map(move |a| [1920.0, 1366.0, 1080.0].into_iter().flat_map(move |w| [true, false].map(move |t| (*e, a, w, t)))))
+        {
+            let mut st = with(vec![note(1, "Chat", "Ola", &"Hello there ".repeat(40))]);
+            st.cfg.bar.edge = edge;
+            if let Some(anchor) = anchor {
+                st.cfg.bar.places.insert(own, Place { anchor, x: 0.0, y: 0.0 });
+                st.cfg.bar.set_turns(own, turns);
+            }
+            let ctx = Ctx { apps: 0, monitor: 1, w, h: 900.0 };
+            let size = views::size(&st, &sh, ctx, &What::Arrival);
+            let case = format!("{edge:?} {anchor:?} {w} {turns}");
+            let how = arriving(&st, &sh, ctx, &out);
+            ways[(how == Arrives::Beside) as usize] += 1;
+            let r = if how == Arrives::Grown {
+                let row = |grown| layout::standing(&st, &sh, &mut ctx.clone(), grown, &out).places;
+                let without = |v: Vec<(Island, Rect)>| v.into_iter().filter(|p| p.0 != own).collect::<Vec<_>>();
+                let grown = Some((own, size));
+                assert_eq!(without(row(grown)), without(row(None)), "{case}");
+                let all = if anchor.is_some() { layout::all_apart(&st, &sh, ctx, grown, &out).0 } else { row(grown) };
+                all.iter().find(|p| p.0 == own).unwrap().1
+            } else {
+                let row = layout::standing(&st, &sh, &mut ctx.clone(), None, &out).places;
+                // On a full bar it has no place, and the card comes from the end of that.
+                let end = edge.place((ctx.w, ctx.h), Seat { at: edge.turn((ctx.w, ctx.h)).0, ..Default::default() });
+                let from = if anchor.is_some() { layout::whole(&st, &sh, ctx, own) } else { row.iter().find(|p| p.0 == own).map_or(end, |p| p.1) };
+                let r = place_of(&st, &sh, ctx, &Panel { what: What::Arrival, monitor: 1, from, owner: None });
+                assert!(r.x >= from.right() || from.x >= r.right() || r.y >= from.bottom() || from.y >= r.bottom(), "it does not lie on its island: {case} {r:?} {from:?}");
+                r
+            };
+            assert!((r.w - size.0).abs() < 1.0 && (r.h - size.1).abs() < 1.0, "{case}: {r:?} {size:?}");
+            assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= ctx.w && r.bottom() <= ctx.h, "{case}: {r:?}");
+        }
+        assert!(ways[0] > 20 && ways[1] > 20, "both were there: {ways:?}");
+    }
+    #[test]
+    fn a_notification_gets_out_of_the_way_of_what_is_open() {
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let card = rect(1570.0, 900.0, 340.0, 110.0);
+        assert_eq!(layout::clear(ctx, card, rect(700.0, 600.0, 400.0, 400.0)), card, "nothing is in its way");
+        for open in [rect(1500.0, 500.0, 410.0, 520.0), rect(1200.0, 700.0, 600.0, 320.0), rect(1540.0, 850.0, 372.0, 170.0)] {
+            let r = layout::clear(ctx, card, open);
+            assert!(r.right() <= open.x || r.x >= open.right() || r.bottom() <= open.y || r.y >= open.bottom(), "{r:?} {open:?}");
+            assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= ctx.w && r.bottom() <= ctx.h && (r.w, r.h) == (card.w, card.h));
+        }
+        // Where there is no room it lies over it, as nothing else is left.
+        assert_eq!(layout::clear(ctx, card, rect(10.0, 10.0, 1900.0, 1060.0)), card);
+    }
+    #[test]
     fn a_choice_for_one_island_changes_nothing_for_the_others() {
         let mut bar = Bar::default();
         bar.rest.insert(Island::Cpu, Rest::Detail);

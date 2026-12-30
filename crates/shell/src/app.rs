@@ -4289,9 +4289,7 @@ mod tests {
         let anchors = [None, Some(Anchor::Top), Some(Anchor::Right), Some(Anchor::Bottom), Some(Anchor::Left), Some(Anchor::TopRight), Some(Anchor::Middle)];
         let ways = [None, Some(Rest::Full), Some(Rest::Summary), Some(Rest::Detail)];
         let mut seen = std::collections::HashSet::new();
-        for (edge, anchor, rest, turns) in
-            Edge::ALL.iter().flat_map(|e| anchors.into_iter().flat_map(move |a| ways.into_iter().flat_map(move |r| [true, false].map(move |t| (*e, a, r, t)))))
-        {
+        for (edge, anchor, rest, turns) in Edge::ALL.iter().flat_map(|e| anchors.into_iter().flat_map(move |a| ways.into_iter().flat_map(move |r| [true, false].map(move |t| (*e, a, r, t))))) {
             for (covered, side, finish) in
                 [false, true].into_iter().flat_map(|c| [Side::Here, Side::Pill, Side::Panel, Side::Gone].into_iter().flat_map(move |s| [Finish::default(), Finish::Capsule].map(move |f| (c, s, f))))
             {
