@@ -66,6 +66,10 @@ pub fn class(h: HWND) -> String {
 fn cloaked(h: HWND) -> bool {
     cloak(h) != 0
 }
+#[cfg(test)]
+pub(crate) fn is_cloaked(h: HWND) -> bool {
+    cloaked(h)
+}
 /// Why a window that says it is visible cannot be seen, or 0.
 fn cloak(h: HWND) -> u32 {
     let mut v = 0u32;
@@ -930,8 +934,14 @@ pub fn watch(post: Post<Change>) {
         let what = match ev {
             EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED if (NO_BANNERS.load(Relaxed) || BANNERS.get().is_some()) && is_banner(h) => return banner(h, ev == EVENT_OBJECT_UNCLOAKED),
             EVENT_SYSTEM_FOREGROUND => {
+                // First of all: there is little time.
+                crate::veil::front(h);
                 follow(h);
                 Change::Foreground
+            }
+            EVENT_OBJECT_CLOAKED => {
+                crate::veil::cloaked(h);
+                Change::List
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,

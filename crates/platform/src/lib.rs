@@ -42,6 +42,7 @@ pub mod thumbs;
 pub mod tray;
 pub mod util;
 pub mod vault;
+pub mod veil;
 pub mod vpn;
 pub mod wallpaper;
 pub mod wallpaper_engine;
