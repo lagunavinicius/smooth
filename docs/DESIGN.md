@@ -496,9 +496,9 @@ Two switches want them, both off from the start: `pill.lyrics` for music in the 
 
 ### Spotify
 
-Whoever has Premium can connect an account of their own, for a heart and a queue in the player. `core/spotify.rs` knows the service, `platform/spotify.rs`
+Whoever has Premium can connect an account of their own, for a heart, a queue and other devices in the player. `core/spotify.rs` knows the service, `platform/spotify.rs`
 signs in and keeps the tokens (`Account`), `shell/spotify.rs` decides whom to ask and when, `views/island.rs` has the lines on the page of the island and
-`views/music.rs` the two buttons.
+`views/music.rs` the three buttons.
 
 - The user registers an app with Spotify and gives its Client ID, which is no secret and stands in `config.toml`. Without one no token is read and nobody is asked.
   What is no Client ID counts as none, and the page says so. There is no Client Secret, and nobody asks for it.
@@ -521,10 +521,22 @@ signs in and keeps the tokens (`Account`), `shell/spotify.rs` decides whom to as
   of the cover. So nothing moves when it comes.
 - The queue stands where the words are, with the size they would have, also with the words switched off. Where they do not fit there is no button for it. With the next song
   it is what was up next without that song, until the new one is there. The player always opens without it.
+- The devices stand in the same place in the same size, and only one of the two lists is there. Their button lies left of the one for another player, beside the
+  artist; upright it takes a free corner of the cover. The row of the keys is full.
+- The devices are asked for when their list is opened, and forgotten when it closes: they come and go, and so do their ids. One that takes no orders
+  (`is_restricted`), or has no id, is shown but cannot be chosen: whoever sees it in Spotify looks for it here too, and it may be the one that plays.
+- Moving is `PUT /me/player` with one device and without `play`, which keeps playing what plays and leaves paused what is paused. Spotify says yes before it has
+  happened. So the list says *Moving here…* and leaves the mark where it was, and Spotify is asked 1, 3 and 3 seconds later what is active, each time only if it was
+  not that device yet (`LOOKS`). Then it is left at that, and said. One move at a time, and none is tried again by itself.
+- After a move Spotify's app may go on showing the song to Windows, and then nothing changes here. If it falls silent within a minute, what it showed last stands in
+  for it (`Gone`), without keys and without a time, or there would be no player left from which to go back. A player that plays, or Spotify's own once it is
+  back, takes its place at once, one that only waits does not. It stays three hours at most. After a move that was made in Spotify itself nothing stands in.
+- Where it plays is only known from the last answer, or the last move Spotify has agreed to. As long as that was certainly not a computer (of two computers nobody can say which one this is), and nothing of
+  Spotify can be heard here, Home has no volume for it, and the list says that the wheel turns that of this PC.
 - An account that is signed in may still not be let in: without Premium, or if it is not among the users of the app. Then there is no heart, and the page says why below
   *Connected* until an answer comes.
 - Spotify ends a sign-in after 180 days. Then the page says so and offers to connect again.
-- No token, code or name of a song is in a message, a log or a panic. The types for tokens and codes cannot be printed at all (`Secret`); `Song` and `Queue` can, for the
+- No token, code or name of a song or a device is in a message, a log or a panic. The types for tokens and codes cannot be printed at all (`Secret`); `Song`, `Queue` and `Device` can, for the
   tests, and nothing prints them.
 
 ## The island of the notifications
@@ -944,7 +956,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
   `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `player-lyrics`, `bar-quiet`, `menu-idle`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…
-  With an account that does not exist: `music-spotify`, also as `-liked`, `-unknown`, `-queue`, `-queue-coming`, `-queue-empty` and `-queue-failed`; the page is `settings-spotify` (no Client ID),
+  With an account that does not exist: `music-spotify`, also as `-liked`, `-unknown`, `-queue`, `-queue-coming`, `-queue-empty` and `-queue-failed`, and `-devices`, to which can be added `-moving`, `-far` (it plays on one of them), `-gone` (and its app says nothing any more), `-one`, `-many`, `-long`, `-coming`, `-empty` and `-failed`; `player-far` is the card of Home then; the page is `settings-spotify` (no Client ID),
   also as `-bad`, `-ready`, `-waiting`, `-connected`, `-barred`, `-late`, `-ended` and `-stuck`, and what the pill says `pill-spotify-ended` and `pill-spotify-failed`.
   `-over` is with windows beneath, `-out` with an island called. `detail` lets one island hide, `capsule` and `music-bar` are the choices for a detail and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the
   compositor and cannot be seen in these pictures.

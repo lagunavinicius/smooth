@@ -9,6 +9,8 @@ those who use Smooth: what they will notice, in plain words.
 
 - With Spotify Premium you can connect your own account: the player of the music island gets a heart to like the song that plays, and a button that
   shows what is up next. It is off until you set it up under Settings → Islands → Music, where it says how.
+- With that account the music can move to another device: a button in the player lists your phone, speakers and computers on which Spotify is open.
+  A click on one goes on playing there, and back again. What is paused stays paused.
 
 ### Better
 

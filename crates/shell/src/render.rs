@@ -275,6 +275,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Home
             }
         }
+        // Spotify's app shows here what plays on one of the devices.
+        "player-far" => {
+            spotify(st, "spotify-devices-far")?;
+            st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\Spotify.exe".into(), volume: 0.65, muted: false, playing: false });
+            What::Player
+        }
         "calendar" => What::Calendar,
         "month" => {
             st.month = true;
@@ -983,7 +989,7 @@ fn sing(st: &mut State, mode: &str) -> Option<()> {
 /// Spotify plays, and there is an account. The songs are made up.
 fn spotify(st: &mut State, mode: &str) -> Option<()> {
     use crate::spotify::List;
-    use smooth_core::spotify::{Queue, Song, Trouble};
+    use smooth_core::spotify::{Device, Kind, Queue, Song, Trouble};
     let song = |title: &str, artists: &[&str], seconds| Song { id: None, title: title.into(), artists: artists.iter().map(|a| a.to_string()).collect(), album: String::new(), seconds, cover: None };
     let next = vec![
         song("Seven Boats", &["The Quiet Hours"], 187),
@@ -998,6 +1004,34 @@ fn spotify(st: &mut State, mode: &str) -> Option<()> {
     t.app = "Spotify.exe".into();
     if mode.contains("alone") {
         t.sources = 1;
+    }
+    if let Some(mode) = mode.strip_prefix("spotify-devices") {
+        let one = |id: &str, kind, active| Device { id: id.into(), name: id.into(), kind, active, locked: id == "Living room" };
+        let mut all = vec![one("Desk", Kind::Computer, true), one("Phone", Kind::Phone, false), one("Kitchen", Kind::Speaker, false), one("Living room", Kind::Tv, false)];
+        let to = (mode == "-moving").then_some("Kitchen");
+        match mode {
+            "" | "-moving" => {}
+            "-far" | "-gone" => (all[0].active, all[2].active) = (false, true),
+            "-one" => all.truncate(1),
+            "-long" => {
+                all[1].name = "The Old Loudspeaker with the Wooden Case next to the Window in the Kitchen".into();
+                t.artist = "The Orchestra of the Northern Coast, Marlow, The Quiet Hours".into();
+            }
+            "-many" => all.extend(["Bedroom", "Bathroom", "Garage", "Garden", "Car"].map(|n| one(n, if n == "Car" { Kind::Other } else { Kind::Speaker }, false))),
+            "-empty" => all.clear(),
+            "-coming" | "-failed" => {}
+            _ => return None,
+        }
+        let list = match mode {
+            "-coming" => List::Coming,
+            "-failed" => List::Failed(Trouble::Offline),
+            _ => List::Here(Rc::new(all)),
+        };
+        st.made_up_devices(list, to);
+        if mode == "-gone" {
+            st.made_up_gone();
+        }
+        return Some(());
     }
     let (liked, queue) = match mode {
         "spotify" | "spotify-alone" => (Some(false), None),

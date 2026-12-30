@@ -67,6 +67,8 @@ pub enum Tick {
     Lyrics,
     /// Ask about the song in the open player.
     Spotify,
+    /// Nothing stands in for Spotify's app any longer.
+    Gone,
     /// Another word of them is being sung.
     Sung,
     /// The next second on the clock of the bar.
@@ -1011,6 +1013,7 @@ impl App {
             }
             Tick::Lyrics => self.look_for_words(),
             Tick::Spotify => self.look_at_spotify(),
+            Tick::Gone => self.end_of_gone(),
             Tick::Sung => self.dirty |= topic::LYRICS,
             Tick::Stats => {
                 self.looks = self.looks.saturating_add(1);
@@ -1625,7 +1628,12 @@ impl App {
         self.used.0 = self.st.owner.get(&h).map(|id| self.st.profile(id).map_or(id, |p| &p.app).clone()).unwrap_or_default();
     }
 
-    fn track(&mut self, mut t: Option<media::Track>) {
+    pub fn track(&mut self, t: Option<media::Track>) {
+        let mut t = self.st.or_what_is_gone(t, Instant::now());
+        match self.st.gone.as_ref().map(|g| g.until) {
+            Some(until) => self.at(Tick::Gone, until),
+            None => self.cancel(Tick::Gone),
+        }
         let st = &mut self.st;
         if matches!(self.grab, crate::input::Grab::Slide(Slide::Seek, ..)) && !keep_place(st.track.as_ref(), t.as_mut()) {
             // What was being moved is over.

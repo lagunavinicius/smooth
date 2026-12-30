@@ -523,7 +523,7 @@ fn spotify(st: &State) -> Vec<Row> {
     let own = Row::Write { title: "Client ID", sub, warn: bad, field: Field::Spotify, hint: String::new() };
     if stage == Stage::None {
         v.push(Row::Note(tr(
-            "With Spotify Premium the player gets a heart for the song and a list of what is up next. For this Spotify wants you to have an app of your own there: create one in the dashboard, tick Web API, give it the redirect address below, and copy its Client ID to here. Nobody asks for the Client Secret.",
+            "With Spotify Premium the player gets a heart for the song and a list of what is up next. The music can also go on playing on another device, such as a phone or a speaker. For this Spotify wants you to have an app of your own there: create one in the dashboard, tick Web API, give it the redirect address below, and copy its Client ID to here. Nobody asks for the Client Secret.",
         )));
         v.extend(place);
         v.push(own);

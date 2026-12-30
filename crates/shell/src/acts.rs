@@ -342,8 +342,12 @@ impl App {
                 if let (media::Cmd::Toggle, Some(k)) = (c, &mut self.st.keys) {
                     k.hold = true;
                 }
+                // Somebody wants another player than the one that is only a stand-in.
+                if matches!(c, media::Cmd::Source(_)) {
+                    self.end_of_gone();
+                }
                 // Do not wait for the player to answer.
-                if let Some(t) = &mut self.st.track {
+                if let Some(t) = self.st.track.as_mut().filter(|_| self.st.gone.is_none()) {
                     match c {
                         media::Cmd::Toggle => (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing),
                         media::Cmd::Seek(to) => (t.position, t.at) = (to, Instant::now()),
