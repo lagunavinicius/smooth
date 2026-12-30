@@ -186,15 +186,26 @@ struct Up {
     /// Just opened: what is there may be old.
     stale: bool,
     list: Option<(Id, List)>,
-    asked: Option<Id>,
+    /// For which song the answer is on its way, and whether it has been asked before.
+    asked: Option<(Id, bool)>,
+    /// Spotify was at another song. When to ask once more.
+    behind: Option<(Id, Instant)>,
 }
 impl Up {
     fn toggle(&mut self) {
         self.open = !self.open;
-        self.stale = self.open;
+        (self.stale, self.behind) = (self.open, None);
     }
-    fn wants(&self, id: &Id) -> bool {
-        self.open && self.asked.as_ref() != Some(id) && (self.stale || self.list.as_ref().is_none_or(|l| l.0 != *id))
+    fn step(&self, id: &Id, now: Instant) -> Step {
+        if !self.open || self.asked.as_ref().is_some_and(|a| a.0 == *id) {
+            return Step::Nothing;
+        }
+        match self.behind.as_ref().filter(|b| b.0 == *id) {
+            Some((_, at)) if *at > now => Step::Wait(*at - now),
+            Some(_) => Step::Ask,
+            None if self.stale || self.list.as_ref().is_none_or(|l| l.0 != *id) => Step::Ask,
+            None => Step::Nothing,
+        }
     }
     /// For a song that has just begun it is what was up next before, without that song.
     fn list(&self, id: &Id) -> List {
@@ -207,15 +218,16 @@ impl Up {
     fn asked(&mut self, id: Id) {
         // One that failed is not on the screen while it is tried again.
         let list = Some(self.list(&id)).filter(|l| !matches!(l, List::Failed(_))).unwrap_or(List::Coming);
-        (self.list, self.asked, self.stale) = (Some((id.clone(), list)), Some(id), false);
+        let again = self.behind.take().is_some_and(|b| b.0 == id);
+        (self.list, self.asked, self.stale) = (Some((id.clone(), list)), Some((id, again)), false);
     }
-    fn answered(&mut self, id: Id, r: Result<Queue, Trouble>) {
-        if self.asked.as_ref() != Some(&id) {
-            return;
-        }
-        self.asked = None;
-        let list = match r {
-            Ok(q) => List::Here(Rc::new(q.after(&id.title, &id.artist).unwrap_or(q))),
+    fn answered(&mut self, id: Id, r: Result<Queue, Trouble>, now: Instant) {
+        let Some((_, again)) = self.asked.take_if(|a| a.0 == id) else { return };
+        let list = match r.map(|q| q.during(&id.title, &id.artist)) {
+            Ok(Ok(q)) => List::Here(Rc::new(q)),
+            // The names may never be the same, so the second time it is what there is.
+            Ok(Err(q)) if again => List::Here(Rc::new(q)),
+            Ok(Err(_)) => return self.behind = Some((id, now + BEHIND)),
             Err(t) => List::Failed(t),
         };
         self.list = Some((id, list));
@@ -418,16 +430,21 @@ impl App {
         let s = &mut self.st.spotify;
         let Some((id, account)) = s.song.clone().zip(s.account.clone()) else { return };
         let turn = ACCOUNT.now();
-        let step = s.likes.step(&id, Instant::now());
-        if s.up.wants(&id) {
-            s.up.asked(id.clone());
-            self.dirty |= topic::SPOTIFY;
-            let id = id.clone();
-            ask(&self.link, &account, turn, move |a| News::Queue(id, a.queue()));
-        }
-        match step {
+        let now = Instant::now();
+        let (heart, queue) = (s.likes.step(&id, now), s.up.step(&id, now));
+        match queue {
             Step::Nothing => {}
-            Step::Wait(d) => self.at(Tick::Spotify, Instant::now() + d),
+            Step::Wait(d) => self.at(Tick::Spotify, now + d),
+            Step::Ask => {
+                self.st.spotify.up.asked(id.clone());
+                self.dirty |= topic::SPOTIFY;
+                let id = id.clone();
+                ask(&self.link, &account, turn, move |a| News::Queue(id, a.queue()));
+            }
+        }
+        match heart {
+            Step::Nothing => {}
+            Step::Wait(d) => self.at(Tick::Spotify, now + d),
             Step::Ask => {
                 self.st.spotify.likes.asked(id.clone());
                 ask(&self.link, &account, turn, move |a| {
@@ -498,7 +515,11 @@ impl App {
             }
             News::Queue(id, r) => {
                 trouble = r.as_ref().err().copied();
-                s.up.answered(id, r);
+                let (now, here) = (Instant::now(), s.song.as_ref() == Some(&id));
+                s.up.answered(id.clone(), r, now);
+                if let (true, Step::Wait(d)) = (here, s.up.step(&id, now)) {
+                    self.at(Tick::Spotify, now + d);
+                }
             }
         }
         // Spotify may take the account back at any time, or another copy of the program has signed out.
@@ -603,36 +624,65 @@ mod tests {
     }
     #[test]
     fn the_queue_is_asked_for_only_while_it_is_open() {
-        let (mut u, a, b) = (Up::default(), id("A"), id("B"));
-        assert!(!u.wants(&a) && matches!(u.list(&a), List::Coming));
+        let (mut u, a, b, now) = (Up::default(), id("A"), id("B"), Instant::now());
+        assert!(u.step(&a, now) == Step::Nothing && matches!(u.list(&a), List::Coming));
         u.toggle();
-        assert!(u.wants(&a));
+        assert!(u.step(&a, now) == Step::Ask);
         u.asked(a.clone());
-        assert!(!u.wants(&a));
-        u.answered(a.clone(), Ok(next(&["B", "C", "D"])));
-        assert_eq!((u.wants(&a), titles(&u.list(&a))), (false, Some(vec!["B", "C", "D"])));
+        assert!(u.step(&a, now) == Step::Nothing);
+        u.answered(a.clone(), Ok(next(&["B", "C", "D"])), now);
+        assert_eq!((u.step(&a, now), titles(&u.list(&a))), (Step::Nothing, Some(vec!["B", "C", "D"])));
         // The next song: its queue is known until there is a newer one.
-        assert_eq!((u.wants(&b), titles(&u.list(&b))), (true, Some(vec!["C", "D"])));
+        assert_eq!((u.step(&b, now), titles(&u.list(&b))), (Step::Ask, Some(vec!["C", "D"])));
         u.asked(b.clone());
         // An answer about the song before says nothing, and a late one of Spotify's still begins with this song.
-        u.answered(a.clone(), Ok(next(&["X"])));
+        u.answered(a.clone(), Ok(next(&["X"])), now);
         assert_eq!(titles(&u.list(&b)), Some(vec!["C", "D"]));
-        u.answered(b.clone(), Ok(next(&["B", "C", "D", "E"])));
+        u.answered(b.clone(), Ok(next(&["B", "C", "D", "E"])), now);
         assert_eq!(titles(&u.list(&b)), Some(vec!["C", "D", "E"]));
         // One that comes out of turn.
-        assert!(matches!(u.list(&id("Z")), List::Coming) && u.wants(&id("Z")));
+        assert!(matches!(u.list(&id("Z")), List::Coming) && u.step(&id("Z"), now) == Step::Ask);
         u.toggle();
-        assert!(!u.wants(&a) && !u.wants(&id("Z")));
+        assert!(u.step(&a, now) == Step::Nothing && u.step(&id("Z"), now) == Step::Nothing);
         // Opened again it is asked for again, and what was there stays that long.
         u.toggle();
-        assert!(u.wants(&b) && titles(&u.list(&b)).is_some());
+        assert!(u.step(&b, now) == Step::Ask && titles(&u.list(&b)).is_some());
         u.asked(b.clone());
-        u.answered(b.clone(), Err(NEVER));
-        assert!(matches!(u.list(&b), List::Failed(NEVER)) && !u.wants(&b));
+        u.answered(b.clone(), Err(NEVER), now);
+        assert!(matches!(u.list(&b), List::Failed(NEVER)) && u.step(&b, now) == Step::Nothing);
         u.toggle();
         u.toggle();
         u.asked(b.clone());
         assert!(matches!(u.list(&b), List::Coming));
+    }
+    #[test]
+    fn the_queue_of_the_song_before_is_not_this_one() {
+        let (mut u, a, b, now) = (Up::default(), id("A"), id("B"), Instant::now());
+        let during = |t: &str, titles: &[&str]| Queue { now: next(&[t]).next.pop(), ..next(titles) };
+        u.toggle();
+        u.asked(a.clone());
+        u.answered(a.clone(), Ok(during("Before", &["X", "Y"])), now);
+        assert!(matches!(u.list(&a), List::Coming));
+        assert_eq!((u.step(&a, now), u.step(&a, now + BEHIND)), (Step::Wait(BEHIND), Step::Ask));
+        // Then it is what there is, and that is the end of it.
+        u.asked(a.clone());
+        u.answered(a.clone(), Ok(during("Before", &["X", "B"])), now);
+        assert_eq!((titles(&u.list(&a)), u.step(&a, now + BEHIND * 9)), (Some(vec!["X", "B"]), Step::Nothing));
+        // The next one is asked about at once, and what was up next stays meanwhile. One that is there twice does not lose one.
+        u.answered(b.clone(), Ok(during("B", &[])), now);
+        u.asked(b.clone());
+        u.answered(b.clone(), Ok(during("B", &["B", "C"])), now);
+        assert_eq!(titles(&u.list(&b)), Some(vec!["B", "C"]));
+        // Closed while it waits, nobody asks again.
+        u.toggle();
+        u.toggle();
+        u.asked(b.clone());
+        u.answered(b.clone(), Ok(during("A", &[])), now);
+        assert_eq!((u.step(&b, now), titles(&u.list(&b))), (Step::Wait(BEHIND), Some(vec!["B", "C"])));
+        u.toggle();
+        assert_eq!(u.step(&b, now + BEHIND), Step::Nothing);
+        u.toggle();
+        assert_eq!(u.step(&b, now), Step::Ask);
     }
     #[test]
     fn only_the_player_of_spotify_and_only_with_an_account() {

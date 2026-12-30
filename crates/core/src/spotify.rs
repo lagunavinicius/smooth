@@ -469,6 +469,17 @@ impl Queue {
         let (now, rest) = self.next.split_first()?;
         same_song(title, artist, now).then(|| Queue { now: Some(now.clone()), next: rest.to_vec() })
     }
+    /// The queue as it is while this song plays. `Err` with what there is if Spotify is at another one.
+    pub fn during(self, title: &str, artist: &str) -> Result<Queue, Queue> {
+        if self.now.as_ref().is_some_and(|s| same_song(title, artist, s)) {
+            return Ok(self);
+        }
+        match self.after(title, artist) {
+            Some(q) => Ok(q),
+            None if self.now.is_none() => Ok(self),
+            None => Err(self),
+        }
+    }
 }
 
 /// Whether what Windows says is playing is this song. Both have it from Spotify, so the title has to be the
@@ -526,6 +537,9 @@ mod tests {
         let q = Queue { now: Some(track("One", &["A"])), next: vec![track("Two", &["A", "B"]), track("Three", &["C"])] };
         assert_eq!(q.after("Two", "A, B"), Some(Queue { now: Some(track("Two", &["A", "B"])), next: vec![track("Three", &["C"])] }));
         assert_eq!((q.after("One", "A"), q.after("Three", "C"), Queue::default().after("One", "A")), (None, None, None), "the same one, a leap, nothing");
+        let later = q.after("Two", "A, B").unwrap();
+        assert_eq!((q.clone().during("One", "A"), q.clone().during("Two", "A, B"), q.clone().during("Three", "C")), (Ok(q.clone()), Ok(later), Err(q)));
+        assert_eq!(Queue::default().during("One", "A"), Ok(Queue::default()), "it does not say what plays");
     }
     /// The bytes of the example in appendix A of RFC 7636, and the vectors of RFC 4648 without padding.
     #[test]
