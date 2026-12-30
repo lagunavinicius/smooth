@@ -253,8 +253,16 @@ mod tests {
         let mut all = named(row(500.0, 1034.0, &[120.0, 60.0, 60.0, 200.0]));
         let still = place(FULL, &all, None, None, None);
         all.push((rect(560.0, 980.0, 140.0, 38.0), 90.0));
-        let now = place(FULL, &all, Some(4), Some(all[4].0), None);
+        let now = place(FULL, &all, Some(4), None, None);
         assert_eq!(now[..4], still[..]);
         assert!(all.iter().all(|o| !close(now[4].rect, o.0, 0.0, 0.0)) && now[..4].iter().all(|o| !close(now[4].rect, o.rect, 0.0, 0.0)));
+    }
+    #[test]
+    fn where_an_island_was_taken_from_no_name_goes() {
+        let mut all = named(column(1700.0, 11.0, &[40.0, 40.0]));
+        let (home, still) = (all[1].0, place(FULL, &all, None, None, None));
+        all[1].0 = rect(900.0, 500.0, home.w, home.h);
+        assert!(close(place(FULL, &all, Some(1), None, None)[0].rect, home, 0.0, 0.0), "without that it does");
+        assert_eq!(place(FULL, &all, Some(1), Some(home), None)[0], still[0]);
     }
 }

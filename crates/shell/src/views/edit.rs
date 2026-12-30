@@ -152,7 +152,7 @@ fn dashes(p: &Painter, r: Rect, radius: f32, ink: Color) {
 /// What is written beside an island. How it will rest is only said of one that will not stay as it is shown now.
 fn tag(st: &State, i: Island) -> Tag {
     let held = taken(st).is_some_and(|t| t.i == i);
-    let note = match st.cfg.bar.rest_of(i).filter(|_| st.cfg.bar.shrinks(i)) {
+    let note = match st.cfg.bar.rest_of(i) {
         Some(Rest::Summary) => tr("Summary"),
         Some(Rest::Detail) => tr("Only a detail"),
         _ => "",
