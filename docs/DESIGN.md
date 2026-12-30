@@ -751,13 +751,13 @@ in its memory, so its own notifications are not held back. OpenChamber lets Open
 
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`. Everything is read from there: it is opened read-only, with the SQLite that comes with Windows, and only when its size or time, or that
-of its write-ahead log, has changed (`core/looks.rs`). Windows tells when something is written to that folder, so in between there is only one look a minute, for
-those that run out. Asking Windows for the list has it write all of it anew, 280 MB each time with 30 notifications,
+of its write-ahead log, has changed (`core/looks.rs`). Windows could tell when something is written to that folder, but does so many seconds late or not at all while it keeps
+the list open, so size and time are asked for every one and a half seconds. Without a change there is only one look a minute, for those that run out. Asking Windows for the list has it write all of it anew, 280 MB each time with 30 notifications,
 which a program that looks for changes takes for one. So that is only done when reading stops working, once a minute at most, and not again until something other than the
 question itself has changed the file. Then the icon of the app is shown instead of the picture.
 
-The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
-comes forward instead. A message never puts a window away, as a click on the icon does.
+The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is handed to it, or the name
+of the notification if it was made with Electron. If it does not listen, the app comes forward instead. A message never puts a window away, as a click on the icon does.
 
 New ones show in the island of the notifications, or in the pill or on a card in a corner. The card lies below whatever is open, and login codes stay in the pill. Whether others see the
 screen is only asked when there is something to tell (`platform/privacy.rs`): Windows knows about presentations, screens that show the same, and programs that
