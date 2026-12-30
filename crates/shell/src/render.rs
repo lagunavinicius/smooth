@@ -798,7 +798,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     None => page(p)?,
                 })
             }
-            Some(("menu", i)) => What::Menu(Menu::Island(island(i.strip_prefix("island-")?)?)),
+            Some(("menu", i)) => {
+                let i = island(i.strip_prefix("island-")?)?;
+                // As above.
+                if i == Island::Call {
+                    st.cfg.bar.show(i, true);
+                }
+                What::Menu(Menu::Island(i))
+            }
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("island", i)) => What::Island(island(i)?),
             Some(("pill", mode)) => {

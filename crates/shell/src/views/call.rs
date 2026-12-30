@@ -302,6 +302,7 @@ pub mod tests {
         st.mind_calls(Instant::now());
         let spots = drawn(&st, &what);
         assert_eq!(presses(&spots), [(5, 2, "Deafen"), (5, 3, "Leave")]);
+        assert_eq!(presses(&drawn(&st, &PANEL)), [(5, 2, "Deafen"), (5, 3, "Leave")]);
         assert!(spots[1].idle && spots[1].glow.is_none() && !spots[2].idle);
         assert_eq!((st.press_button(5, 1), st.press_button(5, 2)), (None, None));
         // Without any for a moment there is nothing to press, and the island stays as large as it is.
