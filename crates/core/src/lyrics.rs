@@ -4,7 +4,9 @@ use serde_json::Value;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+mod length;
 mod words;
+pub use length::{shortfall, Habit};
 pub use words::{sung_at, Sung, SungWord, Word};
 
 // More than any song has. What is longer is cut, so that a broken answer cannot fill the memory.
@@ -141,6 +143,9 @@ pub fn songs(json: &str) -> Vec<Song> {
 /// Of those, one with timed lines comes before one with plain words, and that before one without any. Between two
 /// that are as far off, to the second, the one that also times the words wins.
 pub fn pick(songs: &[Song], duration: f64) -> Option<&Song> {
+    best(songs.iter(), duration)
+}
+fn best<'a>(songs: impl Iterator<Item = &'a Song>, duration: f64) -> Option<&'a Song> {
     let off = |s: &Song| (s.duration - duration).abs();
     let rank = |s: &Song| {
         if !s.lines.is_empty() {
@@ -153,7 +158,6 @@ pub fn pick(songs: &[Song], duration: f64) -> Option<&Song> {
     };
     let untimed = |s: &Song| s.lines.iter().all(|l| l.words.is_empty());
     songs
-        .iter()
         .filter(|s| duration > 0.0 && off(s) <= 3.0)
         .min_by(|a, b| rank(a).cmp(&rank(b)).then(off(a).round().total_cmp(&off(b).round())).then(untimed(a).cmp(&untimed(b))).then(off(a).total_cmp(&off(b))))
 }
