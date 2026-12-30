@@ -39,6 +39,11 @@ notification, a volume change, a microphone or camera in use, a login code to co
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event. The pill can remind you a few
   minutes before one, and when it is a video call, a click joins it.
 
+**Notifications** can have an island of their own. It is gone while there are none. Otherwise it is a mark at the edge of the screen, or the icons of the last apps
+with a number, as you like. A new message opens it to a small card, which goes back by itself; a click opens what it belongs to, and a click on the island the list by app.
+You choose whether messages show their words or only who they are from, for each app if you like. New installations have it at the right end of the bar. If you
+have used Smooth before, switch it on under *Settings → Islands → Notifications*.
+
 **Lyrics** can stand beside the player at the top of the screen, lit word by word where somebody has timed them. Click a line to
 jump there. Switch them on under *Settings → Islands → Music*.
 
@@ -149,7 +154,8 @@ select the count to see the rest in quick settings. If a click on an app that on
 *Open by its tray icon* in its menu on the bar. Switch on *An arrow for the other tray icons* there to open all that are not pinned
 in a small panel at the bar instead.
 
-If a message shows twice, as a banner of Windows and in the pill, choose one of them under *Settings → Notifications*. To keep the pill,
+While the island of the notifications is on, Windows shows no banners of its own, except for calls, alarms and reminders. They are back as soon as it is off or Smooth is closed.
+Without that island a message may show twice, as a banner of Windows and in the pill: choose one of them under *Settings → Notifications*. To keep the pill,
 switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Never*. If you turn off the banners of an app in Windows itself,
 leave its notifications in the notification center on: Smooth reads them there.
 
@@ -235,7 +241,7 @@ leaves out what password managers mark as private, and text that looks like an a
 switch it on, Orca keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
 also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Smooth never signs in anywhere,
 and never reads the keys of another program. The pictures of people in notifications come from the list of notifications Windows keeps, which
-is only read while the home panel, the pill or login codes need it.
+is only read while the home panel, the pill, the island of the notifications or login codes need it.
 
 A program in the place of the taskbar sees more than most. None of this leaves your computer:
 
