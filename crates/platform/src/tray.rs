@@ -583,7 +583,7 @@ unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
         let image = if badges_wanted() { thumbs::picture(l.0) } else { None };
         badges(|all| put_badge(all, window, image));
     }
-    if let thumbs::ADD | thumbs::UPDATE = m {
+    if let thumbs::ADD | thumbs::UPDATE | thumbs::PICTURES = m {
         // The same goes for these icons, and for the block they are named in.
         buttons(|all| thumbs::hear(all, m, window, l.0));
     }
@@ -999,7 +999,7 @@ pub fn double_click_time() -> std::time::Duration {
 mod tests {
     use super::*;
     use crate::shared::tests::{enter, invited, Desktop, Other, WRONG};
-    use crate::thumbs::tests::{block, icon};
+    use crate::thumbs::tests::{block, icon, illustrated};
     use std::time::{Duration, Instant};
     fn wire(what: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
         let mut b = vec![0u8; 8 + 956];
@@ -1303,6 +1303,10 @@ mod tests {
             for n in WRONG {
                 assert_eq!(send(thumbs::ADD, one, n).0, 0, "{n:x}");
             }
+            let [list, button] = illustrated(1).map(|b| other.lend(&b));
+            assert_eq!(send(thumbs::PICTURES, one, list.number()).0, 0, "no button shows one of them");
+            assert_eq!(send(thumbs::UPDATE, one, button.number()).0, 1);
+            assert!(HOST.with_borrow(|host| host.as_ref().unwrap().buttons[&id(one)].shown().all(|b| b.image.is_some())));
             assert_eq!(send(thumbs::ADD - 1, one, mute.number()).0, 0);
             forget_closed();
             assert_eq!(told(&rx).0, 0, "both are still there");
