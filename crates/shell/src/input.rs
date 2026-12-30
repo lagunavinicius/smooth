@@ -1171,19 +1171,18 @@ impl App {
     /// Take an island that was pressed at `from`; it stays under the pointer the way it was taken.
     fn take_island(&mut self, n: usize, i: Island, from: (f32, f32), at: (f32, f32)) {
         let editing = self.st.arranges(self.screens[n].m.id);
-        let before = self.st.cfg.bar.arrangement();
         let there = self.screens[n].island(i);
         let out_of = (editing && there.is_none()).then(|| Box::new(self.st.cfg.bar.clone()));
         if out_of.is_some() {
             // From the panel. It is on the screen from here on, and goes back into the panel if nothing comes of it.
             self.st.shown(self.screens[n].m.id, i, true)(&mut self.st.cfg);
         }
-        let base = self.st.cfg.bar.arrangement();
+        let before = self.st.cfg.bar.arrangement();
         let whole = || {
             let r = crate::layout::whole(&self.st, &self.gfx.shared, self.screens[n].ctx, i);
             rect(from.0 - r.w / 2.0, from.1 - r.h / 2.0, r.w, r.h)
         };
-        let Some((r, was)) = there.or_else(|| out_of.is_some().then(whole)).zip(base.at(i)) else { return };
+        let Some((r, was)) = there.or_else(|| out_of.is_some().then(whole)).zip(before.at(i)) else { return };
         self.close_menu();
         self.hide_tip();
         // On an upright bar it is carried in short.
@@ -1192,7 +1191,7 @@ impl App {
             self.close(false);
         }
         let ground = Ground::new(&mut self.st, &self.gfx.shared, self.screens[n].ctx, i);
-        self.grab = Grab::Island(Box::new(Carry { island: i, drag: smooth_core::drag::Drag::press(was, r, from, self.st.cfg.bar.edge_of(i)), before: base, ground, out_of }));
+        self.grab = Grab::Island(Box::new(Carry { island: i, drag: smooth_core::drag::Drag::press(was, r, from, self.st.cfg.bar.edge_of(i)), before, ground, out_of }));
         if let Some(a) = &mut self.st.arranging {
             a.taken = editing.then_some(Taken { i, home: there, over: false });
         }

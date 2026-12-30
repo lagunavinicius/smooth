@@ -118,7 +118,9 @@ pub fn publish(a: &App) {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note, Slot::Stage].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
-            let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.shows(i))) else { continue };
+            // While the islands are arranged nothing on them can be pressed. The stage says which there are.
+            let there = |slot| !matches!(slot, Slot::Bar(i) if !s.shows(i) || a.st.arranges(s.m.id));
+            let Some(f) = s.surface(slot).filter(|_| there(slot)) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
             let px = |r: Rect| crate::surface::px(r, s.scale);
             let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false, idle: false };
@@ -351,7 +353,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Some(Role::Progress) => UIA_ProgressBarControlTypeId,
                     Some(Role::Field) => UIA_EditControlTypeId,
                     Some(Role::Line(_)) => UIA_ListItemControlTypeId,
-                    Some(Role::Text) => UIA_TextControlTypeId,
+                    Some(Role::Text | Role::Part) => UIA_TextControlTypeId,
                 }
                 .0,
             ),

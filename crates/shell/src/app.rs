@@ -2338,7 +2338,7 @@ impl App {
         self.reserve();
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
-    fn reserve(&mut self) {
+    pub fn reserve(&mut self) {
         self.follow();
         let c = &self.st.cfg;
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
