@@ -786,13 +786,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "spotify-bad" => (Stage::None, id),
                     "spotify-ready" => (Stage::Out(None), id),
                     "spotify-waiting" => (Stage::Waiting, id),
-                    "spotify-connected" => (Stage::In, id),
+                    "spotify-connected" | "spotify-barred" => (Stage::In, id),
                     "spotify-late" => (Stage::Out(Some(Trouble::TooLate)), id),
                     "spotify-ended" => (Stage::Out(Some(Trouble::Ended)), id),
                     "spotify-stuck" => (Stage::Stuck, id),
                     _ => return None,
                 };
-                (st.spotify.stage, st.cfg.feeds.spotify) = (stage, id.into());
+                (st.spotify.stage, st.spotify.barred, st.cfg.feeds.spotify) = (stage, mode == "spotify-barred", id.into());
                 st.drafts.insert(Field::Spotify, TextBox::new(id));
                 What::Settings(Page::of(Island::Music))
             }

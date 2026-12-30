@@ -284,6 +284,8 @@ impl Up {
 #[derive(Default)]
 pub struct Spotify {
     pub stage: Stage,
+    /// Spotify does not let this account ask about songs. The page says why there is no heart.
+    pub barred: bool,
     account: Option<Arc<Account>>,
     likes: Likes,
     up: Up,
@@ -300,6 +302,14 @@ impl Spotify {
             self.likes.opened(Instant::now());
         }
         self.there = there;
+    }
+    /// What the last question about a heart has shown. Without an answer from Spotify it is as before.
+    fn heard<T>(&mut self, r: &Result<T, Trouble>) {
+        match r {
+            Ok(_) => self.barred = false,
+            Err(Trouble::Forbidden) => self.barred = true,
+            Err(_) => {}
+        }
     }
 }
 
@@ -528,7 +538,7 @@ impl App {
             News::Left(gone) => s.stage = if gone { Stage::Out(None) } else { Stage::Stuck },
             // Too late to cancel is signed in too.
             News::Signed(..) if signed_in => {
-                s.stage = Stage::In;
+                (s.stage, s.barred) = (Stage::In, false);
                 if away {
                     self.say("Spotify", tr("Connected"));
                 }
@@ -544,6 +554,7 @@ impl App {
             News::Liked(id, n, r) => {
                 trouble = r.err();
                 let (now, here) = (Instant::now(), s.song.as_ref() == Some(&id));
+                s.heard(&r);
                 s.likes.answered(&id, n, r, now);
                 if let (true, Step::Wait(d)) = (here, s.likes.step(&id, now)) {
                     self.at(Tick::Spotify, now + d);
@@ -821,6 +832,14 @@ mod tests {
         st.track.as_mut().unwrap().artist = "Band".into();
         st.spotify.stage = Stage::Out(Some(Trouble::Ended));
         assert!(st.on_spotify().is_none());
+    }
+    #[test]
+    fn an_account_may_not_be_let_in() {
+        let mut s = Spotify::default();
+        for (r, barred) in [(Ok(true), false), (Err(Trouble::Forbidden), true), (Err(Trouble::Offline), true), (Ok(false), false), (Err(Trouble::Nothing), false)] {
+            s.heard(&r);
+            assert_eq!(s.barred, barred, "{r:?}");
+        }
     }
     #[test]
     fn the_player_opens_with_the_words() {

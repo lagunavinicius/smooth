@@ -514,6 +514,8 @@ signs in and keeps the tokens (`Account`), `shell/spotify.rs` decides whom to as
   of the cover. So nothing moves when it comes.
 - The queue stands where the words are, with the size they would have, also with the words switched off. Where they do not fit there is no button for it. With the next song
   it is what was up next without that song, until the new one is there. The player always opens without it.
+- An account that is signed in may still not be let in: without Premium, or if it is not among the users of the app. Then there is no heart, and the page says why below
+  *Connected* until an answer comes.
 - Spotify ends a sign-in after 180 days. Then the page says so and offers to connect again.
 - No token, code or name of a song is in a message, a log or a panic: the types for them cannot be printed.
 
@@ -933,7 +935,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…
   With an account that does not exist: `music-spotify`, also as `-liked`, `-unknown`, `-queue`, `-queue-coming`, `-queue-empty` and `-queue-failed`; the page is `settings-spotify` (no Client ID),
-  also as `-bad`, `-ready`, `-waiting`, `-connected`, `-late`, `-ended` and `-stuck`, and what the pill says `pill-spotify-ended` and `pill-spotify-failed`.
+  also as `-bad`, `-ready`, `-waiting`, `-connected`, `-barred`, `-late`, `-ended` and `-stuck`, and what the pill says `pill-spotify-ended` and `pill-spotify-failed`.
   `-over` is with windows beneath, `-out` with an island called. `detail` lets one island hide, `capsule` and `music-bar` are the choices for a detail and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the
   compositor and cannot be seen in these pictures.
   `settings-<page>` is any page of the settings, `settings-islands` the list of islands. `settings-island-<name>` and `menu-island-<name>` are the page

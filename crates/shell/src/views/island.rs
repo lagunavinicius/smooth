@@ -9,7 +9,7 @@ use smooth_core::config::{
 };
 use smooth_core::i18n::{percent, tr};
 use smooth_core::notices::Shows as Reads;
-use smooth_core::spotify::{DASHBOARD, REDIRECT};
+use smooth_core::spotify::{Trouble, DASHBOARD, REDIRECT};
 use smooth_core::stand::{has_summary, Rest};
 use smooth_core::tasks::Aside;
 use std::rc::Rc;
@@ -530,6 +530,9 @@ fn spotify(st: &State) -> Vec<Row> {
         return v;
     }
     v.extend(account(stage));
+    if stage == Stage::In && st.spotify.barred {
+        v.push(Row::Warn(advice(Trouble::Forbidden)));
+    }
     v.push(own);
     // If it did not work, it is one of these.
     if matches!(stage, Stage::Out(_)) {
@@ -784,7 +787,6 @@ pub mod tests {
     }
     #[test]
     fn a_sign_in_that_waits_can_only_be_cancelled() {
-        use smooth_core::spotify::Trouble;
         let mut st = cases().remove(0);
         let asks = |st: &State| -> Vec<char> {
             let all = rows(st, Island::Music);
@@ -812,6 +814,13 @@ pub mod tests {
             let warns = rows(&st, Island::Music).iter().filter(|r| matches!(r, Row::Warn(_))).count();
             assert_eq!(warns, matches!(stage, Stage::Out(Some(_)) | Stage::Stuck) as usize, "{stage:?}");
         }
+        // Connected, but there is no heart, and here it says why.
+        st.spotify.barred = true;
+        for (stage, warns) in [(Stage::In, 1), (Stage::Out(None), 0), (Stage::Waiting, 0)] {
+            st.spotify.stage = stage;
+            assert_eq!(rows(&st, Island::Music).iter().filter(|r| matches!(r, Row::Warn(_))).count(), warns, "{stage:?}");
+        }
+        st.spotify.barred = false;
         // Who has an account can leave it without the island too.
         st.cfg.bar.show(Island::Music, false);
         st.spotify.stage = Stage::In;
