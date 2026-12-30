@@ -303,6 +303,16 @@ impl Spotify {
         }
         self.there = there;
     }
+    /// Something went wrong and nobody is signed in any more: Spotify may take the account back at any time, or another copy of the program
+    /// has signed out. Is this the news that Spotify has ended it? Of two questions at once, the other one may only have heard that nobody
+    /// is there.
+    fn lost(&mut self, t: Trouble) -> bool {
+        let ended = t == Trouble::Ended && matches!(self.stage, Stage::In | Stage::Out(None));
+        if ended || self.stage == Stage::In {
+            self.stage = Stage::Out(ended.then_some(t));
+        }
+        ended
+    }
     /// What the last question about a heart has shown. Without an answer from Spotify it is as before.
     fn heard<T>(&mut self, r: &Result<T, Trouble>) {
         match r {
@@ -581,12 +591,8 @@ impl App {
                 }
             }
         }
-        // Spotify may take the account back at any time, or another copy of the program has signed out.
-        if trouble.is_some() && !signed_in && self.st.spotify.stage == Stage::In {
-            self.st.spotify.stage = Stage::Out(trouble.filter(|t| *t == Trouble::Ended));
-            if trouble == Some(Trouble::Ended) {
-                self.say(tr("Spotify has ended the connection"), tr("Connect again in the settings of the music island"));
-            }
+        if trouble.is_some_and(|t| !signed_in && self.st.spotify.lost(t)) {
+            self.say(tr("Spotify has ended the connection"), tr("Connect again in the settings of the music island"));
         }
     }
     /// The program ends.
@@ -839,6 +845,22 @@ mod tests {
         for (r, barred) in [(Ok(true), false), (Err(Trouble::Forbidden), true), (Err(Trouble::Offline), true), (Ok(false), false), (Err(Trouble::Nothing), false)] {
             s.heard(&r);
             assert_eq!(s.barred, barred, "{r:?}");
+        }
+    }
+    #[test]
+    fn an_end_is_told_once_whichever_answer_comes_first() {
+        use Trouble::*;
+        let ended = Stage::Out(Some(Ended));
+        for (stage, heard, told, after) in [
+            (Stage::In, vec![Ended, SignedOut], vec![true, false], ended),
+            (Stage::In, vec![SignedOut, Ended, Ended], vec![false, true, false], ended),
+            (Stage::In, vec![SignedOut], vec![false], Stage::Out(None)),
+            // Somebody is connecting again already, or has tried to.
+            (Stage::Waiting, vec![Ended], vec![false], Stage::Waiting),
+            (Stage::Out(Some(Declined)), vec![Ended], vec![false], Stage::Out(Some(Declined))),
+        ] {
+            let mut s = Spotify { stage, ..Default::default() };
+            assert_eq!((heard.into_iter().map(|t| s.lost(t)).collect::<Vec<_>>(), s.stage), (told, after));
         }
     }
     #[test]
