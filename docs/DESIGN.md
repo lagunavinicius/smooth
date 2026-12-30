@@ -627,6 +627,13 @@ taskbar gets the same property, since some versions of Windows keep it in front 
 ends, and with `taskbar::restore` after a crash; without the noted window nothing is touched. A program that asked before Smooth was there keeps
 talking to Explorer until it is started again. How far a program is with something, such as Explorer with a copy, comes the same way.
 
+So do the buttons that programs put below the preview of their window (`ThumbBarAddButtons`), such as to mute a call, and ours show them there too.
+They are a strip below the picture, as nothing can be drawn on that, and only the preview of a window that has some is higher. `Cards` in
+`views/widgets.rs` says where everything is, for the size of the panel as well as for what is in it. On a screen too low for all windows the strips
+are left out first. When a program takes its buttons back while somebody is looking, their room stays until the preview closes
+(`State::roomy`), so nothing moves away from the pointer. A click goes to the button as it is at that moment, by its id (`Row::press`), or to nobody.
+An app with buttons of its own gets none of our keys for its music. The names of the buttons are shown below them: above, they would be behind the pictures.
+
 The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
 changes there the same way.
 
@@ -816,7 +823,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [top] [detail] [capsule] [music-bar] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [screen=1920x1080] [lines=960,540]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `calendar`, `notes`, `notes-many`, `note`, `menu-system`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
+  `month`, `calendar`, `notes`, `notes-many`, `note`, `menu-system`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `drop`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `windows`, `windows-buttons`, `windows-buttons-one`, `settings-look`, `widget-ai`, `widget-batteries`, `batteries-bar`,
   `bar-detail`, `bar-detail-out`, `bar-summary`, `bar-summary-out`, `bar-two`, `bar-two-out`, `bar-detail-over`, `bar-two-over`, `bar-details`, `bar-details-over`, `bar-summaries`, `bar-summaries-over`, `bar-summaries-out`, `bar-mixed`, `bar-merged`, `bar-merged-out`, `menu-rest`, `menu-apps`, `menu-hidden`, `menu-music`, `menu-colour`, `menu-islands`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `player-lyrics`, `bar-quiet`, `menu-idle`, `update`, `updating`,
   `music`, `music-island`, `music-brief`, `music-line`, `music-modes`, `music-paused`, `music-plain`,
   `music-words`, `music-words-lines`, `music-words-plain`, `music-words-long`, `music-words-coming`…

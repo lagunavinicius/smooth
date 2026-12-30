@@ -1040,9 +1040,12 @@ impl Overlay {
         let out: Vec<_> = places.iter().map(|(i, r)| (*i, self.whole(st, *i, *r))).collect();
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &out), ..p });
         let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
-        let rect_of = |p: &Panel| place_of(st, &sh, cx.ctx, p);
+        let previews = floating(&panel, false).filter(|p| matches!(p.what, What::Windows(_))).map(|p| place_of(st, &sh, cx.ctx, &p));
+        let in_previews = |p: &Panel| matches!(p.what, What::Tip(_)) && previews.is_some_and(|r| r.contains(p.from.cx(), p.from.cy()));
+        let rect_of = |p: &Panel| if in_previews(p) { layout::under(cx.ctx, p.from, views::size(st, &sh, cx.ctx, &p.what), 6.0) } else { place_of(st, &sh, cx.ctx, p) };
         // What belongs to an island by itself comes out of that, to whichever side it is.
         let edge_of = |p: &Panel| match loner(st, self.m.id, p) {
+            _ if in_previews(p) => Edge::Top,
             Some(i) if st.cfg.bar.edge_of(i).upright() => st.cfg.bar.edge_of(i),
             Some(_) if rect_of(p).cy() > p.from.cy() => Edge::Top,
             Some(_) => Edge::Bottom,

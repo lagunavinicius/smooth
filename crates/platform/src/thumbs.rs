@@ -21,8 +21,10 @@ pub const MOST: usize = 7;
 const HEAD: usize = 4;
 const TIP: usize = 260;
 const EACH: usize = 16 + TIP * 2 + 4;
-/// No program needs a larger icon for a button of 16 units. A side of it, in pixels.
-const LARGEST: i32 = 256;
+/// Nothing is drawn larger than that here, neither on a button nor in the notification area or as a badge. A side of it, in pixels.
+const KEPT: u32 = 256;
+/// Some programs hand over the large picture they have. More than that is not even looked at.
+const LARGEST: i32 = 1024;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Button {
@@ -57,6 +59,9 @@ pub struct Row {
 pub type Rows = HashMap<isize, Row>;
 
 impl Row {
+    pub fn new(window: isize, pid: u32, buttons: Vec<Button>) -> Self {
+        Row { window, pid, buttons }
+    }
     /// Those that are to be seen, from the left. Programs keep the others for later.
     pub fn shown(&self) -> impl Iterator<Item = &Button> {
         self.buttons.iter().filter(|b| !b.hidden)
@@ -68,7 +73,14 @@ impl Row {
     /// Tell the program that a button was clicked. Not for one that takes no clicks by now.
     pub fn press(&self, id: u32) -> bool {
         let (m, w, l) = click(id);
-        self.buttons.iter().any(|b| b.id == id && b.works()) && self.there() && unsafe { PostMessageW(Some(hwnd(self.window)), m, w, l) }.is_ok()
+        if !self.buttons.iter().any(|b| b.id == id && b.works()) || !self.there() {
+            return false;
+        }
+        unsafe {
+            // Some come forward then. The click was not theirs, so Windows would not let them.
+            let _ = AllowSetForegroundWindow(self.pid);
+            PostMessageW(Some(hwnd(self.window)), m, w, l).is_ok()
+        }
     }
 }
 /// What a program hears of a click. There is only room for the lower half of the id.
@@ -172,7 +184,7 @@ fn apply(all: &mut Rows, m: u32, window: isize, pid: u32, told: &[Told], image: 
     if buttons.is_empty() {
         return all.remove(&window).is_some();
     }
-    let row = Row { window, pid, buttons };
+    let row = Row::new(window, pid, buttons);
     if all.get(&window) == Some(&row) {
         return false;
     }
@@ -180,10 +192,13 @@ fn apply(all: &mut Rows, m: u32, window: isize, pid: u32, told: &[Told], image: 
     true
 }
 
-/// The icon belongs to its program, which takes it away again as soon as it has its answer.
-fn picture(icon: isize) -> Option<Pixels> {
+/// The icon belongs to its program, which takes it away again as soon as it has its answer. A large one is made smaller,
+/// and one that is huge left out.
+pub(crate) fn picture(icon: isize) -> Option<Pixels> {
     let icon = HICON(icon as _);
-    (!icon.is_invalid() && fits(icon)).then(|| image::from_hicon(icon)).flatten()
+    let p = (!icon.is_invalid() && fits(icon)).then(|| image::from_hicon(icon)).flatten()?;
+    let side = p.w.max(p.h);
+    Some(if side > KEPT { p.shrink(p.w * KEPT / side, p.h * KEPT / side) } else { p })
 }
 fn fits(icon: HICON) -> bool {
     unsafe {
@@ -204,7 +219,7 @@ fn fits(icon: HICON) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::shared::tests::{enter, invited, Desktop, Other, WRONG};
     use crate::util::id;
@@ -214,7 +229,7 @@ mod tests {
     use windows::core::*;
     use windows::Win32::System::Com::*;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::System::Threading::*;
 
     const ICON: i32 = THB_ICON.0;
     const TEXT: i32 = THB_TOOLTIP.0;
@@ -233,6 +248,10 @@ mod tests {
             b.extend(flags.to_le_bytes());
         }
         b
+    }
+    /// The block of a single button without a picture.
+    pub fn block(id: u32, tip: &str) -> Vec<u8> {
+        wire(&[(TEXT, id, 0, tip, 0)])
     }
     /// The picture is as wide as the number of its icon; those below zero are broken.
     fn drawn(i: isize) -> Option<Pixels> {
@@ -350,7 +369,7 @@ mod tests {
         }
     }
     /// A square icon in one colour.
-    fn icon(side: i32) -> HICON {
+    pub fn icon(side: i32) -> HICON {
         let n = side as usize * side as usize;
         // Rows of the mask are filled up to 16 bits.
         let mask = vec![0u8; (side as usize).div_ceil(16) * 2 * side as usize];
@@ -363,9 +382,11 @@ mod tests {
         assert_eq!((p.w, p.h, &p.bgra[..4]), (16, 16, &[10, 20, 30, 255][..]));
         unsafe { DestroyIcon(small).unwrap() };
         assert_eq!(picture(small.0 as isize), None);
-        for (side, there) in [(LARGEST, true), (LARGEST + 1, false), (1024, false)] {
+        for (side, kept) in [(256, Some(256)), (257, Some(256)), (512, Some(256)), (LARGEST, Some(256)), (LARGEST + 1, None)] {
             let i = icon(side);
-            assert_eq!(picture(i.0 as isize).is_some(), there, "{side}");
+            let p = picture(i.0 as isize);
+            assert_eq!(p.as_ref().map(|p| (p.w, p.h)), kept.map(|k| (k, k)), "{side}");
+            assert!(p.is_none_or(|p| p.bgra.len() == 256 * 256 * 4 && p.bgra.ends_with(&[10, 20, 30, 255])));
             unsafe { DestroyIcon(i).unwrap() };
         }
         for none in [0, 1, -1, 0x7FFF_FFFF] {
@@ -402,6 +423,39 @@ mod tests {
         assert!(tidy(&mut all) && all.len() == 1 && all.contains_key(&id(other)));
         assert!(!hear(&mut all, ADD, id(h), 0));
         unsafe { DestroyWindow(other).unwrap() };
+    }
+
+    /// How many things of GDI and of windows this process has.
+    fn owned() -> [u32; 2] {
+        [GR_GDIOBJECTS, GR_USEROBJECTS].map(|f| unsafe { GetGuiResources(GetCurrentProcess(), f) })
+    }
+    #[test]
+    fn nothing_is_left_of_rows_that_are_gone() {
+        const ROUNDS: u32 = 300;
+        let other = Other::new();
+        let (small, huge) = (icon(16), icon(LARGEST + 1));
+        let n = |i: HICON| i.0 as i32;
+        let all_of = |i: HICON| other.lend(&wire(&std::array::from_fn::<_, MOST, _>(|b| (ICON | TEXT, b as u32, n(i), "x", 0))));
+        let (good, bad) = (all_of(small), all_of(huge));
+        let mut all = Rows::new();
+        let before = owned();
+        for _ in 0..ROUNDS {
+            let h = window();
+            assert!(hear(&mut all, ADD, id(h), good.number()));
+            let picture = Arc::downgrade(all[&id(h)].buttons[0].image.as_ref().unwrap());
+            assert!(hear(&mut all, UPDATE, id(h), bad.number()), "their pictures are gone");
+            assert!(picture.upgrade().is_none());
+            assert!(hear(&mut all, UPDATE, id(h), good.number()));
+            unsafe { DestroyWindow(h).unwrap() };
+            assert!(tidy(&mut all) && all.is_empty());
+        }
+        // Other tests run at the same time and have a few of their own.
+        for (before, after) in before.into_iter().zip(owned()) {
+            assert!(before > 0 && after < before + ROUNDS / 2, "{before} {after}");
+        }
+        for i in [small, huge] {
+            unsafe { DestroyIcon(i).unwrap() };
+        }
     }
 
     const WAIT: Duration = Duration::from_secs(10);

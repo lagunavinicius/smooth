@@ -578,6 +578,17 @@ pub fn above(st: &State, ctx: Ctx, own: Option<Island>, from: Rect, s: (f32, f32
         None => beside(ctx, st.cfg.bar.edge, st.cfg.bar.distance + bar::PILL_H - 3.0, from, s, gap),
     }
 }
+/// The name of something in the previews of windows goes below it. Their pictures lie above everything of ours, so it would be behind
+/// them anywhere else. At the lower end of the screen it goes beside it.
+pub fn under(ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
+    let low = rect(from.cx() - s.0 / 2.0, from.bottom() + gap, s.0, s.1);
+    if low.bottom() <= ctx.h - MARGIN {
+        return within(ctx, low);
+    }
+    let right = from.right() + gap;
+    let x = if right + s.0 <= ctx.w - MARGIN { right } else { from.x - gap - s.0 };
+    within(ctx, rect(x, from.cy() - s.1 / 2.0, s.0, s.1))
+}
 /// `row`: how much of that edge is left free at least.
 fn beside(ctx: Ctx, edge: Edge, row: f32, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let screen = (ctx.w, ctx.h);
@@ -1056,6 +1067,40 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn a_name_in_the_previews_is_never_on_a_picture_nor_on_what_it_names() {
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0)] {
+            let (ctx, _) = screen(w, h);
+            for (x, y) in [(300.0, 500.0), (0.0, h - 51.0), (w - 28.0, h - 51.0), (w / 2.0, h - 51.0), (0.0, 0.0)] {
+                for len in [40.0, 300.0] {
+                    let (from, s) = (rect(x, y, 28.0, 28.0), (len, 30.0));
+                    let r = under(ctx, from, s, 6.0);
+                    assert!(on_screen(ctx, r) && r.y > from.y - 2.0, "{r:?} for {from:?}");
+                    assert!(r.y >= from.bottom() || r.x >= from.right() || r.right() <= from.x, "{r:?} for {from:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_preview_that_gets_buttons_does_not_leave_the_pointer() {
+        let sh = shared();
+        let place = |st: &State, ctx: Ctx, from: Rect, size: (f32, f32), apart: bool| match apart {
+            true => popover_apart(st, ctx, Island::Apps, whole(st, &sh, ctx, Island::Apps), from, size),
+            false => popover(st, ctx, from, size),
+        };
+        let holds = |a: Rect, b: Rect| a.x <= b.x + 0.01 && a.y <= b.y + 0.01 && a.right() >= b.right() - 0.01 && a.bottom() >= b.bottom() - 0.01;
+        everywhere(|st, ctx, at| {
+            for apart in [false, true] {
+                st.cfg.bar.places = apart.then_some((Island::Apps, at)).into_iter().collect();
+                let row = islands(st, &sh, &mut ctx.clone(), None);
+                let from = if apart { whole(st, &sh, ctx, Island::Apps) } else { row.iter().find(|p| p.0 == Island::Apps).unwrap().1 };
+                for h in [196.0, 372.0] {
+                    let [was, is] = [h, h + 36.0].map(|h| place(st, ctx, from, (256.0, h), apart));
+                    assert!(holds(is, was) && on_screen(ctx, is), "{:?} {at:?} {apart}: {was:?} {is:?}", st.cfg.bar.edge);
+                }
+            }
+        });
     }
     #[test]
     fn popovers_clear_the_bar_on_every_edge() {

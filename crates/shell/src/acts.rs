@@ -323,6 +323,11 @@ impl App {
                 }
             }
             Act::CloseWindow(h) => self.close_window(h),
+            Act::Thumb(w, id) => {
+                if !self.run.hands_off && self.st.press_button(w, id) == Some(true) {
+                    self.close(!self.soft);
+                }
+            }
 
             Act::Media(c) => {
                 if let (media::Cmd::Toggle, Some(k)) = (c, &mut self.st.keys) {
