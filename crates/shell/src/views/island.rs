@@ -334,8 +334,8 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         let items = rests(bar, i).into_iter().map(|(how, label)| {
             let act = set(move |c| {
                 match how {
-                    Some(how) => c.bar.rest.insert(i, how),
-                    None => c.bar.rest.remove(&i),
+                    Some(how) if Rest::of(&Default::default(), i) != Some(how) => c.bar.rest.insert(i, how),
+                    _ => c.bar.rest.remove(&i),
                 };
             });
             (label.to_string(), rest(bar, i) == how, act)
@@ -748,9 +748,10 @@ pub mod tests {
         let mut st = cases().remove(0);
         for &i in Island::ALL {
             let count = rests(&st.cfg.bar, i).len();
-            assert_eq!(count, if has_summary(i) { 4 } else { 3 }, "{i:?}");
+            // A detail is what the notifications are by themselves.
+            assert_eq!(count, if has_summary(i) && i != Island::Notifications { 4 } else { 3 }, "{i:?}");
             let items = |st: &State| rows(st, i).into_iter().find_map(|r| if let Row::Pick { part: Part::Rest, items, .. } = r { Some(items) } else { None }).unwrap();
-            for n in (0..count).rev() {
+            for n in (0..count).rev().chain((i == Island::Notifications).then_some(count - 1)) {
                 let Act::Set(f) = &items(&st)[n].2 else { panic!("{i:?}") };
                 f(&mut st.cfg);
                 assert_eq!(st.cfg.bar.rest_of(i), rests(&st.cfg.bar, i)[n].0);

@@ -435,7 +435,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Island(Island::Desktops) => &["bar.desktops"],
         Page::Island(Island::Tray) => &["bar.tray_arrow"],
         Page::Island(Island::Music) => &["bar.music_color", "bar.lyrics"],
-        Page::Island(Island::Notifications) => &["alerts.shows"],
+
         Page::Island(Island::Status) => {
             &["status.seconds", "status.date", "status.two_lines", "status.calendar", "status.hidden", "status.battery_percent", "status.devices", "status.keyboard", "status.keyboard_pill"]
         }
@@ -1349,6 +1349,7 @@ mod tests {
             "search.hidden",
             "alerts.muted",
             "alerts.no_flash",
+            "alerts.shows_of",
             "weather.town",
             "feeds.github",
             "feeds.calendars",

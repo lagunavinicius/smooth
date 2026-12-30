@@ -1275,6 +1275,7 @@ mod tests {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
         st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::Music).collect();
+        st.cfg.bar.right.retain(|i| *i != Island::Notifications);
         for (edge, w) in Edge::ALL.iter().flat_map(|e| [1920.0, 1366.0, 1080.0, 800.0].map(|w| (*e, w))) {
             st.cfg.bar.edge = edge;
             let size = edge.turn((w, 900.0));
@@ -1622,9 +1623,9 @@ mod tests {
             assert!(row.places.is_empty() && row.rest.is_empty() && row.runs.is_empty());
             assert_eq!(st.cfg.bar.strip(strip(&st)), 0.0, "windows get the edge back");
             assert!(ctx.apps >= 12 && !more_apps(&st, &sh, ctx) && no_room(&st, &sh, ctx).is_empty());
-            // All of them are there but the tray, which has nothing to show, and the way to Start is known.
+            // All of them are there but the tray and the notifications, which have nothing to show, and the way to Start is known.
             let there = all_apart(&st, &sh, ctx, None, &Stands::default()).0;
-            assert_eq!(there.len(), all.iter().filter(|i| **i != Island::Tray).count());
+            assert_eq!(there.len(), all.iter().filter(|i| !matches!(i, Island::Tray | Island::Notifications)).count());
             let apps = there.iter().find(|p| p.0 == Island::Apps).unwrap().1;
             let at = start(&st, &sh, ctx).unwrap();
             assert!(apps.contains(at.0, at.1));

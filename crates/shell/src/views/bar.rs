@@ -699,8 +699,8 @@ fn content(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
-        // While they are arranged it is there without any.
-        Island::Notifications if st.notices.count() == 0 && !st.notes_denied => return,
+        // While they are arranged it is there without any, by name.
+        Island::Notifications if st.arranges(ctx.monitor) && st.notices.count() == 0 => return,
         Island::Notifications => {
             f.gap(if f.down { 10.0 } else { 12.0 });
             super::notices::at_rest(f, st, false);

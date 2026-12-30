@@ -640,7 +640,9 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::Music).collect();
+        st.cfg.bar.right.retain(|i| *i != Island::Notifications);
         st.track = Some(crate::state::tests::song(true));
+        st.notices_open = true;
         let v: Vec<Item> = items(&st, HERE, &Menu::Islands).into_iter().flatten().collect();
         let names: Vec<_> = v.iter().map(|i| i.label.as_str()).collect();
         assert!(names.len() == Island::ALL.len() + 1 && Island::ALL.iter().all(|i| names.contains(&super::super::settings::island_name(*i))), "{names:?}");
