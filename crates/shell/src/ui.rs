@@ -33,6 +33,9 @@ pub mod g {
     pub const PAUSE: char = '\u{F8AE}';
     pub const NEXT: char = '\u{F8AD}';
     pub const MUSIC: char = '\u{EC4F}';
+    pub const HEART: char = '\u{EB51}';
+    pub const HEART_FULL: char = '\u{EB52}';
+    pub const QUEUE: char = '\u{E90B}';
     pub const SHUFFLE: char = '\u{E8B1}';
     pub const REPEAT: char = '\u{E8EE}';
     pub const REPEAT_ONE: char = '\u{E8ED}';

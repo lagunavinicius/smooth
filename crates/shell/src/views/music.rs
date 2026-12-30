@@ -1,16 +1,20 @@
 //! The player of the island of the music, with the words of the song if somebody has them. It lies, with the words beside it. Next to
-//! an island that stands upright at the side of the screen it stands too, with the words below it.
+//! an island that stands upright at the side of the screen it stands too, with the words below it. With an account at Spotify
+//! there is a heart for the song, and what is up next can take the place of the words.
 use super::bar::music_color;
 use super::home;
 use crate::lyrics::Words;
+use crate::spotify::{advice, Ask, List};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::{Align, TextStyle};
+use smooth_core::color::Color;
 use smooth_core::config::Island;
 use smooth_core::date::countdown;
 use smooth_core::i18n::tr;
 use smooth_core::lyrics::{sung_at, Song};
+use smooth_core::spotify::{Queue, Trouble};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Cmd, Repeat, Track};
 
@@ -71,6 +75,10 @@ struct Plan {
     words: Option<Rect>,
 }
 fn plan(st: &State, ctx: Ctx) -> Plan {
+    arrange(st, ctx, st.lyrics.beside || st.up_next().is_some())
+}
+/// `more`: something is to be beside the player, or below it.
+fn arrange(st: &State, ctx: Ctx, more: bool) -> Plan {
     let seek = if has_end(st) { SEEK } else { 0.0 };
     if st.cfg.bar.beside(Island::Music) && st.cfg.bar.turns(Island::Music) {
         let rest = RIM + UNDER + NAMES + UNDER + seek + KEYS + 14.0;
@@ -79,11 +87,11 @@ fn plan(st: &State, ctx: Ctx) -> Plan {
         let (w, h) = (TALL + 2.0 * RIM, rest + cover);
         // The player comes first here too.
         let left = (high - h).min(BELOW);
-        let words = (st.lyrics.beside && left >= FEW).then(|| rect(RIM - AROUND, h, TALL + 2.0 * AROUND, left));
+        let words = (more && left >= FEW).then(|| rect(RIM - AROUND, h, TALL + 2.0 * AROUND, left));
         return Plan { size: (w, words.map_or(h, |r| r.bottom())), tall: Some(cover), words };
     }
     let h = 20.0 + COVER + 14.0 + seek + KEYS + 14.0;
-    let wide = room(st.lyrics.beside, ctx.w);
+    let wide = room(more, ctx.w);
     let more = wide.map_or(0.0, |w| GAP + w + AROUND + HOUSE);
     let words = wide.map(|w| rect(PAD + W + GAP - AROUND, 0.0, w + 2.0 * AROUND, h));
     Plan { size: ((W + 2.0 * PAD + more).min(ctx.w - ENDS), h), tall: None, words }
@@ -99,21 +107,31 @@ pub fn alone(st: &State, ctx: Ctx) -> (f32, f32) {
 /// Another song is another page, and so is a wider panel, or the player would slide sideways as it grows. Words that
 /// arrive at a place that is there for them only fade in.
 pub fn key(st: &State) -> (String, String) {
-    let beside = st.lyrics.beside;
+    let queue = st.up_next();
+    let beside = st.lyrics.beside || queue.is_some();
     let upright = st.cfg.bar.edge_of(Island::Music).upright();
     let shell = format!("music{beside}{upright}{}", st.track.as_ref().map_or("", |t| t.title.as_str()));
-    (shell, (beside && matches!(st.words(), Words::Here(_))).to_string())
+    let content = match queue {
+        Some(List::Coming) => "coming",
+        Some(List::Here(_)) => "queue",
+        Some(List::Failed(_)) => "failed",
+        None if beside && matches!(st.words(), Words::Here(_)) => "words",
+        None => "",
+    };
+    (shell, content.into())
 }
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let (a, plan) = (ui.p.area(), plan(st, ui.ctx));
-    if let Some(place) = plan.words {
+    if let Some((place, list)) = plan.words.zip(st.up_next()) {
+        queue(ui, &list, place);
+    } else if let Some(place) = plan.words {
         match st.words() {
             Words::Here(song) => {
                 ui.out.body = Some((place, lay(ui.p.shared(), &song, place.w, place.h).1));
-                ui.out.follow = (!song.lines.is_empty()).then(|| heart(ui, &song, place));
+                ui.out.follow = (!song.lines.is_empty()).then(|| middle(ui, &song, place));
             }
             // Its place stays, or the panel would get smaller and larger again with every song.
             _ => ui.text(REST, place.inset(AROUND, 0.0), SUNG, WEIGHT, c.faint),
@@ -137,7 +155,12 @@ fn house(ui: &mut Ui, r: Rect) {
 /// All of it one below the other.
 fn upright(ui: &mut Ui, t: &Track, mut a: Rect, cover: f32) {
     let top = a.cut_top(cover);
-    art(ui, t, top.center(cover, cover), ROUND - RIM);
+    let picture = top.center(cover, cover);
+    art(ui, t, picture, ROUND - RIM);
+    // Below there is no room for them.
+    let corner = |x: f32| rect(x, picture.bottom() - HOUSE - 8.0, HOUSE, HOUSE);
+    heart(ui, corner(picture.x + 8.0), true);
+    list(ui, corner(picture.right() - HOUSE - 8.0), true);
     a.cut_top(UNDER);
     let mut row = a.cut_top(NAMES);
     house(ui, row.cut_right(HOUSE).center(HOUSE, HOUSE));
@@ -166,10 +189,14 @@ fn player(ui: &mut Ui, t: &Track, r: Rect, corner: f32) {
     home::another(ui, t, &mut rect(top.x, top.bottom() - 28.0, top.w + 8.0, 28.0), false);
     home::names(ui, t, rect(top.x, top.cy() - 19.0, top.w - corner, 40.0));
     a.cut_top(14.0);
-    below(ui, t, a);
+    let row = below(ui, t, a);
+    // Halfway between the other keys, where nothing has to make way for them.
+    let between = |n: f32| rect(row.x + 8.0 + (row.w - 16.0) * n / 4.0 - KEYS / 2.0, row.y, KEYS, KEYS);
+    heart(ui, between(0.5), false);
+    list(ui, between(3.5), false);
 }
-/// Where in the song it is, and the keys.
-fn below(ui: &mut Ui, t: &Track, mut a: Rect) {
+/// Where in the song it is, and the keys. Returns the row of these.
+fn below(ui: &mut Ui, t: &Track, mut a: Rect) -> Rect {
     let c = ui.c;
     if t.duration > 0.0 {
         let mut row = a.cut_top(SEEK);
@@ -181,7 +208,9 @@ fn below(ui: &mut Ui, t: &Track, mut a: Rect) {
         ui.right(&countdown(t.duration as i64), right, 11.5, 400, c.dim);
         home::seek(ui, t, row);
     }
-    keys(ui, t, a.cut_top(KEYS));
+    let row = a.cut_top(KEYS);
+    keys(ui, t, row);
+    row
 }
 
 /// Where a line stands on the scrolled part, and how large its letters are.
@@ -213,13 +242,65 @@ fn lay(sh: &Shared, song: &Song, w: f32, view: f32) -> (Vec<Row>, f32) {
     (rows, y - gap + edge)
 }
 /// How far to scroll so that what is being sung is in the middle. Before the first line, that one comes from below.
-fn heart(ui: &Ui, song: &Song, place: Rect) -> f32 {
+fn middle(ui: &Ui, song: &Song, place: Rect) -> f32 {
     let now = ui.st.track.as_ref().and_then(|t| sung_at(&song.lines, t.now()));
     now.map_or(0.0, |s| lay(ui.p.shared(), song, place.w, place.h).0[s.line].r.cy() - place.h / 2.0)
 }
 
-/// The words of the song.
+/// One song that is up next.
+const NEXT: f32 = 44.0;
+/// How far the first one is from the end of its place, and what stands above them.
+const ABOVE: f32 = 14.0;
+const HEADING: f32 = 26.0;
+
+/// What is up next, or why there is nothing to be seen of it.
+fn queue(ui: &mut Ui, list: &List, place: Rect) {
+    match list {
+        List::Coming => ui.center("…", place, SUNG, WEIGHT, ui.c.faint),
+        List::Here(q) if q.next.is_empty() => ui.empty(place, g::QUEUE, tr("Nothing is up next"), tr("Add songs to the queue in Spotify")),
+        List::Here(q) => ui.out.body = Some((place, high(q))),
+        List::Failed(t) => {
+            // Without anything that plays there is nothing up next either.
+            let title = if matches!(t, Trouble::NotFound) { tr("Nothing is up next") } else { tr("The queue did not come") };
+            let (text, w) = (advice(*t), (place.w - 2.0 * AROUND).min(260.0));
+            let h = ui.p.shared().measure(&text, 12.0, 400, Some(w)).1;
+            let mut a = place.center(w, 58.0 + h);
+            ui.p.icon(g::QUEUE, a.cut_top(26.0), 22.0, ui.c.faint);
+            a.cut_top(6.0);
+            ui.center(title, a.cut_top(22.0), 13.0, 600, ui.c.dim);
+            a.cut_top(2.0);
+            ui.p.text(&text, a, TextStyle { size: 12.0, weight: 400, align: Align::Center, color: ui.c.dim, wrap: true });
+        }
+    }
+}
+fn high(q: &Queue) -> f32 {
+    ABOVE + HEADING + q.next.len() as f32 * NEXT + ABOVE
+}
+fn songs(ui: &mut Ui, q: &Queue) {
+    let c = ui.c;
+    let mut a = ui.p.area().inset(AROUND, 0.0);
+    a.cut_top(ABOVE);
+    ui.text(tr("Up next"), a.cut_top(HEADING), 13.0, 600, c.dim);
+    for s in &q.next {
+        let r = a.cut_top(NEXT);
+        let (artists, long) = (s.artists.join(", "), countdown(s.seconds as i64));
+        let mut row = r;
+        // An hour has more digits.
+        ui.right(&long, row.cut_right(if s.seconds < 3600 { 38.0 } else { 52.0 }), 11.5, 400, c.dim);
+        row.cut_right(8.0);
+        ui.text(&s.title, rect(row.x, row.y + 3.0, row.w, 20.0), 13.5, 600, c.text);
+        ui.text(&artists, rect(row.x, row.y + 21.0, row.w, 18.0), 12.0, 400, c.dim);
+        let label = [s.title.as_str(), &artists, &long].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
+        let s = ui.spot(r, &label, 0.0, Act::None);
+        (s.role, s.glow) = (Role::Text, None);
+    }
+}
+
+/// The words of the song, or what is up next.
 pub fn body(ui: &mut Ui) {
+    if let Some(List::Here(q)) = ui.st.up_next() {
+        return songs(ui, &q);
+    }
     let (st, c) = (ui.st, ui.c);
     let (Some(t), Words::Here(song)) = (&st.track, st.words()) else { return };
     let Some(place) = plan(st, ui.ctx).words else { return };
@@ -288,6 +369,43 @@ fn keys(ui: &mut Ui, t: &Track, row: Rect) {
         let s = ui.spot(r, label, KEYS / 2.0, Act::Media(cmd));
         s.role = mode.map_or(Role::Button, Role::Toggle);
     }
+}
+
+/// Whether the song is liked, once somebody knows. `over`: it stands on the cover.
+fn heart(ui: &mut Ui, r: Rect, over: bool) {
+    let (Some(on), Some(id)) = (ui.st.liked(), ui.st.on_spotify()) else { return };
+    toggle(ui, r, if on { g::HEART_FULL } else { g::HEART }, tr("Like"), on, over, Act::Spotify(Ask::Like(id)));
+}
+/// Leads to what is up next, and back, where there is room to show it.
+fn list(ui: &mut Ui, r: Rect, over: bool) {
+    let st = ui.st;
+    if st.on_spotify().is_some() && arrange(st, ui.ctx, true).words.is_some() {
+        let on = st.up_next().is_some();
+        if on && !over {
+            ui.p.circle(r.cx(), r.bottom() - 3.0, 1.75, music_color(st, &ui.c).mix(ui.c.text, 0.3));
+        }
+        toggle(ui, r, g::QUEUE, tr("Up next"), on, over, Act::Spotify(Ask::Queue));
+    }
+}
+fn toggle(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: bool, over: bool, act: Act) {
+    let c = ui.c;
+    // A cover can have any colour, in both themes, so there they are on something dark.
+    let text = match (over, c.edge) {
+        (true, Some(_)) => {
+            ui.plate(r, r.h / 2.0, c.track);
+            c.text
+        }
+        (true, None) => {
+            ui.p.fill(r, r.h / 2.0, Color::BLACK.alpha(0.6));
+            Color::WHITE
+        }
+        (false, _) => c.text,
+    };
+    let (lit, off) = (music_color(ui.st, &c).mix(text, 0.3), if over { text } else { c.faint });
+    ui.p.icon(glyph, r, if over { 14.0 } else { 16.0 }, if on { lit } else { off });
+    let s = ui.spot(r, label, r.h / 2.0, act);
+    s.role = Role::Toggle(on);
+    s.tip = Some(label.into());
 }
 
 #[cfg(test)]
@@ -364,6 +482,48 @@ mod tests {
         assert!(st.song().is_some() && matches!(st.words(), Words::Coming));
         st.cfg.bar.music_top = false;
         assert!(st.song().is_none(), "there is no player for them");
+    }
+    #[test]
+    fn a_heart_and_a_queue_move_nothing() {
+        use crate::ui::tests::Easel;
+        use smooth_core::spotify::Song;
+        let (easel, mut st) = (Easel::new(), playing(false));
+        st.track.as_mut().unwrap().app = "Spotify.exe".into();
+        // Where everything is, but for what belongs to the account.
+        let look = |st: &State, w: f32| {
+            let out = easel.draw(st, on(w), size(st, on(w)), draw);
+            let (own, rest): (Vec<_>, Vec<_>) = out.spots.iter().partition(|s| matches!(s.act, Act::Spotify(_)));
+            let own: Vec<(String, bool)> = own.iter().map(|s| (s.label.clone(), s.role == Role::Toggle(true))).collect();
+            (own, rest.iter().map(|s| (s.label.clone(), s.r)).collect::<Vec<_>>())
+        };
+        let before = look(&st, 1920.0);
+        assert!(before.0.is_empty(), "without an account nothing is there");
+        let own = |l: &str, on| (l.to_string(), on);
+        for (liked, there) in [(None, vec![own("Up next", false)]), (Some(false), vec![own("Like", false), own("Up next", false)]), (Some(true), vec![own("Like", true), own("Up next", false)])] {
+            st.made_up_spotify(liked, None);
+            assert!(look(&st, 1920.0) == (there, before.1.clone()), "{liked:?}");
+        }
+        // Where there is no room for a list nothing leads to it.
+        assert_eq!(look(&st, 700.0).0, [own("Like", true)]);
+        // Another player says nothing about Spotify.
+        let page = |st: &State| page(st, &What::Music, 0);
+        let alone = (page(&st), size(&st, on(1920.0)));
+        st.track.as_mut().unwrap().app = "MSEdge".into();
+        assert!(look(&st, 1920.0) == before);
+        st.track.as_mut().unwrap().app = "Spotify.exe".into();
+        // The queue is there without the words being switched on, and coming it has the size it will have.
+        let one = Song { id: None, title: "Next".into(), artists: vec!["Band".into()], album: String::new(), seconds: 61, cover: None };
+        let mut was: Option<(super::super::Key, (f32, f32))> = None;
+        for list in [List::Coming, List::Here(Default::default()), List::Here(std::rc::Rc::new(Queue { now: None, next: vec![one; 50] })), List::Failed(Trouble::Offline)] {
+            st.made_up_spotify(Some(true), Some(list));
+            assert!(look(&st, 1920.0).0.contains(&own("Up next", true)));
+            let now = (page(&st), size(&st, on(1920.0)));
+            assert!(now.1 .0 > alone.1 .0 && now.1 .1 == alone.1 .1 && change(&alone.0, &now.0) == Change::Page);
+            if let Some(was) = was {
+                assert_eq!((was.1, matches!(change(&was.0, &now.0), Change::Content | Change::InPlace)), (now.1, true));
+            }
+            was = Some(now);
+        }
     }
     #[test]
     fn words_come_without_moving_the_player() {

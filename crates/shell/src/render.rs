@@ -663,6 +663,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "wallpapers" => engine(st, "")?,
         _ => match name.split_once('-') {
             // The island of the music, and its player in every state it can be in.
+            Some(("music", mode)) if mode.starts_with("spotify") => {
+                spotify(st, mode)?;
+                What::Music
+            }
             Some(("music", mode)) => {
                 if mode.starts_with("words") {
                     sing(st, mode)?;
@@ -773,6 +777,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Widget(Island::Notifications)
             }
             Some(("wallpapers", mode)) => engine(st, mode)?,
+            Some(("settings", mode)) if mode.starts_with("spotify") => {
+                use crate::spotify::Stage;
+                use smooth_core::spotify::Trouble;
+                let id = if mode == "spotify-bad" { "my own app" } else { "0123456789abcdef0123456789abcdef" };
+                let (stage, id) = match mode {
+                    "spotify" => (Stage::None, ""),
+                    "spotify-bad" => (Stage::None, id),
+                    "spotify-ready" => (Stage::Out(None), id),
+                    "spotify-waiting" => (Stage::Waiting, id),
+                    "spotify-connected" => (Stage::In, id),
+                    "spotify-late" => (Stage::Out(Some(Trouble::TooLate)), id),
+                    "spotify-ended" => (Stage::Out(Some(Trouble::Ended)), id),
+                    "spotify-stuck" => (Stage::Stuck, id),
+                    _ => return None,
+                };
+                (st.spotify.stage, st.cfg.feeds.spotify) = (stage, id.into());
+                st.drafts.insert(Field::Spotify, TextBox::new(id));
+                What::Settings(Page::of(Island::Music))
+            }
             Some(("settings", "pill")) => {
                 (st.cfg.pill.at_rest, st.cfg.pill.words) = (AtRest::Words, "Back at two".into());
                 st.bright = Some(70);
@@ -829,6 +852,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "download" => {
                         let note = os::notify::Note { title: "win.ini".into(), body: format!("{} · 2.4 MB", tr("Downloaded")), aumid: String::new(), face: None, source: None, ..st.notes[0].clone() };
                         st.toast = Some(Toast { note, until: soon, to: To::File(r"C:\Windows\win.ini".into()) })
+                    }
+                    "spotify-ended" | "spotify-failed" => {
+                        use smooth_core::spotify::Trouble;
+                        let (title, body) = if mode == "spotify-ended" {
+                            (tr("Spotify has ended the connection"), tr("Connect again in the settings of the music island").into())
+                        } else {
+                            (tr("That did not work"), crate::spotify::short(Trouble::Unclear))
+                        };
+                        let note = os::notify::Note { app: smooth_core::APP.into(), title: title.into(), body, aumid: String::new(), face: None, source: None, ..st.notes[0].clone() };
+                        st.toast = Some(Toast { note, until: soon, to: To::Sender });
                     }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
@@ -944,6 +977,39 @@ fn sing(st: &mut State, mode: &str) -> Option<()> {
         st.lyrics.answered(id, Ok(Some(song)), Instant::now());
     }
     st.lyrics.beside = true;
+    Some(())
+}
+
+/// Spotify plays, and there is an account. The songs are made up.
+fn spotify(st: &mut State, mode: &str) -> Option<()> {
+    use crate::spotify::List;
+    use smooth_core::spotify::{Queue, Song, Trouble};
+    let song = |title: &str, artists: &[&str], seconds| Song { id: None, title: title.into(), artists: artists.iter().map(|a| a.to_string()).collect(), album: String::new(), seconds, cover: None };
+    let next = vec![
+        song("Seven Boats", &["The Quiet Hours"], 187),
+        song("A Yellow Door", &["Marlow", "The Quiet Hours"], 241),
+        song("Lamps along the Quay, as It Was Sung the Very First Time", &["The Orchestra of the Northern Coast"], 402),
+        song("Late Tide", &["Ola & Olek"], 95),
+        song("The Whole Night in One Piece", &["Harbour Radio"], 4210),
+        song("青い傘", &["光の駅"], 214),
+        song("One for the Baker", &["Marlow"], 178),
+    ];
+    let t = st.track.as_mut()?;
+    t.app = "Spotify.exe".into();
+    if mode.contains("alone") {
+        t.sources = 1;
+    }
+    let (liked, queue) = match mode {
+        "spotify" | "spotify-alone" => (Some(false), None),
+        "spotify-liked" | "spotify-liked-alone" => (Some(true), None),
+        "spotify-unknown" => (None, None),
+        "spotify-queue" => (Some(true), Some(List::Here(Rc::new(Queue { now: None, next })))),
+        "spotify-queue-coming" => (Some(false), Some(List::Coming)),
+        "spotify-queue-empty" => (Some(false), Some(List::Here(Rc::default()))),
+        "spotify-queue-failed" => (Some(false), Some(List::Failed(Trouble::Offline))),
+        _ => return None,
+    };
+    st.made_up_spotify(liked, queue);
     Some(())
 }
 
