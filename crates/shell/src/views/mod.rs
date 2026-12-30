@@ -11,6 +11,7 @@ pub mod marks;
 pub mod menu;
 pub mod music;
 pub mod note;
+pub mod notices;
 pub mod quick;
 pub mod settings;
 pub mod start;
@@ -100,7 +101,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Desktops) => tr("Virtual desktops").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
-        What::Note => tr("Notifications").into(),
+        What::Note | What::Arrival => tr("Notifications").into(),
         What::Edit => tr("Arrange the islands").into(),
         What::Stage => tr("Islands").into(),
         What::Island(i) | What::Brief(i) | What::Line(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -129,7 +130,11 @@ pub fn topics(w: &What) -> u64 {
         What::Island(I::Wallpaper) => WALL | ICONS,
         What::Widget(I::Wallpaper) => WALL | ICONS | EDIT,
         What::Island(I::Batteries) | What::Widget(I::Batteries) => PERIPHERALS,
+        // Its times go by.
+        What::Widget(I::Notifications) => NOTES | ICONS | CLOCK | VIEW,
         What::Widget(_) => VIEW,
+        What::Island(I::Notifications) | What::Arrival => NOTES | ICONS,
+
         What::Island(I::Music) | What::Line(I::Music) => MEDIA | ICONS,
         // A summary has no seconds.
         What::Brief(I::Status) => CLOCK | WEATHER,
@@ -220,6 +225,14 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Music => music::key(st),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
+        // Another one that joins it only changes the words.
+        What::Arrival => (
+            match st.arrived(monitor) {
+                Some(smooth_core::notices::Shown::Message { newest, .. }) => format!("arrival {} {}", newest.app, newest.from),
+                s => format!("arrival {}", s.is_some()),
+            },
+            String::new(),
+        ),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
         What::Clips => (format!("clips{}", st.peek), format!("{:?}", st.sort)),
@@ -238,6 +251,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
 
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
+    use smooth_core::config::Island as I;
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Brief(i) => brief::size(st, sh, ctx, *i),
@@ -255,6 +269,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
+        What::Widget(I::Notifications) => notices::size(st, sh, ctx),
+        What::Arrival => notices::card_size(st, sh, ctx),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
@@ -297,7 +313,7 @@ pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
+        What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note | What::Arrival => 24.0,
         What::Music => music::ROUND,
         What::Stage => 0.0,
         _ => 28.0,
@@ -324,6 +340,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
+        What::Widget(smooth_core::config::Island::Notifications) => notices::draw(ui),
+        What::Arrival => notices::draw_card(ui),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Note => note::draw(ui),
@@ -358,6 +376,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Music => music::body(ui),
         What::Edit => edit::body(ui),
         What::Menu(m) => menu::body(ui, m),
+        What::Widget(smooth_core::config::Island::Notifications) => notices::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

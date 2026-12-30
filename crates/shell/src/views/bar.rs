@@ -266,6 +266,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Notifications => super::notices::detail(st),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => format!("{}, {}", degrees(st, w.temp), super::widgets::sky_name(w.sky)),
             _ => resting(st),
@@ -285,7 +286,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
-            Pill::Toast => super::note::whole(st.toast.as_ref()?),
+            Pill::Toast => super::note::whole(st, st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
@@ -310,6 +311,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Notifications => w("Notifications"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -697,6 +699,13 @@ fn content(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        // While they are arranged it is there without any, by name.
+        Island::Notifications if st.arranges(ctx.monitor) && st.notices.count() == 0 => return,
+        Island::Notifications => {
+            f.gap(if f.down { 10.0 } else { 12.0 });
+            super::notices::at_rest(f, st, false);
+            return f.gap(if f.down { 10.0 } else { 14.0 });
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -1520,7 +1529,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(t @ Toast { note: n, to, .. }) = &st.toast else { return };
+            let Some(t @ Toast { to, .. }) = &st.toast else { return };
+            let n = &*st.told(t);
             let file = if let To::File(p) = to { Some(p) } else { None };
             f.gap(16.0);
             f.add(32.0, |ui, r| super::note::face(ui, t, r));

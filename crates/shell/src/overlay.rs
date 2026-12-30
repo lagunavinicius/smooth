@@ -130,6 +130,29 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
     layout::standing(st, sh, ctx, grown, stands)
 }
 
+/// Can the island grow for a notification, or does that lie beside it? Nobody asked for it, so no other island is to move.
+pub fn arriving(st: &State, sh: &Shared, ctx: Ctx, stands: &layout::Stands) -> Arrives {
+    let own = Island::Notifications;
+    if floats(st, &What::Arrival) {
+        return Arrives::Beside;
+    }
+    if st.cfg.bar.is_apart(own) {
+        return Arrives::Grown;
+    }
+    let others = |grown| {
+        let mut row = layout::standing(st, sh, &mut ctx.clone(), grown, stands).places;
+        let had = row.iter().any(|p| p.0 == own);
+        row.retain(|p| p.0 != own);
+        (had, row)
+    };
+    let (there, now) = others(None);
+    if there && others(Some((own, views::size(st, sh, ctx, &What::Arrival)))) == (true, now) {
+        Arrives::Grown
+    } else {
+        Arrives::Beside
+    }
+}
+
 /// Where something goes that is open.
 pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel) -> Rect {
     let s = views::size(st, sh, ctx, &p.what);
@@ -245,12 +268,13 @@ pub struct Known {
     /// Something is full screen here, or a game is on.
     pub full: bool,
 }
-/// How an island stands. One of the row for which nothing is chosen comes and goes with the bar.
+/// How an island stands. One of the row for which nothing is chosen comes and goes with the bar. Only the notifications come out
+/// all the same, when there is a new one.
 pub fn stand(bar: &Bar, i: Island, side: Side, k: Known) -> Stand {
     let rest = bar.rest_of(i);
     let music = i == Island::Music;
     if rest.is_none() && !music {
-        return if side.shows(i) { Stand::Out } else { Stand::Away };
+        return if side.shows(i) || i == Island::Notifications && k.news { Stand::Out } else { Stand::Away };
     }
     let follows = if music { Follows::Itself } else { Follows::Bar(bar.hide) };
     // Away from any edge there is nothing it could be a detail of.
@@ -290,11 +314,20 @@ pub struct Lifted {
 pub enum Slot {
     Menu,
     Note,
+    /// A notification beside the island for them, where that cannot grow.
+    Arrival,
     Sheet,
     Pop,
     /// The names around the islands while they are arranged, and the islands themselves as things to take.
     Stage,
     Bar(Island),
+}
+
+/// How a notification shows: its island grows for it, or it lies beside that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrives {
+    Grown,
+    Beside,
 }
 
 /// How often to ask again for the same strip. Explorer may have its reasons, and asking moves maximised windows.
@@ -387,6 +420,7 @@ pub struct Overlay {
     sheet: Option<Surface>,
     menu: Option<Surface>,
     note: Option<Surface>,
+    arrival: Option<Surface>,
     tip: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
@@ -510,6 +544,7 @@ impl Overlay {
             sheet: None,
             menu: None,
             note: None,
+            arrival: None,
             tip: None,
             cargo: None,
             target: None,
@@ -620,7 +655,7 @@ impl Overlay {
         for (i, s) in &mut self.bar {
             done = done.and(s.redo(&cx, &style_at(&self.style, st, *i)));
         }
-        for s in [&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten() {
+        for s in [&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.arrival, &mut self.tip, &mut self.cargo].into_iter().flatten() {
             done = done.and(s.redo(&cx, &self.style));
         }
         if let Some(s) = &mut self.stage {
@@ -845,7 +880,11 @@ impl Overlay {
         // On a screen where its island is left out, a panel floats.
         let bar = st.bar_on(self.m.id);
         let owner = |w: &What| grows_from(st, w).filter(|i| bar.has(*i));
-        let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        let opened = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        // A notification makes its island grow as a panel does, if nothing is open already.
+        let arrives = self.arrives(st, panel.as_ref());
+        let comes = (arrives == Some(Arrives::Grown)).then(|| (Island::Notifications, views::size(st, &sh, self.ctx, &What::Arrival)));
+        let grown = opened.or(comes);
         let edge = self.edge;
         let row = arrange(st, &sh, &mut self.ctx, panel.as_ref(), grown.filter(|g| !st.cfg.bar.is_apart(g.0)), &self.looks);
         let (mut places, mut marks) = (row.places, row.marks);
@@ -951,7 +990,11 @@ impl Overlay {
             note(part(&mut self.carriers, &mut self.leaving, motion, i, s, None));
         }
         for (((i, r), shared), (_, (joint, _))) in places.iter().zip(shared).zip(&joints) {
-            let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or_else(|| self.looks.what(st, *i));
+            let what = match &panel {
+                Some(p) if opened.is_some_and(|(owner, _)| owner == *i) => p.what.clone(),
+                _ if comes.is_some_and(|(owner, _)| owner == *i) => What::Arrival,
+                _ => self.looks.what(st, *i),
+            };
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
@@ -1075,7 +1118,7 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         // A panel belongs to its island as it is when it is out, also while less is left of it.
         let out: Vec<_> = places.iter().map(|(i, r)| (*i, self.whole(st, *i, *r))).collect();
-        let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &out), ..p });
+        let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| opened.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &out), ..p });
         let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
         let previews = floating(&panel, false).filter(|p| matches!(p.what, What::Windows(_))).map(|p| place_of(st, &sh, cx.ctx, &p));
         let in_previews = |p: &Panel| matches!(p.what, What::Tip(_)) && previews.is_some_and(|r| r.contains(p.from.cx(), p.from.cy()));
@@ -1094,24 +1137,36 @@ impl Overlay {
         let mut folder_icon = None;
         if let Some(p) = panel.as_ref().filter(|p| p.what == What::Start) {
             if let Some(f) = st.start_folder() {
-                let from = grown.and_then(|(i, _)| self.island(i)).unwrap_or_else(|| rect_of(p));
+                let from = opened.and_then(|(i, _)| self.island(i)).unwrap_or_else(|| rect_of(p));
                 sheet = Some(Panel { what: What::StartFolder(f.id), monitor: p.monitor, from, owner: None });
             }
             // On close, the state no longer carries the id but the retiring sheet still does.
             let change = sheet.as_ref().map(|p| &p.what).xor(self.sheet.as_ref().map(|s| &s.what));
             if let Some(What::StartFolder(id)) = change {
-                let parent = self.surface(grown.map_or(Slot::Pop, |(i, _)| Slot::Bar(i)));
+                let parent = self.surface(opened.map_or(Slot::Pop, |(i, _)| Slot::Bar(i)));
                 folder_icon = parent.and_then(|s| s.folder_icon(*id, self.scale));
             }
         }
         let popover = floating(&panel, false);
         let grows = popover.as_ref().map_or(grow, |p| if centred(st, &p.what) { (0.5, 0.5) } else { edge_of(p).anchor() });
         self.owners = [&popover, &menu].map(|p| p.as_ref().and_then(|p| loner(st, self.m.id, p)));
+        // Where the island has no room in the row, it comes from the end of that.
+        let end = || edge.place((cx.ctx.w, cx.ctx.h), Seat { at: edge.turn((cx.ctx.w, cx.ctx.h)).0, ..Default::default() });
+        let from = out.iter().find(|p| p.0 == Island::Notifications).map_or_else(end, |p| p.1);
+        let arrival = (arrives == Some(Arrives::Beside)).then_some(Panel { what: What::Arrival, monitor: self.m.id, from, owner: None });
+        // What is open is not to be covered by it.
+        let taken = popover.as_ref().map(rect_of).or_else(|| opened.and_then(|o| out.iter().find(|p| p.0 == o.0)).map(|p| p.1));
+        let rect_of = |p: &Panel| match taken {
+            Some(t) if p.what == What::Arrival => layout::clear(cx.ctx, rect_of(p), t),
+            _ => rect_of(p),
+        };
+        let arrival_foot = arrival.as_ref().map_or(edge, edge_of).anchor();
         let slots = [
             (&mut self.pop, popover, grows),
             (&mut self.sheet, sheet, if at_bar { grow } else { (0.5, 0.5) }),
             (&mut self.menu, menu, (0.0, 0.0)),
             (&mut self.note, card, (0.5, 0.5)),
+            (&mut self.arrival, arrival, arrival_foot),
             (&mut self.tip, tip, tip_foot),
         ];
         for (slot, want, anchor) in slots {
@@ -1150,7 +1205,7 @@ impl Overlay {
                         let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                         // A notification must not cover what somebody has opened.
                         let all = self.panels.Children()?;
-                        if p.what == What::Note {
+                        if matches!(p.what, What::Note | What::Arrival) {
                             all.InsertAtBottom(&s.glass.root)?
                         } else {
                             all.InsertAtTop(&s.glass.root)?
@@ -1349,6 +1404,14 @@ impl Overlay {
         st.card(self.m.id).filter(|_| !self.kept_off || st.cfg.alerts.over_full)
     }
 
+    /// How a notification shows on this screen now, if there is one for the island: `open` is the panel that is open. Something
+    /// full screen keeps it away, unless they are wanted there too.
+    pub fn arrives(&self, st: &State, open: Option<&Panel>) -> Option<Arrives> {
+        st.arrived(self.m.id).filter(|_| !self.kept_off || st.cfg.alerts.over_full)?;
+        let taken = open.is_some_and(|p| p.monitor == self.m.id && !in_the_middle(&p.what));
+        Some(if taken { Arrives::Beside } else { arriving(st, &self.gfx.shared, self.ctx, &self.looks) })
+    }
+
     /// The picture of a carried window, if any of it is on this screen.
     fn carried(&self, c: &Cargo) -> Option<Rect> {
         let (x, y) = self.point(c.at.0 - self.m.x, c.at.1 - self.m.y);
@@ -1452,7 +1515,7 @@ impl Overlay {
     }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
-        for s in self.bar.iter().map(|b| &b.1).chain([&self.stage, &self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter().map(|b| &b.1).chain([&self.stage, &self.pop, &self.sheet, &self.menu, &self.note, &self.arrival, &self.tip, &self.cargo].into_iter().flatten()) {
             let _ = s.glass.settle();
         }
     }
@@ -1534,7 +1597,7 @@ impl Overlay {
         }
         let islands = self.bar.iter().filter(|b| self.shows(b.0)).map(|b| (Some(b.0), &b.1));
         let [pop, menu] = self.owners;
-        for (i, s) in islands.chain([(pop, &self.pop), (None, &self.sheet), (None, &self.note), (menu, &self.menu)].into_iter().filter_map(|(i, s)| Some((i, s.as_ref()?)))) {
+        for (i, s) in islands.chain([(pop, &self.pop), (None, &self.sheet), (None, &self.note), (None, &self.arrival), (menu, &self.menu)].into_iter().filter_map(|(i, s)| Some((i, s.as_ref()?)))) {
             v.push((i, patch(s.rect, views::radius(st, &s.what, (s.rect.w, s.rect.h)), k, (self.ctx.w, self.ctx.h))));
         }
         // One window has all of the screen then, and the others are not in its way.
@@ -1603,7 +1666,7 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
-        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu), (Slot::Note, &mut self.note)] {
+        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu), (Slot::Note, &mut self.note), (Slot::Arrival, &mut self.arrival)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
                     out.push(slot);
@@ -1619,6 +1682,7 @@ impl Overlay {
         match s {
             Slot::Menu => self.menu.as_ref(),
             Slot::Note => self.note.as_ref(),
+            Slot::Arrival => self.arrival.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
             Slot::Stage => self.stage.as_ref(),
@@ -1631,6 +1695,7 @@ impl Overlay {
         let surface = match s {
             Slot::Menu => self.menu.as_mut(),
             Slot::Note => self.note.as_mut(),
+            Slot::Arrival => self.arrival.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
             Slot::Stage => self.stage.as_mut(),
@@ -1679,7 +1744,7 @@ impl Overlay {
                 Some((s, f.page.hit(x, y)))
             });
         }
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note];
+        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Arrival, Slot::Note];
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.shows(b.0)).partition(|b| !b.1.what.closed());
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -1842,12 +1907,16 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        // Without music there is no island to send away: `refresh` takes it apart.
-        let stays = |i: Island| i != Island::Music || st.music_on(self.m.id);
+        // Without music there is no island to send away, nor without notifications: `refresh` takes it apart.
+        let stays = |i: Island| match i {
+            Island::Music => st.music_on(self.m.id),
+            Island::Notifications => st.notices_there(self.m.id),
+            _ => true,
+        };
         let time = self.carry(st, motion, from, |i| Some(self.shows(i)).filter(|on| stays(i) && *on != before.get(&i).is_some_and(|s| *s != Stand::Away)));
         if !self.out() {
             // An island that is taken apart needs its time as well.
-            let time = if st.music_on(self.m.id) { time } else { time.max(motion.popover()) };
+            let time = if stays(Island::Music) && stays(Island::Notifications) { time } else { time.max(motion.popover()) };
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {
@@ -2011,7 +2080,7 @@ impl Overlay {
     /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
     /// takes the topmost one under the pointer, and would find nothing but ours. Returns when to look again.
     fn fit(&mut self, now: Instant) -> Option<Instant> {
-        let open = [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo, &self.stage].into_iter().any(|s| s.is_some())
+        let open = [&self.pop, &self.sheet, &self.menu, &self.note, &self.arrival, &self.tip, &self.cargo, &self.stage].into_iter().any(|s| s.is_some())
             || self.lifting.is_some()
             // The music has always hung at the other edge. How far the others reach is asked for below.
             || self.bar.iter().any(|b| b.0 == Island::Music || !b.1.what.closed())
@@ -2047,7 +2116,12 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.stage, &mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain([&mut self.stage, &mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.arrival, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        {
             soon(s.tick(now));
         }
         if self.lifting.is_some_and(|t| now >= t) {
@@ -2464,6 +2538,62 @@ mod tests {
             bar.rest.insert(Island::Music, Rest::Summary);
             assert_eq!((of(&bar, Known::default()), of(&bar, window)), (Stand::Summary, Stand::Detail));
         }
+    }
+    #[test]
+    fn a_notification_moves_no_other_island_and_stays_on_the_screen() {
+        use smooth_core::place::{Anchor, Place};
+        use views::notices::tests::{note, with};
+        let (sh, out) = (Gfx::fonts().unwrap(), layout::Stands::default());
+        let own = Island::Notifications;
+        let mut ways = [0; 2];
+        let anchors = Anchor::ALL.into_iter().map(Some).chain([None]);
+        for (edge, anchor, w, turns) in
+            Edge::ALL.iter().flat_map(|e| anchors.clone().flat_map(move |a| [1920.0, 1366.0, 1080.0].into_iter().flat_map(move |w| [true, false].map(move |t| (*e, a, w, t)))))
+        {
+            let mut st = with(vec![note(1, "Chat", "Ola", &"Hello there ".repeat(40))]);
+            st.cfg.bar.edge = edge;
+            if let Some(anchor) = anchor {
+                st.cfg.bar.places.insert(own, Place { anchor, x: 0.0, y: 0.0 });
+                st.cfg.bar.set_turns(own, turns);
+            }
+            let ctx = Ctx { apps: 0, monitor: 1, w, h: 900.0 };
+            let size = views::size(&st, &sh, ctx, &What::Arrival);
+            let case = format!("{edge:?} {anchor:?} {w} {turns}");
+            let how = arriving(&st, &sh, ctx, &out);
+            ways[(how == Arrives::Beside) as usize] += 1;
+            let r = if how == Arrives::Grown {
+                let row = |grown| layout::standing(&st, &sh, &mut ctx.clone(), grown, &out).places;
+                let without = |v: Vec<(Island, Rect)>| v.into_iter().filter(|p| p.0 != own).collect::<Vec<_>>();
+                let grown = Some((own, size));
+                assert_eq!(without(row(grown)), without(row(None)), "{case}");
+                let all = if anchor.is_some() { layout::all_apart(&st, &sh, ctx, grown, &out).0 } else { row(grown) };
+                all.iter().find(|p| p.0 == own).unwrap().1
+            } else {
+                let row = layout::standing(&st, &sh, &mut ctx.clone(), None, &out).places;
+                // On a full bar it has no place, and the card comes from the end of that.
+                let end = edge.place((ctx.w, ctx.h), Seat { at: edge.turn((ctx.w, ctx.h)).0, ..Default::default() });
+                let from = if anchor.is_some() { layout::whole(&st, &sh, ctx, own) } else { row.iter().find(|p| p.0 == own).map_or(end, |p| p.1) };
+                let r = place_of(&st, &sh, ctx, &Panel { what: What::Arrival, monitor: 1, from, owner: None });
+                assert!(r.x >= from.right() || from.x >= r.right() || r.y >= from.bottom() || from.y >= r.bottom(), "it does not lie on its island: {case} {r:?} {from:?}");
+                r
+            };
+            assert!((r.w - size.0).abs() < 1.0 && (r.h - size.1).abs() < 1.0, "{case}: {r:?} {size:?}");
+            assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= ctx.w && r.bottom() <= ctx.h, "{case}: {r:?}");
+        }
+        assert!(ways[0] > 20 && ways[1] > 20, "both were there: {ways:?}");
+    }
+    #[test]
+    fn a_notification_gets_out_of_the_way_of_what_is_open() {
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let card = rect(1570.0, 900.0, 340.0, 110.0);
+        assert_eq!(layout::clear(ctx, card, rect(700.0, 600.0, 400.0, 400.0)), card, "nothing is in its way");
+        for open in [rect(1500.0, 500.0, 410.0, 520.0), rect(1200.0, 700.0, 600.0, 320.0), rect(1540.0, 850.0, 372.0, 170.0)] {
+            let r = layout::clear(ctx, card, open);
+            assert!(r.right() <= open.x || r.x >= open.right() || r.bottom() <= open.y || r.y >= open.bottom(), "{r:?} {open:?}");
+            assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= ctx.w && r.bottom() <= ctx.h && (r.w, r.h) == (card.w, card.h));
+        }
+        // Where there is no room it lies over it, as nothing else is left.
+        assert_eq!(layout::clear(ctx, card, rect(10.0, 10.0, 1900.0, 1060.0)), card);
     }
     #[test]
     fn a_choice_for_one_island_changes_nothing_for_the_others() {

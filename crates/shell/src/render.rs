@@ -298,6 +298,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Home
         }
+        "notices" => {
+            notices(st, 4);
+            What::Widget(Island::Notifications)
+        }
         "start" => What::Start,
         "start-small" => {
             st.cfg.search.start_size = StartSize::Small;
@@ -697,6 +701,63 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     _ => What::Music,
                 }
             }
+            // What has just come, and the list. The bar has the island for it at its end.
+            Some(("bar", mode)) if mode.starts_with("notices") => {
+                st.cfg.bar.right = vec![Island::Notifications];
+                if mode != "notices-crowded" {
+                    st.cfg.bar.order = vec![Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps];
+                }
+                notices(st, mode.strip_prefix("notices-").and_then(|n| n.parse().ok()).unwrap_or(4));
+                st.notices.hush(true, Instant::now());
+                return Some(vec![]);
+            }
+            Some(("notices", mode)) => {
+                match mode {
+                    "one" | "who" | "again" | "long" | "more" => {
+                        if mode == "who" {
+                            st.cfg.alerts.shows = smooth_core::notices::Shows::Sender;
+                        }
+                        notices(st, if mode == "more" { 4 } else { 1 });
+                        if mode == "again" {
+                            let more = [(5, "I found the blue folder too"), (6, "And the keys")].map(|(id, body)| os::notify::Note { id, body: body.into(), ..st.notes[0].clone() });
+                            st.notes.splice(0..0, more);
+                        }
+                        if mode == "long" {
+                            st.notes[0].title = "The Friends of the Old Harbour and the Lighthouse at the End of the Pier".into();
+                            st.notes[0].body = "The harbour office opens at eight. Bring the blue folder and both sets of keys, and ask for the tide table at the desk. ".repeat(4);
+                        }
+                        if mode == "more" {
+                            let more = [(7, "Weather"), (8, "Backup"), (9, "Photos")].map(|(id, app)| os::notify::Note { id, app: app.into(), ..st.notes[3].clone() });
+                            st.notes.extend(more);
+                        }
+                        let new: Vec<u32> = st.notes.iter().map(|n| n.id).collect();
+                        arrive(st, &new);
+                        while let Some(t) = st.notices.next().filter(|_| mode == "more" && !matches!(st.notices.shown(), Some(smooth_core::notices::Shown::More { .. }))) {
+                            st.notices.tick(t);
+                        }
+                        return Some(vec![What::Arrival]);
+                    }
+                    "list-who" => {
+                        st.cfg.alerts.shows = smooth_core::notices::Shows::Sender;
+                        notices(st, 4);
+                    }
+                    "list-long" => {
+                        notices(st, 4);
+                        for n in &mut st.notes {
+                            n.title = format!("{} and the Friends of the Old Harbour and the Lighthouse", n.title);
+                            n.body = "The harbour office opens at eight. Bring the blue folder and both sets of keys, and ask for the tide table at the desk. ".repeat(4);
+                        }
+                        arrive(st, &[]);
+                    }
+                    "empty" => notices(st, 0),
+                    "denied" => {
+                        notices(st, 0);
+                        st.notes_denied = true;
+                    }
+                    _ => return None,
+                }
+                What::Widget(Island::Notifications)
+            }
             Some(("wallpapers", mode)) => engine(st, mode)?,
             Some(("settings", "pill")) => {
                 (st.cfg.pill.at_rest, st.cfg.pill.words) = (AtRest::Words, "Back at two".into());
@@ -857,6 +918,37 @@ fn sing(st: &mut State, mode: &str) -> Option<()> {
     }
     st.lyrics.beside = true;
     Some(())
+}
+
+/// So many messages of three programs, all made up, the newest first.
+fn notices(st: &mut State, n: usize) {
+    st.cfg.bar.show(Island::Notifications, true);
+    let of = |id, app: &str, aumid: &str, title: &str, body: &str, ago| os::notify::Note {
+        id,
+        app: app.into(),
+        aumid: aumid.into(),
+        title: title.into(),
+        body: body.into(),
+        at: st.notes[0].at + 240 - ago,
+        face: None,
+        source: None,
+        ..st.notes[0].clone()
+    };
+    let (chat, mail) = ("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "MSEdge");
+    let all = [
+        of(1, "Chat", chat, "Ola Nowak", "The photos are in the shared folder now", 10),
+        of(2, "Chat", chat, "Garden group", "Who brings the ladder?", 130),
+        of(3, "Mail", mail, "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 900),
+        of(4, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "In the small room", 4000),
+    ];
+    st.notes = all.into_iter().take(n).collect();
+    arrive(st, &[]);
+}
+fn arrive(st: &mut State, new: &[u32]) {
+    let now = Instant::now();
+    st.notices.hush(false, now);
+    st.file_notices(new, now);
+    st.notices.tick(now + Duration::from_secs(1));
 }
 
 /// Somebody pays for more than one plan, all of them on the bar.
@@ -1380,14 +1472,23 @@ fn paint(
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let edge = st.cfg.bar.edge;
+    // The island for a notification comes out for it, also where that lies beside it.
+    let mut out = stands.clone();
+    if open == Some(&What::Arrival) {
+        out.now.insert(Island::Notifications, Stand::Out);
+    }
+    let stands = &out;
     let (mut row, mut beside, mut apart) = (layout::Row::default(), None, Default::default());
     // An island that stands by itself is drawn as the panel that has grown out of it.
-    let grown = open.and_then(|w| Some((overlay::grows_from(st, w).filter(|i| st.cfg.bar.places.contains_key(i))?, w)));
+    let arrives = open == Some(&What::Arrival) && overlay::arriving(st, sh, ctx, stands) == overlay::Arrives::Grown;
+    let grown = open.and_then(|w| Some((overlay::grows_from(st, w).filter(|i| if *w == What::Arrival { arrives } else { st.cfg.bar.places.contains_key(i) })?, w)));
     let (w, h) = match list.first() {
         None => {
             let panel = open.filter(|_| grown.is_none()).map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w), owner: None });
-            row = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None, stands);
+            let in_row = grown.filter(|g| !st.cfg.bar.places.contains_key(&g.0)).map(|(i, w)| (i, views::size(st, sh, ctx, w)));
+            row = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), in_row, stands);
             beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p), p.what));
+
             if !st.cfg.bar.places.is_empty() {
                 apart = layout::all_apart(st, sh, ctx, grown.map(|(i, w)| (i, views::size(st, sh, ctx, w))), stands);
                 // What is open lies above the others.
@@ -1432,7 +1533,7 @@ fn paint(
                 lines.into_iter().flatten().for_each(|r| p.fill(there(r), 0.0, st.pal.accent));
                 let sunk = edge.inward(if whole { -layout::sink(&st.cfg.bar) } else { 0.0 });
                 for ((i, r), shared) in row.places.iter().zip(layout::shared(&row.places)) {
-                    let (mut r, what) = (there(*r), stands.what(st, *i));
+                    let (mut r, what) = (there(*r), grown.filter(|g| g.0 == *i).map_or_else(|| stands.what(st, *i), |g| g.1.clone()));
                     let flat = matches!(what, What::Island(_) | What::Brief(_)) && edge.turn((r.w, r.h)).1 <= strip;
                     if whole && (flat || edge.upright()) {
                         r = r.offset(sunk.0, sunk.1);
@@ -1695,6 +1796,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         source: None,
         asks: false,
         tray: None,
+        tag: None,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

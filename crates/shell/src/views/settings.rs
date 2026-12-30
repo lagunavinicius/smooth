@@ -8,6 +8,7 @@ use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{english, percent, plural, tr};
+use smooth_core::notices::Shows as Reads;
 use smooth_core::release::Version;
 use smooth_core::search::mentions;
 use smooth_core::stash::Stash;
@@ -376,6 +377,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Notifications => tr("Notifications"),
         Island::Music => tr("Music"),
     }
 }
@@ -433,6 +435,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Island(Island::Desktops) => &["bar.desktops"],
         Page::Island(Island::Tray) => &["bar.tray_arrow"],
         Page::Island(Island::Music) => &["bar.music_color", "bar.lyrics"],
+
         Page::Island(Island::Status) => {
             &["status.seconds", "status.date", "status.two_lines", "status.calendar", "status.hidden", "status.battery_percent", "status.devices", "status.keyboard", "status.keyboard_pill"]
         }
@@ -494,6 +497,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.do_not_disturb",
             "alerts.quiet_shared",
             "alerts.in_pill",
+            "alerts.shows",
             "alerts.card",
             "alerts.only_ours",
             "alerts.flashing",
@@ -912,6 +916,11 @@ fn alerts(l: &mut List) {
     let place = cfg.alerts.in_pill.then_some(cfg.alerts.card);
     let set = |p: Option<Corner>| Rc::new(move |c: &mut Config| (c.alerts.in_pill, c.alerts.card) = (p.is_some(), p.unwrap_or(Corner::Off))) as Change;
     l.pick(tr("Show new ones"), tr("In the pill or in a corner of the screen"), &places.map(|(name, p)| (name, p == place, set(p))));
+    let island = cfg.bar.has(Island::Notifications);
+    if island {
+        l.note(tr("What programs send comes out of the island of the notifications. This is for everything else."));
+    }
+    l.pick(tr("What a message shows"), "", picks!(cfg.alerts.shows, alerts.shows; tr("Everything") => Reads::All, tr("Only who it is from") => Reads::Sender));
     if cfg.bar.all_screens {
         l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
     }
@@ -952,10 +961,13 @@ fn alerts(l: &mut List) {
         l.button(&st.app_name(id), tr("Ignore when it flashes"), tr("Remove"), Act::Set(Rc::new(move |c| c.alerts.no_flash.retain(|x| *x != k))));
     }
     if st.notes_denied {
-        l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
+        l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url(super::notices::ACCESS.into()));
     }
     if cfg.alerts.in_pill {
-        l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
+        // The island always does.
+        if !island {
+            l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
+        }
         l.toggle(tr("When a window or a tray icon flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
     }
 }
@@ -1153,7 +1165,7 @@ fn privacy(l: &mut List) {
     l.section(tr("What stays here"));
     l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
     l.note(tr("What you type in the search to open an app or a setting is remembered in that folder as well, so that it comes first the next time."));
-    l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+    l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill, their island or login codes need them."));
     l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
     if cfg.feeds.clipboard {
         l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
@@ -1337,6 +1349,7 @@ mod tests {
             "search.hidden",
             "alerts.muted",
             "alerts.no_flash",
+            "alerts.shows_of",
             "weather.town",
             "feeds.github",
             "feeds.calendars",

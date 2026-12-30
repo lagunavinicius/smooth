@@ -229,6 +229,8 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    /// What other programs have to say. It is only there while there is something.
+    Notifications,
     /// What is playing, at the top of the screen. It has no place in the row of the bar.
     Music,
 }
@@ -251,6 +253,7 @@ impl Island {
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
+        Island::Notifications,
         Island::Music,
     ];
     /// Those that measure the computer.
@@ -682,8 +685,8 @@ impl Bar {
         Self::ZONES.into_iter().find(|z| self.row(*z).contains(&i))
     }
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
-    /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself. The music is
-    /// in no row.
+    /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself, and the
+    /// notifications next to it. The music is in no row.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
         if i == Island::Music || self.zone(i) == to {
             return;
@@ -693,7 +696,7 @@ impl Bar {
         }
         let Some(z) = to else { return };
         let row = self.row_mut(z);
-        row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+        row.insert(if z == Zone::Right { in_corner(row, i) } else { row.len() }, i);
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
@@ -723,7 +726,7 @@ impl Bar {
         if self.in_rows().count() < self.islands().count() {
             return None;
         }
-        if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
+        if self.left.is_empty() && self.right.iter().all(|i| matches!(i, Island::Notifications | Island::ShowDesktop)) {
             return Some(Layout::Middle);
         }
         let at = [Island::Apps, Island::Pill, Island::Status].map(|i| self.zone(i));
@@ -737,15 +740,16 @@ impl Bar {
         self.places.retain(|i, _| *i == Island::Music);
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | Notifications | ShowDesktop));
+        let corner = [Notifications].into_iter().filter(is);
         let status = [Tray, Status].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
                 let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
-                (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
+                (vec![], row.collect(), corner.chain([ShowDesktop].into_iter().filter(is)).collect())
             }
-            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
+            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain(corner).chain([ShowDesktop]).collect()),
         };
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
@@ -823,7 +827,7 @@ impl Bar {
             _ if !on => self.put(i, None),
             _ if self.zone(i).is_some() => {}
             Island::Tray => self.place_tray(),
-            Island::ShowDesktop => self.put(i, Some(Zone::Right)),
+            Island::ShowDesktop | Island::Notifications => self.put(i, Some(Zone::Right)),
             _ => self.put(i, Some(Zone::Middle)),
         }
     }
@@ -993,6 +997,15 @@ impl Bar {
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { Bar::GROWTH };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+    }
+}
+
+/// Where an island that comes joins the row on the right: on the side of the middle, or as far in the corner as it belongs.
+pub(crate) fn in_corner(row: &[Island], i: Island) -> usize {
+    match i {
+        Island::ShowDesktop => row.len(),
+        Island::Notifications => row.len() - usize::from(row.last() == Some(&Island::ShowDesktop)),
+        _ => 0,
     }
 }
 
@@ -1255,6 +1268,9 @@ pub struct Alerts {
     pub muted: Vec<String>,
     /// Apps whose flashing means nothing. Their notifications still count.
     pub no_flash: Vec<String>,
+    /// How much of a message is to be read on the screen, and of those of some apps.
+    pub shows: crate::notices::Shows,
+    pub shows_of: BTreeMap<String, crate::notices::Shows>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1359,7 +1375,7 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
-            right: vec![],
+            right: vec![Notifications],
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1529,6 +1545,8 @@ impl Default for Alerts {
             downloads: false,
             muted: vec![],
             no_flash: vec![],
+            shows: Default::default(),
+            shows_of: BTreeMap::new(),
         }
     }
 }
@@ -1636,16 +1654,21 @@ impl Config {
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
             c.bar.put(Island::ShowDesktop, Some(Zone::Right));
         }
+        // Whoever has settings already gets no island that they do not name.
+        let named = t.get("bar").and_then(|b| b.get("right")?.as_array()).is_some_and(|r| r.iter().any(|i| i.as_str() == Some("notifications")));
+        if !t.is_empty() && !named {
+            c.bar.right.retain(|i| *i != Island::Notifications);
+        }
         c.repair();
         c
     }
-    /// Without ours, those of Windows are all there is.
-    pub fn hides_banners(&self) -> bool {
-        self.alerts.in_pill && self.alerts.only_ours
+    /// Without ours, those of Windows are all there is. `island`: some screen has the island that takes their place.
+    pub fn hides_banners(&self, island: bool) -> bool {
+        self.alerts.in_pill && self.alerts.only_ours || island
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.has(Island::Notifications)
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -1668,6 +1691,8 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        let shows = self.alerts.shows;
+        self.alerts.shows_of.retain(|_, s| *s != shows);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
@@ -2047,7 +2072,7 @@ mod tests {
     fn what_an_island_can_be_depends_on_the_edge_it_is_at() {
         let all = [Anchor::Top, Anchor::Middle, Anchor::BottomLeft, Anchor::Right].map(|a| spot(a, 0.0));
         for (edge, at) in Edge::ALL.iter().flat_map(|e| all.map(|p| (*e, p))) {
-            let mut b = Bar { edge, places: BTreeMap::from([(Island::Cpu, at), (Island::Tray, at), (Island::Music, at)]), ..Default::default() };
+            let mut b = Bar { edge, right: vec![], places: BTreeMap::from([(Island::Cpu, at), (Island::Tray, at), (Island::Music, at)]), ..Default::default() };
             // Along the bar the edge is taken.
             let hangs = at.edge(edge);
             assert!(hangs != Some(edge));
@@ -2120,7 +2145,7 @@ mod tests {
             c.bar.rest.insert(i, Rest::Detail);
         }
         assert!(!c.bar.leaves() && c.bar.any_hides() && c.bar.strip(58.0) == 0.0);
-        let only = |i: Island| Bar { rest: BTreeMap::from([(i, Rest::Detail)]), ..Default::default() };
+        let only = |i: Island| Bar { right: vec![], rest: BTreeMap::from([(i, Rest::Detail)]), ..Default::default() };
         assert!(only(Island::Music).any_hides() && !only(Island::Network).any_hides(), "it is not on the bar");
         assert!(!Bar { edge: Edge::Top, ..only(Island::Music) }.any_hides(), "the pill has the music there");
         c.bar.rest.insert(Island::Status, Rest::Summary);
@@ -2340,17 +2365,79 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, Notifications, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[Notifications, ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[Notifications][..]));
+        // Without that one it is not brought in by a layout.
+        b.show(Notifications, false);
+        for to in [Layout::Windows, Layout::Middle] {
+            b.arrange(to);
+            assert_eq!((b.layout(), b.has(Notifications)), (Some(to), false));
+        }
+    }
+    #[test]
+    fn the_notifications_are_there_for_who_is_new() {
+        use Island::*;
+        let new = Config::default();
+        assert_eq!((&new.bar.right[..], new.bar.rest_of(Notifications), new.bar.rest.len()), (&[Notifications][..], Some(Rest::Detail), 0));
+        assert!(new.bar.strip(58.0) == 58.0 && new.bar.leaves());
+        assert_eq!(Config::parse(&new.text().unwrap()), new);
+        // Whoever has settings already finds them as they were, whatever part of them is in the file and in whatever state.
+        for old in [
+            "[general]\nname = 'Ada'",
+            "[bar]\nmagnify = false",
+            "[bar]\nright = []",
+            "[bar]\nright = 3",
+            "[bar]\nright = ['cpu', 'jukebox']",
+            "[bar]\norder = ['status', 'pill', 'apps', 'show-desktop']",
+        ] {
+            let c = Config::parse(old);
+            assert!(!c.bar.has(Notifications), "{old}");
+            assert_eq!((c.bar.has(Cpu), c.bar.has(ShowDesktop)), (!old.contains("'status'"), old.contains("show-desktop")));
+            assert!(!c.hides_banners(false) && !Config::parse(&c.text().unwrap()).bar.has(Notifications));
+        }
+        // Wherever it is named it stays.
+        for named in ["order = ['notifications', 'pill']", "left = ['notifications']", "right = ['cpu', 'notifications', 'show-desktop']"] {
+            let c = Config::parse(&format!("[bar]\n{named}"));
+            assert_eq!(c.bar.islands().filter(|i| *i == Notifications).count(), 1);
+            assert_eq!(c.bar.right.contains(&Notifications), named.starts_with("right"));
+        }
+        // Switched on by hand it comes to the right end, or to where it was free.
+        let mut b = Config::parse("[bar]\nright = ['cpu', 'show-desktop']").bar;
+        b.show(Notifications, true);
+        assert_eq!(b.right, [Cpu, Notifications, ShowDesktop]);
+        let mut a = Bar { right: vec![Cpu], ..Bar::default() }.arrangement();
+        a.show(Notifications, 2);
+        assert_eq!(a.rows[2], [Cpu, Notifications]);
+        // Asked for again after everything was chosen for all of them, it does as it was told.
+        b.rest.insert(Notifications, Rest::Full);
+        assert_eq!(b.rest_of(Notifications), Some(Rest::Full));
+        let c = Config { bar: b, ..Default::default() }.reset(&["bar.rest.notifications"]);
+        assert_eq!(c.bar.rest_of(Notifications), Some(Rest::Detail));
+    }
+    #[test]
+    fn whoever_shows_notifications_reads_them() {
+        let mut c = Config::parse("[bar]\nright = ['notifications']\n[home]\nnotifications = false\n[alerts]\nin_pill = false\ncodes = false\nshows = 'sender'\n[alerts.shows_of]\nchat = 'all'\nmail = 'sender'\nshop = 'half'\n");
+        assert!(c.reads_notifications());
+        c.bar.show(Island::Notifications, false);
+        assert!(!c.reads_notifications());
+        // A choice that says the same as the one for all is none. A wrong one costs only itself.
+        use crate::notices::Shows;
+        assert_eq!((c.alerts.shows, &c.alerts.shows_of), (Shows::Sender, &BTreeMap::from([("chat".to_string(), Shows::All)])));
+        assert_eq!(Config::parse(&c.text().unwrap()), c);
+        // The banners go for the pill only when both are chosen, and for the island always.
+        for (pill, ours) in [(false, false), (false, true), (true, false), (true, true)] {
+            (c.alerts.in_pill, c.alerts.only_ours) = (pill, ours);
+            assert_eq!((c.hides_banners(false), c.hides_banners(true)), (pill && ours, true));
+        }
     }
     #[test]
     fn a_bar_on_some_screens() {

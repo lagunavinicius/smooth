@@ -426,7 +426,7 @@ a *detail*, which is only a mark at the edge. One for which nothing is chosen co
   A shared mark floats only while none of its islands is covered.
 - The strip kept free of windows is as high as the row needs: nothing for details, 36 units for summaries at the usual distance (`stand::strip`).
 - An island comes out by itself only with news: the pill as always, the apps when a window newly asks for attention, the music for
-  three seconds with another song. Do not disturb, focus and full screen hold for all of them, and nothing takes the keyboard.
+  three seconds with another song, the notifications with a message. Do not disturb, focus and full screen hold for all of them, and nothing takes the keyboard.
 - What only a detail is left of measures nothing. The numbers are asked for when it comes out.
 - Win+T lists the islands by name while any of them hides. Otherwise the key stays with Windows.
 
@@ -488,6 +488,32 @@ Two switches want them, both off from the start: `pill.lyrics` for music in the 
 - Words light up whole when they begin. `Painter::verse` turns bytes into places in UTF-16 and never lights half a cluster.
 - Words without times stand still and are scrolled with the wheel. Elsewhere on the player the wheel is the volume.
 - Lines are list items for screen readers, the sung one is selected, and Tab only stops at that. Nothing is announced: it would talk over the song.
+
+## The island of the notifications
+
+What programs have to say can have an island (`Island::Notifications`, `views/notices.rs`). It is an ordinary one, in a row or anywhere, and there only while
+there is something: without notifications it leaves no gap, takes no clicks and runs nothing. New settings have it at the right end of the bar. Settings
+from before it are not changed; there it is switched on like any other island.
+
+- `core/notices.rs` decides what is shown and for how long. It is told what there is and has no clock, so one tick (`next`) is enough, and none at rest.
+- At rest it is a detail unless told otherwise. A summary, or all of it, is the icons of the last three apps and how many messages there are.
+- With a message it comes out to a card, however it rests, also from under a window, and goes back to how it was. One after the other from the same sender are one
+  card with a number. Each sender has a turn, as long as is chosen but 6 seconds at most if others wait, and after three turns it goes back; what does not fit in
+  is told as a number. Then it stays back for 10 seconds, and what comes meanwhile waits for the end of them. A stream of messages would keep it open for good otherwise. With the pointer, the keyboard or its menu on it, it stays.
+- The card is the island itself, grown (`Arrives::Grown`), if no other island has to move for that. Where panels float, in a row without room, for an
+  upright island and while something else is open it is a piece of glass beside the island (`Arrives::Beside`).
+- A click on the card opens what the message belongs to, a click on the island the list by app.
+- Who tells: the island on every screen that has it, the pill or the card in the corner on the others (`State::who_tells`). So a message is never told
+  nowhere, nor twice on one screen. While the islands are arranged, or access is not allowed, all is as if there were no island.
+- The pill keeps what is not in the list of Windows: volume, timers, codes, downloads, agents, a tray icon that speaks by itself. A tray icon waits two seconds for
+  Windows to file its message, as that is the same one.
+- Only counted, and not told later: whatever comes with do not disturb (ours or that of Windows, which tells of a change by itself), in a focus, while others see the screen, on
+  the lock screen, while the list is open, and in full screen unless that is wanted (`alerts.over_full`).
+- `alerts.shows` says what a message shows: everything, or only who it is from, and `alerts.shows_of` the same for one app. `Notices` gives out nothing else
+  (`shown`, `groups`, `say`), and what paints a notification elsewhere asks `State::seen`. What Smooth itself says is not touched by that.
+- A message is said once for screen readers, with what may be seen of it.
+- While it is on, the banners of Windows are put away, as below. If Smooth may not read the notifications, they stay, and the island says so once and
+  leads to the settings of Windows.
 
 ## Rows
 
@@ -733,13 +759,13 @@ question itself has changed the file. Then the icon of the app is shown instead 
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
-New ones show in the pill or on a card in a corner. The card lies below whatever is open, and login codes stay in the pill. Whether others see the
+New ones show in the island of the notifications, or in the pill or on a card in a corner. The card lies below whatever is open, and login codes stay in the pill. Whether others see the
 screen is only asked when there is something to tell (`platform/privacy.rs`): Windows knows about presentations, screens that show the same, and programs that
 take the picture through it. Those that take it from the graphics card go unnoticed.
 
 All banners of Windows share one window. To hide them, it is moved below the screens each time it shows (`platform/wins.rs`). Windows gives it a new
 place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
-new notification explains.
+new notification explains, such as a call or an alarm. The island of the notifications has them hidden as long as it is there, otherwise it is a choice.
 
 ## Wallpaper Engine
 
@@ -860,6 +886,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
   argument, and `lines` are those that catch it while it is dragged.
   Wallpaper Engine with wallpapers that do not exist: `wallpapers`, `wallpapers-odd` (without previews, long titles), `wallpapers-search`, `wallpapers-nothing`,
   `wallpapers-empty`, `wallpapers-closed`, `wallpapers-starting`, `wallpapers-elevated`, `wallpapers-windows`, `wallpapers-missing`.
+  `bar-notices` is the bar with three notifications, `bar-notices-9` with nine, `bar-notices-crowded` one that is full; `open=notices-one` puts a card there. The cards are `notices-one`, `-who` (only who it is from),
+  `-again` (several of one sender), `-more` (of several) and `-long`; the list is `notices`, also as `-list-who`, `-list-long`, `-empty` and `-denied`.
   `edit` is the screen on which the islands are arranged, also as `-drag`, `-over`, `-choices`, `-restore`,
   `-leave`, `-none` and `-many`. `screen=1366x768` is a lower screen.
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.

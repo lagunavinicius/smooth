@@ -7,12 +7,14 @@ use smooth_compose::painter::Shared;
 use smooth_core::config::{Config, Engine, Island};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
+use smooth_core::notices::Shows;
 use smooth_core::removal::{self, Remove};
 use smooth_core::start::Tile;
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::stats::{may_end, Process};
 use smooth_platform::util;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -454,6 +456,17 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![i(if st.cfg.alerts.muted.contains(id) { g::CHECK } else { g::MUTE }, &tr("Keep {} quiet").replace("{}", &st.app_name(id)), Act::Hush(id.clone(), false))];
             if *flash {
                 v.push(i(g::HIDE, tr("Ignore when it flashes"), Act::Hush(id.clone(), true)));
+            } else {
+                let hides = st.shows(id) == Shows::Sender;
+                let k = id.clone();
+                let act = Act::Set(Rc::new(move |c| {
+                    let how = if hides { Shows::All } else { Shows::Sender };
+                    c.alerts.shows_of.retain(|x, _| *x != k);
+                    if c.alerts.shows != how {
+                        c.alerts.shows_of.insert(k.clone(), how);
+                    }
+                }));
+                v.push(i(if hides { g::CHECK } else { g::HIDE }, tr("Show only who it is from"), act));
             }
             v
         }
@@ -627,7 +640,9 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::Music).collect();
+        st.cfg.bar.right.retain(|i| *i != Island::Notifications);
         st.track = Some(crate::state::tests::song(true));
+        st.notices_open = true;
         let v: Vec<Item> = items(&st, HERE, &Menu::Islands).into_iter().flatten().collect();
         let names: Vec<_> = v.iter().map(|i| i.label.as_str()).collect();
         assert!(names.len() == Island::ALL.len() + 1 && Island::ALL.iter().all(|i| names.contains(&super::super::settings::island_name(*i))), "{names:?}");

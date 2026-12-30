@@ -487,6 +487,7 @@ impl App {
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.file_notices(&[], Instant::now());
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -959,6 +960,7 @@ impl App {
         if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
             audio::ring(false);
         }
+        self.st.file_notices(&[], Instant::now());
         self.dirty |= topic::NOTES;
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {

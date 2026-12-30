@@ -514,6 +514,7 @@ pub fn widget_owner(what: &What) -> Option<Island> {
         What::Weather | What::Calendar => Some(Island::Status),
         // More apps belongs to the overflow button. Keep the app icons available.
         What::Widget(i) if *i != Island::Apps => Some(*i),
+        What::Arrival => Some(Island::Notifications),
         _ => None,
     }
 }
@@ -553,6 +554,13 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
 fn within(ctx: Ctx, r: Rect) -> Rect {
     let near = |at: f32, room: f32| at.clamp(MARGIN, (room - MARGIN).max(MARGIN));
     rect(near(r.x, ctx.w - r.w), near(r.y, ctx.h - r.h), r.w, r.h)
+}
+/// Moved out of the way of what is open: beside it, if there is room, or else over it.
+pub fn clear(ctx: Ctx, r: Rect, open: Rect) -> Rect {
+    const GAP: f32 = 10.0;
+    let free = |r: &Rect| r.x >= open.right() || open.x >= r.right() || r.y >= open.bottom() || open.y >= r.bottom();
+    let sides = [rect(open.x - GAP - r.w, r.y, r.w, r.h), rect(open.right() + GAP, r.y, r.w, r.h), rect(r.x, open.y - GAP - r.h, r.w, r.h), rect(r.x, open.bottom() + GAP, r.w, r.h)];
+    std::iter::once(r).chain(sides.into_iter().filter(|s| within(ctx, *s) == *s)).find(free).unwrap_or(r)
 }
 /// The side of the screen where an island stands upright by itself, and how far into the screen it reaches there while it is whole.
 fn beside_it(st: &State, ctx: Ctx, i: Island) -> Option<(Edge, f32)> {
@@ -718,6 +726,7 @@ mod tests {
                     source: None,
                     asks: false,
                     tray: None,
+                    tag: None,
                 };
                 st.toast = toast.then(|| Toast { note, until: Instant::now() + Duration::from_secs(600), to: To::Sender });
                 let pill = |v: Vec<(Island, Rect)>| v.into_iter().find(|p| p.0 == Island::Pill).unwrap().1;
@@ -1266,6 +1275,7 @@ mod tests {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
         st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::Music).collect();
+        st.cfg.bar.right.retain(|i| *i != Island::Notifications);
         for (edge, w) in Edge::ALL.iter().flat_map(|e| [1920.0, 1366.0, 1080.0, 800.0].map(|w| (*e, w))) {
             st.cfg.bar.edge = edge;
             let size = edge.turn((w, 900.0));
@@ -1613,9 +1623,9 @@ mod tests {
             assert!(row.places.is_empty() && row.rest.is_empty() && row.runs.is_empty());
             assert_eq!(st.cfg.bar.strip(strip(&st)), 0.0, "windows get the edge back");
             assert!(ctx.apps >= 12 && !more_apps(&st, &sh, ctx) && no_room(&st, &sh, ctx).is_empty());
-            // All of them are there but the tray, which has nothing to show, and the way to Start is known.
+            // All of them are there but the tray and the notifications, which have nothing to show, and the way to Start is known.
             let there = all_apart(&st, &sh, ctx, None, &Stands::default()).0;
-            assert_eq!(there.len(), all.iter().filter(|i| **i != Island::Tray).count());
+            assert_eq!(there.len(), all.iter().filter(|i| !matches!(i, Island::Tray | Island::Notifications)).count());
             let apps = there.iter().find(|p| p.0 == Island::Apps).unwrap().1;
             let at = start(&st, &sh, ctx).unwrap();
             assert!(apps.contains(at.0, at.1));

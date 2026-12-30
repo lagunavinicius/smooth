@@ -120,6 +120,8 @@ pub struct Memory {
     pub told: String,
     /// One that did not start and was taken back.
     pub failed: String,
+    /// The user was told how to let the notifications be read.
+    pub access: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
