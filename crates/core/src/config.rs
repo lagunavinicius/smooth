@@ -2391,7 +2391,14 @@ mod tests {
         assert!(new.bar.strip(58.0) == 58.0 && new.bar.leaves());
         assert_eq!(Config::parse(&new.text().unwrap()), new);
         // Whoever has settings already finds them as they were, whatever part of them is in the file and in whatever state.
-        for old in ["[general]\nname = 'Ada'", "[bar]\nmagnify = false", "[bar]\nright = []", "[bar]\nright = 3", "[bar]\nright = ['cpu', 'jukebox']", "[bar]\norder = ['status', 'pill', 'apps', 'show-desktop']"] {
+        for old in [
+            "[general]\nname = 'Ada'",
+            "[bar]\nmagnify = false",
+            "[bar]\nright = []",
+            "[bar]\nright = 3",
+            "[bar]\nright = ['cpu', 'jukebox']",
+            "[bar]\norder = ['status', 'pill', 'apps', 'show-desktop']",
+        ] {
             let c = Config::parse(old);
             assert!(!c.bar.has(Notifications), "{old}");
             assert_eq!((c.bar.has(Cpu), c.bar.has(ShowDesktop)), (!old.contains("'status'"), old.contains("show-desktop")));

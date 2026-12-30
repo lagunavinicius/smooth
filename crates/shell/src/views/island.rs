@@ -7,6 +7,7 @@ use smooth_core::config::{
     Symbol, Wheel, Zone,
 };
 use smooth_core::i18n::{percent, tr};
+use smooth_core::notices::Shows as Reads;
 use smooth_core::stand::{has_summary, Rest};
 use smooth_core::tasks::Aside;
 use std::rc::Rc;
@@ -87,6 +88,7 @@ pub fn glyph(i: Island) -> char {
         Island::Desktops => g::TASK_VIEW,
         Island::ShowDesktop => g::SCREEN,
         Island::Music => g::MUSIC,
+        Island::Notifications => g::BELL,
     }
 }
 
@@ -94,7 +96,12 @@ pub fn glyph(i: Island) -> char {
 pub fn rests(bar: &Bar, i: Island) -> Vec<(Option<Rest>, &'static str)> {
     // The music has never had to do with the bar. Away from the edges it has nothing to become a line of, and stays.
     let hangs = bar.hangs(i).is_some();
-    let unset = if i == Island::Music { hangs.then(|| tr("A line over windows")) } else { Some(tr("As the bar does")) };
+    let unset = match i {
+        Island::Music => hangs.then(|| tr("A line over windows")),
+        // Unless told otherwise they are a detail, which is a choice of its own.
+        Island::Notifications if bar.can_shrink(i) => None,
+        _ => Some(tr("As the bar does")),
+    };
     let mut v: Vec<_> = unset.map(|u| (None, u)).into_iter().chain([(Some(Rest::Full), tr("Always visible"))]).collect();
     if bar.can_shrink(i) {
         v.extend(has_summary(i).then(|| (Some(Rest::Summary), tr("Summary"))));
@@ -253,6 +260,25 @@ fn players(st: &State, part: Part) -> Vec<Row> {
     all.into_iter().map(row).collect()
 }
 
+/// How much of a message can be read, for all apps and for those with a choice of their own.
+fn messages(st: &State) -> Vec<Row> {
+    let alerts = &st.cfg.alerts;
+    let items = [(tr("Everything"), Reads::All), (tr("Only who it is from"), Reads::Sender)];
+    let own = alerts.shows_of.iter().map(|(id, how)| {
+        let k = id.clone();
+        let sub = items.iter().find(|i| i.1 == *how).map_or("", |i| i.0);
+        let act = set(move |c| {
+            c.alerts.shows_of.remove(&k);
+        });
+        Row::Do { part: Some(Part::Message), title: st.app_name(id), sub, label: tr("Remove"), act }
+    });
+    let own: Vec<_> = own.collect();
+    let items = items.map(|(label, how)| (label.to_string(), alerts.shows == how, set(move |c| c.alerts.shows = how)));
+    let mut v = vec![Row::Pick { part: Part::Message, sub: tr("Right-click a message to choose it for one app").into(), items: items.into() }];
+    v.extend(own);
+    v
+}
+
 /// A way to show the date is called what it looks like today.
 fn date_name(st: &State, d: DateShows) -> String {
     if d == DateShows::Off {
@@ -271,6 +297,10 @@ pub fn there(bar: &Bar, i: Island) -> Option<Row> {
         Island::Music if bar.edge == Edge::Top && !bar.places.contains_key(&i) => None,
         Island::Music if !bar.places.contains_key(&i) => {
             Some(Row::There { title: tr("Music at the top of the screen"), sub: tr("On an island of its own instead of in the pill"), on, off: tr("Show in the pill"), act })
+        }
+        Island::Notifications => {
+            let sub = tr("New ones come out here instead of in the pill, and Windows shows no banners. Without any it is not there.");
+            Some(Row::There { title: tr("Show this island"), sub, on, off: tr("Take off the bar"), act })
         }
         Island::Music => Some(Row::There { title: tr("Show this island"), sub: tr("On an island of its own instead of in the pill"), on, off: tr("Show in the pill"), act }),
         _ => Some(Row::There { title: tr("Show this island"), sub: "", on, off: tr("Take off the bar"), act }),
@@ -424,6 +454,12 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             }
             v.push(Row::Lead { page: Page::Look, sub: tr("Colour from the album cover") });
         }
+        Island::Notifications => {
+            if bar.has(i) {
+                v.extend(messages(st));
+            }
+            v.push(Row::Lead { page: Page::Alerts, sub: tr("Do not disturb") });
+        }
         Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
     }
     // An upright bar only has room for the compact form.
@@ -544,6 +580,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Marks => tr("Marks under open apps"),
         Part::Hidden => tr("Hidden from the bar"),
         Part::Always => tr("Always show"),
+        Part::Message => tr("What a message shows"),
     }
 }
 

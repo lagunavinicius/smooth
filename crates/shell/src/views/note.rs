@@ -16,7 +16,7 @@ const TOP: f32 = 54.0;
 const MOST: f32 = 68.0;
 
 /// What it says, and where a click on it leads.
-pub fn whole(t: &Toast) -> (String, Act) {
+pub fn whole(st: &State, t: &Toast) -> (String, Act) {
     let act = match &t.to {
         To::Sender | To::Flash | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
@@ -25,7 +25,8 @@ pub fn whole(t: &Toast) -> (String, Act) {
         To::Update => Act::Open(What::Update),
         To::Stash => Act::Stash,
     };
-    (format!("{}: {}. {}", t.note.whole_sender(), t.note.title, t.note.body), act)
+    let n = st.told(t);
+    (format!("{}: {}. {}", n.whole_sender(), n.title, n.body), act)
 }
 /// A right click on it leads to a menu about whoever sent it, if that is not us.
 pub fn about(st: &State, n: &smooth_platform::notify::Note, flash: bool) -> Option<Act> {
@@ -43,7 +44,7 @@ pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)>
 }
 /// Who it is from, or the file or the colour it is about.
 pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
-    let n = &t.note;
+    let n = &*ui.st.told(t);
     if let To::File(p) = &t.to {
         return ui.picture(&IconRef::File(p.clone()), r.center(32.0, 32.0));
     }
@@ -56,15 +57,15 @@ pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
 }
 
 pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
-    let body = st.toast.as_ref().map_or("", |t| &t.note.body);
-    let h = if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(WORDS)).1.min(MOST).ceil() + 1.0 };
+    let body = st.toast.as_ref().map_or(String::new(), |t| st.told(t).body.clone());
+    let h = if body.is_empty() { 0.0 } else { sh.measure(&body, 12.5, 400, Some(WORDS)).1.min(MOST).ceil() + 1.0 };
     (W, TOP + h + 14.0)
 }
 pub fn draw(ui: &mut Ui) {
     let (st, c, a) = (ui.st, ui.c, ui.p.area());
     let Some(t) = &st.toast else { return };
-    let n = &t.note;
-    let (label, act) = whole(t);
+    let n = &*st.told(t);
+    let (label, act) = whole(st, t);
     let s = ui.spot(a, &label, super::radius(st, &What::Note, (a.w, a.h)), act);
     s.take = super::bar::offered(st);
     s.alt = about(st, n, t.to == To::Flash).unwrap_or(Act::None);

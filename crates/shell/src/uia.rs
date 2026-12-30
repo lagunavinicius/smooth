@@ -84,6 +84,7 @@ fn surface_no(s: Slot) -> usize {
         Slot::Note => 4,
         Slot::Bar(i) => 5 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
         Slot::Stage => 5 + Island::ALL.len(),
+        Slot::Arrival => 6 + Island::ALL.len(),
     }
 }
 fn encode(s: Slot, p: Place) -> usize {
@@ -101,6 +102,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         3 => Slot::Pop,
         4 => Slot::Note,
         n if n == 5 + Island::ALL.len() => Slot::Stage,
+        n if n == 6 + Island::ALL.len() => Slot::Arrival,
         n => Slot::Bar(*Island::ALL.get(n.checked_sub(5)?)?),
     };
     let n = id & 0x3ffff;
@@ -116,7 +118,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
 pub fn publish(a: &App) {
     let all = a.screens.iter().map(|s| {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note, Slot::Stage].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note, Slot::Arrival, Slot::Stage].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
             // While the islands are arranged nothing on them can be pressed. The stage says which there are.
             let there = |slot| !matches!(slot, Slot::Bar(i) if !s.shows(i) || a.st.arranges(s.m.id));
@@ -486,7 +488,7 @@ mod tests {
     use super::*;
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note, Slot::Stage].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note, Slot::Arrival, Slot::Stage].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
         for s in slots {
             for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900), Place::Day(0), Place::Day(12)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));

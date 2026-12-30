@@ -602,16 +602,18 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
     pub fn sender(&self, n: &smooth_platform::notify::Note, r: Rect) {
-        let app = if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(self.st.sender(n)) };
-        match n.face.as_ref().filter(|_| self.p.sees(r)).and_then(|f| Some((self.st.icon(&format!("{}{}", crate::icons::FACE, f.path))?, f.round))) {
+        self.from(&if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(self.st.sender(n)) }, n.face.as_ref(), r);
+    }
+    pub fn from(&self, app: &IconRef, face: Option<&smooth_core::toast::Face>, r: Rect) {
+        match face.filter(|_| self.p.sees(r)).and_then(|f| Some((self.st.icon(&format!("{}{}", crate::icons::FACE, f.path))?, f.round))) {
             Some((b, round)) => {
                 self.p.image(&b, r, if round { r.h / 2.0 } else { r.h * 0.26 }, 1.0);
-                if !n.aumid.is_empty() {
+                if matches!(app, IconRef::App(_)) {
                     let s = (r.h * 0.5).round();
-                    self.picture(&app, rect(r.right() - s + 3.0, r.bottom() - s + 3.0, s, s));
+                    self.picture(app, rect(r.right() - s + 3.0, r.bottom() - s + 3.0, s, s));
                 }
             }
-            None => self.picture(&app, r),
+            None => self.picture(app, r),
         }
     }
     pub fn empty(&self, r: Rect, glyph: char, title: &str, sub: &str) {

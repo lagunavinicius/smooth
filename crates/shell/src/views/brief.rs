@@ -144,6 +144,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             glyph(f, g::CLOCK, c.dim);
             parts(f, &span(st.screen.total(Date::of(st.now))), c.text);
         }
+        Island::Notifications => super::notices::at_rest(f, st, true),
         // These have none, and never ask for one.
         Island::Tray | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
     }
