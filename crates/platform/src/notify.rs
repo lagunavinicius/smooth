@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
+use windows::Foundation::TypedEventHandler;
 use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
@@ -35,6 +36,8 @@ pub struct Note {
     pub tray: Option<crate::tray::Icon>,
     /// It waits for an answer, which only the banner of Windows can take.
     pub asks: bool,
+    /// What its program calls it. The next one with that name is there in its place.
+    pub tag: Option<String>,
 }
 impl Note {
     /// The program, and the website if there is one.
@@ -48,6 +51,8 @@ pub enum Event {
     Denied,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
+    /// Windows itself does not disturb now, or does again.
+    Quiet(bool),
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
@@ -56,6 +61,8 @@ pub enum Cmd {
     Clear,
     /// Something may have been written.
     Changed,
+    /// Do not disturb was switched, by hand or by a rule.
+    Mode,
     /// The end of it. Without this it goes on, even when nobody can ask for anything any more.
     Stop,
 }
@@ -97,6 +104,9 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
     const ALL: &CStr = c"SELECT n.Id, n.Payload, h.PrimaryId, n.ArrivalTime, CASE WHEN n.ExpiresOnReboot IN (1, 'TRUE') THEN n.BootId END, n.\"Group\" FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' AND (coalesce(n.ExpiryTime, 0) = 0 OR n.ExpiryTime > ?1)";
     // What the sender gave apart from the text, which then only says `{name}` in that place.
     const VALUES: &CStr = c"SELECT Key, Value FROM NotificationData WHERE NotificationId = ?1";
+    // By itself, for without that there are still the notifications.
+    const TAGS: &CStr = c"SELECT n.Id, n.Tag, n.\"Group\" FROM Notification n WHERE n.Type = 'toast' AND length(n.Tag) > 0";
+    let tags = db.rows(TAGS, 0).unwrap_or_default();
     let mut out = vec![];
     for row in db.rows(ALL, (now + EPOCH) * SECOND)? {
         let [id, xml, sender, at, boot, group] = <[String; 6]>::try_from(row).ok()?;
@@ -104,6 +114,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         if boot.parse::<i64>().is_ok_and(|b| b != 0 && b.saturating_add(300 * SECOND) < booted) {
             continue;
         }
+        let tag = tags.iter().find(|t| t[0] == id).map(|t| format!("{}/{}", t[2], t[1]));
         let id: u32 = id.parse().ok()?;
         // Without that table there is still the text.
         let values = if xml.contains('{') { db.rows(VALUES, id as i64).unwrap_or_default() } else { vec![] };
@@ -122,6 +133,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             source: source(&xml, &values),
             asks: asks(&xml),
             tray: None,
+            tag,
         });
     }
     Some(out)
@@ -153,7 +165,24 @@ fn ask(n: &UserNotification) -> Result<Note> {
         // There is no telling, so Windows had better show it.
         asks: true,
         tray: None,
+        tag: None,
     })
+}
+
+/// Hear of it when Windows is not to disturb, or is again. Not every Windows 11 can tell; then it always may.
+fn modes(tx: &Sender<Cmd>) -> Option<ToastNotificationManagerForUser> {
+    let m = ToastNotificationManager::GetDefault().ok()?;
+    let tx = tx.clone();
+    m.NotificationModeChanged(&TypedEventHandler::new(move |_, _| {
+        let _ = tx.send(Cmd::Mode);
+        Ok(())
+    }))
+    .ok()?;
+    let _ = m.NotificationMode().ok()?;
+    Some(m)
+}
+fn quiet(m: &ToastNotificationManagerForUser) -> bool {
+    m.NotificationMode().is_ok_and(|m| m != ToastNotificationMode::Unrestricted)
 }
 
 /// Tell a program which of its notifications was clicked, so that it can go to the right place, as the banners of Windows
@@ -207,7 +236,18 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let _ = tx.send(Cmd::Look);
     watch(tx.clone());
+    let own = tx.clone();
     crate::util::thread("notifications", move || {
+        let (modes, mut hushed) = (modes(&own), false);
+        // Whoever tells it to stop is somebody else.
+        drop(own);
+        let mut mode = |post: &Post<Event>| {
+            let now = modes.as_ref().is_some_and(quiet);
+            if now != std::mem::replace(&mut hushed, now) {
+                post(Event::Quiet(now));
+            }
+        };
+        mode(&post);
         let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
         let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
         let mut denied = !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join()));
@@ -237,6 +277,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                         gone.insert(n.id);
                     }
                     looks.again();
+                }
+                Ok(Cmd::Mode) => {
+                    mode(&post);
+                    continue;
                 }
                 Ok(Cmd::Look) => looks.again(),
                 Ok(Cmd::Changed) | Err(RecvTimeoutError::Timeout) => {}
@@ -362,10 +406,16 @@ mod tests {
         ] {
             db.rows(sql, 0).unwrap();
         }
-        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, tag: None };
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });
+        assert!(all.iter().all(|n| n.tag.is_none()), "this Windows has no names for them, and they are there all the same");
+        for sql in [c"ALTER TABLE Notification ADD COLUMN Tag", c"UPDATE Notification SET Tag = 'a', \"Group\" = 'b' WHERE Id = 1", c"UPDATE Notification SET Tag = '' WHERE Id = 3"] {
+            db.rows(sql, 0).unwrap();
+        }
+        let tagged = notes(&db, 1000, 500 * SECOND, &[]).unwrap();
+        assert_eq!(tagged.iter().map(|n| n.tag.as_deref()).collect::<Vec<_>>(), [Some("b/a"), None, None, None]);
         for sql in [
             c"CREATE TEMP TABLE NotificationData (NotificationId, Key, Value)",
             c"INSERT INTO NotificationData VALUES (1, 'who', 'Jan'), (3, 'who', 'Ola')",
@@ -393,6 +443,15 @@ mod tests {
         // Once they all leave, nothing is remembered and an id may be reused.
         still_gone(&mut gone, &[]);
         assert!(gone.is_empty());
+    }
+
+    /// Only asks whether Windows can say it; reads no notification and changes nothing.
+    #[test]
+    #[ignore = "depends on the Windows it runs on"]
+    fn windows_says_whether_it_disturbs() {
+        let (tx, _rx) = channel();
+        let m = modes(&tx).expect("this Windows cannot tell");
+        println!("{:?}", m.NotificationMode());
     }
 
     #[test]
