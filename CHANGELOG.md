@@ -15,6 +15,8 @@ those who use Smooth: what they will notice, in plain words.
 - Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
 - A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until
   now it only brought their window to the front.
+- The buttons below the preview of Spotify, and of other programs that hand over their pictures the same way, show their icons. There were only
+  letters.
 
 ## 0.7.0
 
