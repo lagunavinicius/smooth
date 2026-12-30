@@ -10,6 +10,11 @@ those who use Smooth: what they will notice, in plain words.
 - With Spotify Premium you can connect your own account: the player of the music island gets a heart to like the song that plays, and a button that
   shows what is up next. It is off until you set it up under Settings → Islands → Music, where it says how.
 
+### Better
+
+- The previews of windows have a slimmer frame: less room around the pictures, which are a little larger, and corners that follow each
+  other.
+
 ### Fixed
 
 - Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.

@@ -322,9 +322,10 @@ pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
     let round = match what {
         What::Island(_) | What::Brief(_) | What::Line(_) => (w.min(h) / 2.0).min(24.0),
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
-        What::Carried(_) => 15.0,
+        What::Carried(_) => widgets::PREVIEW_ROUND,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note | What::Arrival => 24.0,
+        What::Widget(_) | What::Weather | What::Calendar | What::Note | What::Arrival => 24.0,
+        What::Windows(_) => widgets::PREVIEWS_ROUND,
         What::Music => music::ROUND,
         What::Stage => 0.0,
         _ => 28.0,

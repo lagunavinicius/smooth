@@ -17,17 +17,28 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
-/// The buttons of a program below the picture of its window, with the room above them.
-const STRIP: f32 = 36.0;
+/// The buttons of a program below the picture of its window, and with the room around them.
 const THUMB: f32 = 28.0;
+const STRIP: f32 = OVER_THUMB + THUMB + RIM;
+/// The picture ends a bit further above them than they are from the edge of the card.
+const OVER_THUMB: f32 = 2.0;
 const BATTERY_ROW: f32 = 46.0;
-/// One window among those of an app.
-pub const PREVIEW: (f32, f32) = (230.0, 170.0);
+/// One window among those of an app. One that fills the screen fills its picture, too.
+pub const PREVIEW: (f32, f32) = (228.0, 154.0);
+/// The line with its name, and how far the picture below that is from the other edges.
+const NAME: f32 = 30.0;
+const RIM: f32 = 4.0;
+/// How far these cards are from the edge of the panel, and from each other.
+const SIDE: f32 = 6.0;
+const APART: f32 = 4.0;
+/// Each corner is rounder than the one within it by as much as they are apart, so the room between them is as wide there as anywhere.
+pub const PREVIEW_ROUND: f32 = super::PICTURE_ROUND + RIM;
+pub const PREVIEWS_ROUND: f32 = PREVIEW_ROUND + SIDE;
 
 /// How many windows of an app stand next to each other: not so many that they cover the icon at an upright bar.
 fn abreast(st: &State, ctx: Ctx) -> usize {
     if st.cfg.bar.edge_of(Island::Apps).upright() {
-        (((ctx.w - crate::layout::strip(st) - 36.0) / 236.0) as usize).clamp(1, 4)
+        (((ctx.w - crate::layout::strip(st) - 2.0 * (crate::layout::MARGIN + SIDE) + APART) / (PREVIEW.0 + APART)) as usize).clamp(1, 4)
     } else {
         4
     }
@@ -709,19 +720,21 @@ impl Cards {
         let row = |strips: &[f32], n: usize| strips.iter().skip(n * most).take(most).copied().fold(0.0, f32::max);
         let rows = list.len().div_ceil(most).max(1);
         let sum = |strips: &[f32]| (0..rows).map(|n| row(strips, n)).sum::<f32>();
-        let step = |strips: &[f32]| ((max - 20.0 - keys - sum(strips)) / rows as f32).min(176.0);
+        let step = |strips: &[f32]| ((max - 2.0 * SIDE + APART - keys - sum(strips)) / rows as f32).min(PREVIEW.1 + APART);
         // Where there are too many windows for the screen, what they look like is worth more.
         if step(&strips) < 96.0 {
             strips.fill(0.0);
         }
-        let (step, mut y) = (step(&strips), 13.0);
+        let (step, mut y) = (step(&strips), SIDE);
+        let wide = PREVIEW.0 + APART;
         let mut all = vec![];
         for n in 0..rows {
             // The pictures of a row are equally high, whoever has buttons below.
-            all.extend(strips.iter().skip(n * most).take(most).enumerate().map(|(i, s)| (rect(13.0 + i as f32 * 236.0, y, PREVIEW.0, step - 6.0 + s), *s)));
+            all.extend(strips.iter().skip(n * most).take(most).enumerate().map(|(i, s)| (rect(SIDE + i as f32 * wide, y, PREVIEW.0, step - APART + s), *s)));
             y += step + row(&strips, n);
         }
-        Cards { all, size: (list.len().clamp(1, most) as f32 * 236.0 + 20.0, rows as f32 * step + sum(&strips) + 20.0 + keys) }
+        let around = 2.0 * SIDE - APART;
+        Cards { all, size: (list.len().clamp(1, most) as f32 * wide + around, rows as f32 * step + sum(&strips) + around + keys) }
     }
 }
 
@@ -745,7 +758,8 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let cards = Cards::of(st, ui.ctx, id, area.h).all;
     let player = preview_player(st, id);
     if let Some(p) = player {
-        let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
+        // In the middle between the pictures and the edge.
+        let keys = area.cut_bottom(TRANSPORT).offset(0.0, -SIDE / 2.0);
         let cmd = |b| Cmd::Preview(p.key, b);
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
@@ -753,14 +767,13 @@ fn app_windows(ui: &mut Ui, id: &str) {
     for (w, (mut r, strip)) in list.iter().zip(cards) {
         let on = w.hwnd == st.active;
         if on {
-            ui.chosen(r, 15.0, 0.18);
+            ui.chosen(r, PREVIEW_ROUND, 0.18);
         }
-        ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
+        ui.spot(r, &w.title, PREVIEW_ROUND, Act::Window(w.hwnd)).role = Role::Radio(on);
         let low = r.cut_bottom(strip);
         preview(ui, w, r, true, player);
         if strip > 0.0 {
-            // The picture ends 8 above, as far as these are from the edge of the card.
-            thumb_buttons(ui, w, rect(low.x + 8.0, low.y, low.w - 16.0, THUMB));
+            thumb_buttons(ui, w, rect(low.x + RIM, low.y + OVER_THUMB, low.w - 2.0 * RIM, THUMB));
         }
     }
 }
@@ -804,13 +817,13 @@ pub(super) fn thumb_spot<'s>(ui: &'s mut Ui, r: Rect, q: f32, name: &str, window
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
 fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>) {
-    let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
+    let mut h = rect(r.x + 9.0, r.y + 1.0, r.w - 9.0 - RIM, NAME - 2.0);
     let x = h.cut_right(26.0);
     if closes {
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
-    let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+    let shot = rect(r.x + RIM, r.y + NAME, r.w - 2.0 * RIM, r.h - NAME - RIM);
     if shot.h <= 0.0 {
         return;
     }
@@ -975,13 +988,13 @@ mod tests {
             for (edge, off) in [(Edge::Left, 12.0), (Edge::Right, w - 12.0 - 38.0)] {
                 st.cfg.bar.edge = edge;
                 let s = size(&st, ctx, &what);
-                assert_eq!(s.0, cols as f32 * 236.0 + 20.0, "on {w}");
+                assert_eq!(s.0, cols as f32 * 232.0 + 8.0, "on {w}");
                 let (icon, r) = (rect(off, 900.0, 38.0, 38.0), crate::layout::above(&st, ctx, None, rect(off, 900.0, 38.0, 38.0), s, 10.0));
                 assert!(r.x >= icon.right() || r.right() <= icon.x, "{edge:?} on {w}: {r:?}");
             }
         }
         st.cfg.bar.edge = Edge::Bottom;
-        assert_eq!(size(&st, Ctx { apps: 10, monitor: 1, w: 720.0, h: 1280.0 }, &what).0, 4.0 * 236.0 + 20.0);
+        assert_eq!(size(&st, Ctx { apps: 10, monitor: 1, w: 720.0, h: 1280.0 }, &what).0, 4.0 * 232.0 + 8.0);
     }
 
     fn example() -> State {
@@ -1099,9 +1112,9 @@ mod tests {
     fn only_a_window_with_buttons_gets_a_higher_preview() {
         let easel = Easel::new();
         let (s, out) = windows_drawn(&easel, &with_buttons(6, &[(2, 3), (3, 0)]), windows_ctx(1080.0));
-        assert_eq!([1, 2, 3, 4, 5, 6].map(|w| card(&out, w).h), [170.0, 206.0, 170.0, 170.0, 170.0, 170.0]);
-        assert_eq!([1, 2, 3, 4, 5, 6].map(|w| card(&out, w).y), [13.0, 13.0, 13.0, 13.0, 225.0, 225.0], "those of a row begin at the same height");
-        assert_eq!(s, (4.0 * 236.0 + 20.0, 2.0 * 176.0 + 36.0 + 20.0));
+        assert_eq!([1, 2, 3, 4, 5, 6].map(|w| card(&out, w).h), [154.0, 188.0, 154.0, 154.0, 154.0, 154.0]);
+        assert_eq!([1, 2, 3, 4, 5, 6].map(|w| card(&out, w).y), [6.0, 6.0, 6.0, 6.0, 198.0, 198.0], "those of a row begin at the same height");
+        assert_eq!(s, (4.0 * 232.0 + 8.0, 2.0 * 158.0 + 34.0 + 8.0));
         let shots: Vec<_> = out.thumbs.iter().map(|t| t.1).collect();
         assert!(shots[..4].iter().all(|r| (r.y, r.h) == (shots[0].y, shots[0].h)), "and their pictures end at the same one");
         assert_eq!([1, 2, 3].map(|w| thumbs_of(&out, w).len()), [0, 3, 0]);
@@ -1122,18 +1135,68 @@ mod tests {
             let cards: Vec<_> = (1..=n).map(|w| card(&out, w)).collect();
             assert!(s.1 <= h - 90.0, "{n} on {h}");
             let low = cards.iter().map(|r| r.bottom()).fold(0.0, f32::max);
-            assert!((low - (s.1 - 13.0)).abs() < 0.1 || n % 4 == 2 && low < s.1, "{n} on {h}: {low} of {}", s.1);
+            assert!((low - (s.1 - 6.0)).abs() < 0.1 || n % 4 == 2 && low < s.1, "{n} on {h}: {low} of {}", s.1);
             let clear = |a: &Rect, b: &Rect| a.right() <= b.x + 0.1 || b.right() <= a.x + 0.1 || a.bottom() <= b.y + 0.1 || b.bottom() <= a.y + 0.1;
             assert!(cards.iter().enumerate().all(|(i, a)| cards[..i].iter().all(|b| clear(a, b))), "{n} on {h}");
             for w in 1..=n {
                 for b in thumbs_of(&out, w) {
                     let c = card(&out, w);
-                    assert!(b.r.x >= c.x + 8.0 && b.r.right() <= c.right() - 8.0 && b.r.bottom() <= c.bottom() - 7.9);
+                    assert!(b.r.x >= c.x + 4.0 && b.r.right() <= c.right() - 4.0 && b.r.bottom() <= c.bottom() - 3.9);
                     assert!(out.thumbs.iter().all(|t| clear(&t.1, &b.r)), "nothing can be seen on a picture");
                 }
             }
             let some = out.spots.iter().any(|s| matches!(s.act, Act::Thumb(..)));
             assert_eq!(some, ![(16, 540), (24, 540), (24, 768)].contains(&(n, h as i32)), "{n} on {h}");
+        }
+    }
+    #[test]
+    fn the_corners_of_a_preview_lie_within_each_other() {
+        let easel = Easel::new();
+        let st = with_buttons(1, &[]);
+        let (s, out) = windows_drawn(&easel, &st, windows_ctx(1080.0));
+        let (panel, card, shot) = (rect(0.0, 0.0, s.0, s.1), card(&out, 1), out.thumbs[0].1);
+        let glow = out.spots.iter().find(|s| matches!(s.act, Act::Window(1))).unwrap().glow.unwrap();
+        let round = |what| crate::views::radius(&st, &what, s);
+        for (outer, inner, more) in [(panel, card, round(What::Windows("Player".into())) - glow), (card, shot, glow - crate::views::PICTURE_ROUND)] {
+            assert_eq!([inner.x - outer.x, outer.right() - inner.right(), outer.bottom() - inner.bottom()], [more; 3]);
+        }
+        assert_eq!((card.w, card.h, glow), (PREVIEW.0, PREVIEW.1, round(What::Carried(1))), "and it is the same one in the hand");
+        // Next to nothing of a frame is left around a window that fills its screen, with a bar on that or without.
+        for (w, h) in [(1920.0, 1080.0), (1920.0, 1032.0), (2560.0, 1392.0)] {
+            let k = (shot.w / w).min(shot.h / h);
+            assert!(shot.w - w * k < 8.0 && shot.h - h * k < 4.0, "{w}x{h} in {shot:?}");
+        }
+    }
+    #[test]
+    fn nothing_of_a_preview_is_cut_off_however_low_the_screen() {
+        use smooth_core::config::Edge;
+        let easel = Easel::new();
+        for (n, h, keys, edge) in [1, 3, 5, 9, 16, 24]
+            .into_iter()
+            .flat_map(|n| [480.0, 600.0, 768.0, 1080.0].map(|h| (n, h)))
+            .flat_map(|(n, h)| [(n, h, false, Edge::Bottom), (n, h, true, Edge::Bottom), (n, h, false, Edge::Left), (n, h, true, Edge::Right)])
+        {
+            let mut st = with_buttons(n, &if keys { vec![] } else { vec![(1, 1), (2, 3), (n, 7)] });
+            st.cfg.bar.edge = edge;
+            if keys {
+                st.players = example().players;
+            }
+            let (s, out) = windows_drawn(&easel, &st, windows_ctx(h));
+            let on = format!("{n} on {h}, {edge:?}, keys: {keys}");
+            assert!(s.1 <= h - 90.0, "{on}");
+            assert_eq!(out.thumbs.len(), n as usize, "{on}");
+            let within = |a: Rect, b: Rect, by: f32| a.x >= b.x + by - 0.1 && a.y >= b.y + by - 0.1 && a.right() <= b.right() - by + 0.1 && a.bottom() <= b.bottom() - by + 0.1;
+            for (w, shot) in &out.thumbs {
+                let card = card(&out, *w);
+                assert!(within(card, rect(0.0, 0.0, s.0, s.1), SIDE) && within(*shot, card, RIM) && shot.h > 0.0, "{on}");
+                let close = out.spots.iter().find(|s| matches!(s.act, Act::CloseWindow(h) if h == *w)).unwrap().r;
+                assert!(within(close, card, 0.0) && close.bottom() <= shot.y && close.w.min(close.h) >= 24.0, "{on}");
+                assert!(thumbs_of(&out, *w).iter().all(|b| b.r.w.min(b.r.h) >= 24.0), "{on}");
+            }
+            let low = out.thumbs.iter().map(|t| card(&out, t.0).bottom()).fold(0.0, f32::max);
+            let media: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::Media(_))).map(|s| s.r).collect();
+            assert_eq!(media.is_empty(), !keys, "{on}");
+            assert!(media.iter().all(|r| (r.y - low - (s.1 - r.bottom())).abs() < 0.1 && r.y - low >= SIDE), "in the middle of what is below the previews: {on}");
         }
     }
     #[test]
