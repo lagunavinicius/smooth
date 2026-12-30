@@ -643,6 +643,7 @@ mod tests {
         st.cfg.bar.right.retain(|i| *i != Island::Notifications);
         st.track = Some(crate::state::tests::song(true));
         st.notices_open = true;
+        crate::views::call::tests::call(&mut st, 5, "Chat", &["Mute"], true);
         let v: Vec<Item> = items(&st, HERE, &Menu::Islands).into_iter().flatten().collect();
         let names: Vec<_> = v.iter().map(|i| i.label.as_str()).collect();
         assert!(names.len() == Island::ALL.len() + 1 && Island::ALL.iter().all(|i| names.contains(&super::super::settings::island_name(*i))), "{names:?}");

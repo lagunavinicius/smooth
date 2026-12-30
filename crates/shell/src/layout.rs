@@ -193,7 +193,8 @@ pub fn standing(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
-        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop), from_pill(i));
+        // A call goes last: it is only there while somebody needs its buttons.
+        let rank = |i: Island| (i != Island::Call, !matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop), from_pill(i));
         // Keep the island showing an open panel even if its button would no longer fit.
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
@@ -1623,9 +1624,9 @@ mod tests {
             assert!(row.places.is_empty() && row.rest.is_empty() && row.runs.is_empty());
             assert_eq!(st.cfg.bar.strip(strip(&st)), 0.0, "windows get the edge back");
             assert!(ctx.apps >= 12 && !more_apps(&st, &sh, ctx) && no_room(&st, &sh, ctx).is_empty());
-            // All of them are there but the tray and the notifications, which have nothing to show, and the way to Start is known.
+            // All of them are there but the tray, the notifications and the call, which have nothing to show, and the way to Start is known.
             let there = all_apart(&st, &sh, ctx, None, &Stands::default()).0;
-            assert_eq!(there.len(), all.iter().filter(|i| !matches!(i, Island::Tray | Island::Notifications)).count());
+            assert_eq!(there.len(), all.iter().filter(|i| !matches!(i, Island::Tray | Island::Notifications | Island::Call)).count());
             let apps = there.iter().find(|p| p.0 == Island::Apps).unwrap().1;
             let at = start(&st, &sh, ctx).unwrap();
             assert!(apps.contains(at.0, at.1));

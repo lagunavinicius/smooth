@@ -89,6 +89,7 @@ pub fn glyph(i: Island) -> char {
         Island::ShowDesktop => g::SCREEN,
         Island::Music => g::MUSIC,
         Island::Notifications => g::BELL,
+        Island::Call => g::CALL,
     }
 }
 
@@ -100,6 +101,8 @@ pub fn rests(bar: &Bar, i: Island) -> Vec<(Option<Rest>, &'static str)> {
         Island::Music => hangs.then(|| tr("A line over windows")),
         // Unless told otherwise they are a detail, which is a choice of its own.
         Island::Notifications if bar.can_shrink(i) => None,
+        // Nor would a call that leaves with the bar be of any use.
+        Island::Call => None,
         _ => Some(tr("As the bar does")),
     };
     let mut v: Vec<_> = unset.map(|u| (None, u)).into_iter().chain([(Some(Rest::Full), tr("Always visible"))]).collect();
@@ -302,6 +305,10 @@ pub fn there(bar: &Bar, i: Island) -> Option<Row> {
             let sub = tr("New ones come out here instead of in the pill");
             Some(Row::There { title: tr("Show this island"), sub, on, off: tr("Take off the bar"), act })
         }
+        Island::Call => {
+            let sub = tr("Only there during a call, with the buttons of its program");
+            Some(Row::There { title: tr("Show this island"), sub, on, off: tr("Take off the bar"), act })
+        }
         Island::Music => Some(Row::There { title: tr("Show this island"), sub: tr("On an island of its own instead of in the pill"), on, off: tr("Show in the pill"), act }),
         _ => Some(Row::There { title: tr("Show this island"), sub: "", on, off: tr("Take off the bar"), act }),
     }
@@ -340,7 +347,10 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             });
             (label.to_string(), rest(bar, i) == how, act)
         });
-        v.push(Row::Pick { part: Part::Rest, sub: String::new(), items: items.collect() });
+        let items: Vec<_> = items.collect();
+        if items.len() > 1 {
+            v.push(Row::Pick { part: Part::Rest, sub: String::new(), items });
+        }
         v.push(Row::Note(if free && bar.hangs(i).is_none() {
             tr("Away from the edges there are no details. Point at a summary and the island comes out.")
         } else if bar.can_shrink(i) {
@@ -461,6 +471,11 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
             v.push(Row::Lead { page: Page::Alerts, sub: tr("Do not disturb") });
             if bar.has(i) {
                 v.push(Row::Note(tr("Without any the island is not there. While it is on the bar, Windows shows no banners, except for calls, alarms and reminders.")));
+            }
+        }
+        Island::Call => {
+            if bar.has(i) {
+                v.push(Row::Note(tr("A program that is already open when Smooth starts may have to be restarted once before its calls are seen.")));
             }
         }
         Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network | Island::Batteries | Island::ScreenTime | Island::Wallpaper | Island::Desktops | Island::ShowDesktop => {}
@@ -751,8 +766,8 @@ pub mod tests {
         let mut st = cases().remove(0);
         for &i in Island::ALL {
             let count = rests(&st.cfg.bar, i).len();
-            // A detail is what the notifications are by themselves.
-            assert_eq!(count, if has_summary(i) && i != Island::Notifications { 4 } else { 3 }, "{i:?}");
+            // A detail is what the notifications are by themselves, and a call is whole.
+            assert_eq!(count, if has_summary(i) && !matches!(i, Island::Notifications | Island::Call) { 4 } else { 3 }, "{i:?}");
             let items = |st: &State| rows(st, i).into_iter().find_map(|r| if let Row::Pick { part: Part::Rest, items, .. } = r { Some(items) } else { None }).unwrap();
             for n in (0..count).rev().chain((i == Island::Notifications).then_some(count - 1)) {
                 let Act::Set(f) = &items(&st)[n].2 else { panic!("{i:?}") };

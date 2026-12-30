@@ -160,6 +160,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai | Island::Batteries if !s.detail.is_empty() => Some(s.detail.clone()),
+            Island::Call if upright && !s.detail.is_empty() => Some(s.detail.clone()),
             Island::Batteries | Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
@@ -267,6 +268,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Notifications => super::notices::detail(st),
+        Island::Call => super::call::detail(st),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => format!("{}, {}", degrees(st, w.temp), super::widgets::sky_name(w.sky)),
             _ => resting(st),
@@ -312,6 +314,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::Notifications => w("Notifications"),
+        Island::Call => w("Call"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -705,6 +708,12 @@ fn content(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(if f.down { 10.0 } else { 12.0 });
             super::notices::at_rest(f, st, false);
             return f.gap(if f.down { 10.0 } else { 14.0 });
+        }
+        Island::Call => {
+            // A button is as far from the round end as from the edges.
+            f.gap(if f.down { 10.0 } else { 12.0 });
+            super::call::at_rest(f, st, false);
+            return f.gap(if st.calls.newest().is_some_and(|c| c.seats == 0) { 12.0 } else { 6.0 });
         }
         Island::Status => {
             f.gap(6.0);

@@ -11,6 +11,7 @@ use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::stats::{By, Gpu};
+use smooth_platform::thumbs::Button as Thumb;
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
@@ -777,20 +778,29 @@ fn thumb_buttons(ui: &mut Ui, w: &Win, r: Rect) {
         if !b.bare && !b.still {
             ui.plate(r, q, c.track);
         }
-        let seen = if b.enabled { 1.0 } else { 0.35 };
-        match st.button_pictures.get(&(w.hwnd, b.id)) {
-            Some(p) => ui.p.image_fit(p, r.center(16.0, 16.0), seen),
-            None => {
-                let sign = b.tip.chars().next().map_or_else(|| (i + 1).to_string(), |c| c.to_uppercase().collect());
-                ui.center(&sign, r, 13.0, 600, c.text.alpha(c.text.a * seen));
-            }
-        }
+        thumb_sign(ui, w.hwnd, i, b, r, 16.0);
         let name = if b.tip.is_empty() { format!("{} {}", st.app_name(st.owner.get(&w.hwnd).map_or("", |o| o)), i + 1) } else { b.tip.clone() };
-        let s = ui.spot(r, &name, q, Act::Thumb(w.hwnd, b.id));
-        s.idle = !b.works();
-        s.tip = Some(b.tip.clone()).filter(|t| !t.is_empty());
-        s.glow = s.glow.filter(|_| b.works() && !b.bare);
+        thumb_spot(ui, r, q, &name, w.hwnd, b);
     }
+}
+/// The picture of such a button, the one of number `n`, or what stands for it.
+pub(super) fn thumb_sign(ui: &Ui, window: isize, n: usize, b: &Thumb, r: Rect, side: f32) {
+    let seen = if b.enabled { 1.0 } else { 0.35 };
+    match ui.st.button_pictures.get(&(window, b.id)) {
+        Some(p) => ui.p.image_fit(p, r.center(side, side), seen),
+        None => {
+            let sign = b.tip.chars().next().map_or_else(|| (n + 1).to_string(), |c| c.to_uppercase().collect());
+            ui.center(&sign, r, 13.0, 600, ui.c.text.alpha(ui.c.text.a * seen));
+        }
+    }
+}
+/// The place where it is pressed.
+pub(super) fn thumb_spot<'s>(ui: &'s mut Ui, r: Rect, q: f32, name: &str, window: isize, b: &Thumb) -> &'s mut Spot {
+    let s = ui.spot(r, name, q, Act::Thumb(window, b.id));
+    s.idle = !b.works();
+    s.tip = Some(b.tip.clone()).filter(|t| !t.is_empty());
+    s.glow = s.glow.filter(|_| b.works() && !b.bare);
+    s
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
 fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>) {

@@ -1962,7 +1962,7 @@ impl App {
         } else if let Some((w, slot, p)) = self.focus {
             let s = self.index(w).and_then(|n| self.screens[n].surface(slot));
             let there = s.and_then(|s| match (&s.what, p) {
-                (What::Windows(_), Place::Chrome(i)) => moved_on(&s.page.out.spots, &self.focus_act, i).map(Place::Chrome),
+                (What::Windows(_) | What::Island(Island::Call) | What::Widget(Island::Call), Place::Chrome(i)) => moved_on(&s.page.out.spots, &self.focus_act, i).map(Place::Chrome),
                 // Islands come and go and change places. They and the buttons there go by their names.
                 (What::Stage | What::Edit, _) => s.page.stops().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| s.label == self.focus_name)),
                 _ => Some(p),
@@ -2666,8 +2666,8 @@ fn thumb_of(act: &Act) -> Option<u32> {
 fn is_still(s: &Spot, label: &str, window: Option<isize>, thumb: Option<u32>) -> bool {
     (window_of(&s.act), thumb_of(&s.act)) == (window, thumb) && (thumb.is_some() || s.label == label)
 }
-/// Where in the previews the keyboard goes on that was on `was`, at number `at`. Buttons of programs come and go, and whatever is
-/// behind them gets another number. `None` rather than a button nobody has chosen.
+/// Where in the previews, or in a call, the keyboard goes on that was on `was`, at number `at`. Buttons of programs come and go,
+/// and whatever is behind them gets another number. `None` rather than a button nobody has chosen.
 fn moved_on(spots: &[Spot], was: &Act, at: usize) -> Option<usize> {
     let same = |a: &Act| match (a, was) {
         (Act::Window(a), Act::Window(b)) | (Act::CloseWindow(a), Act::CloseWindow(b)) => a == b,

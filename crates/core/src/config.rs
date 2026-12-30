@@ -231,6 +231,8 @@ pub enum Island {
     ShowDesktop,
     /// What other programs have to say. It is only there while there is something.
     Notifications,
+    /// A call that goes on in another program, with the buttons of that. It is only there during one.
+    Call,
     /// What is playing, at the top of the screen. It has no place in the row of the bar.
     Music,
 }
@@ -254,6 +256,7 @@ impl Island {
         Island::Desktops,
         Island::ShowDesktop,
         Island::Notifications,
+        Island::Call,
         Island::Music,
     ];
     /// Those that measure the computer.
@@ -696,7 +699,7 @@ impl Bar {
         }
         let Some(z) = to else { return };
         let row = self.row_mut(z);
-        row.insert(if z == Zone::Right { in_corner(row, i) } else { row.len() }, i);
+        row.insert(joins(row, i, z == Zone::Right), i);
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
@@ -740,16 +743,17 @@ impl Bar {
         self.places.retain(|i, _| *i == Island::Music);
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | Notifications | ShowDesktop));
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | Notifications | Call | ShowDesktop));
+        let call = || [Call].into_iter().filter(is);
         let corner = [Notifications].into_iter().filter(is);
         let status = [Tray, Status].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
-                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
+                let row = widgets().filter(|i| *i != Ai).chain(status).chain(call()).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
                 (vec![], row.collect(), corner.chain([ShowDesktop].into_iter().filter(is)).collect())
             }
-            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain(corner).chain([ShowDesktop]).collect()),
+            Layout::Windows => (vec![Apps], call().chain([Pill]).collect(), widgets().chain(status).chain(corner).chain([ShowDesktop]).collect()),
         };
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
@@ -828,6 +832,7 @@ impl Bar {
             _ if self.zone(i).is_some() => {}
             Island::Tray => self.place_tray(),
             Island::ShowDesktop | Island::Notifications => self.put(i, Some(Zone::Right)),
+            Island::Call => self.put(i, self.zone(Island::Pill).or(Some(Zone::Middle))),
             _ => self.put(i, Some(Zone::Middle)),
         }
     }
@@ -901,7 +906,9 @@ impl Bar {
     pub fn rest_of(&self, i: Island) -> Option<Rest> {
         let chosen = Rest::of(&self.rest, i)?;
         match self.hangs(i) {
-            Some(_) => Some(chosen).filter(|r| *r == Rest::Full || self.can_shrink(i)),
+            Some(_) if self.can_shrink(i) || chosen == Rest::Full => Some(chosen),
+            // A call that left with the bar would be of no use.
+            Some(_) => (i == Island::Call).then_some(Rest::Full),
             None if chosen == Rest::Detail => Some(if has_summary(i) { Rest::Summary } else { Rest::Full }),
             None => Some(chosen),
         }
@@ -942,7 +949,7 @@ impl Bar {
     }
     /// Is nothing of the row as high as a whole island while nobody needs it? The summaries lie closer to the edge then.
     pub fn low(&self) -> bool {
-        self.in_rows().all(|i| self.hides(i))
+        self.in_rows().all(|i| self.hides(i) || i == Island::Call)
     }
     /// Does any island that is there?
     pub fn any_hides(&self) -> bool {
@@ -965,9 +972,10 @@ impl Bar {
     pub fn lower(&self) -> f32 {
         (self.distance * crate::stand::LOW / 8.0).round()
     }
-    /// How much of the edge is kept free of windows, out of the `full` strip of a whole bar.
+    /// How much of the edge is kept free of windows, out of the `full` strip of a whole bar. A call comes and goes, and no window
+    /// is to move for it.
     pub fn strip(&self, full: f32) -> f32 {
-        crate::stand::strip(self.in_rows().map(|i| self.rest_of(i)), full, self.lower())
+        crate::stand::strip(self.in_rows().filter(|i| *i != Island::Call).map(|i| self.rest_of(i)), full, self.lower())
     }
     fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
@@ -1000,9 +1008,13 @@ impl Bar {
     }
 }
 
-/// Where an island that comes joins the row on the right: on the side of the middle, or as far in the corner as it belongs.
-pub(crate) fn in_corner(row: &[Island], i: Island) -> usize {
+/// Where an island that comes joins a row: a call beside the pill if that is there, the others at the end. In the one on the `right`
+/// that is on the side of the middle, or as far in the corner as it belongs.
+pub(crate) fn joins(row: &[Island], i: Island, right: bool) -> usize {
+    let pill = row.iter().position(|x| *x == Island::Pill).filter(|_| i == Island::Call);
     match i {
+        _ if pill.is_some() => pill.unwrap_or(0),
+        _ if !right => row.len(),
         Island::ShowDesktop => row.len(),
         Island::Notifications => row.len() - usize::from(row.last() == Some(&Island::ShowDesktop)),
         _ => 0,
@@ -1373,7 +1385,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Call, Pill, Apps, Ai],
             left: vec![],
             right: vec![Notifications],
             locked: false,
@@ -1655,9 +1667,12 @@ impl Config {
             c.bar.put(Island::ShowDesktop, Some(Zone::Right));
         }
         // Whoever has settings already gets no island that they do not name.
-        let named = t.get("bar").and_then(|b| b.get("right")?.as_array()).is_some_and(|r| r.iter().any(|i| i.as_str() == Some("notifications")));
-        if !t.is_empty() && !named {
+        let named = |row: &str, name: &str| t.get("bar").and_then(|b| b.get(row)?.as_array()).is_some_and(|r| r.iter().any(|i| i.as_str() == Some(name)));
+        if !t.is_empty() && !named("right", "notifications") {
             c.bar.right.retain(|i| *i != Island::Notifications);
+        }
+        if !t.is_empty() && !named("order", "call") {
+            c.bar.order.retain(|i| *i != Island::Call);
         }
         c.repair();
         c
@@ -2365,22 +2380,23 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, Notifications, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Call, Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, Notifications, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[Notifications, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Call, Pill, Apps, Ai][..], &[Notifications, ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[Notifications][..]));
-        // Without that one it is not brought in by a layout.
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Call, Pill, Apps, Ai][..], &[Notifications][..]));
+        // Without those that come and go they are not brought in by a layout.
         b.show(Notifications, false);
+        b.show(Call, false);
         for to in [Layout::Windows, Layout::Middle] {
             b.arrange(to);
-            assert_eq!((b.layout(), b.has(Notifications)), (Some(to), false));
+            assert_eq!((b.layout(), b.has(Notifications), b.has(Call)), (Some(to), false, false));
         }
     }
     #[test]
@@ -2422,6 +2438,52 @@ mod tests {
         assert_eq!(b.rest_of(Notifications), Some(Rest::Full));
         let c = Config { bar: b, ..Default::default() }.reset(&["bar.rest.notifications"]);
         assert_eq!(c.bar.rest_of(Notifications), Some(Rest::Detail));
+    }
+    #[test]
+    fn a_call_is_beside_the_pill_for_who_is_new() {
+        use Island::*;
+        let new = Config::default();
+        assert_eq!((new.bar.order.iter().position(|i| *i == Call), new.bar.rest_of(Call)), (Some(4), Some(Rest::Full)));
+        assert_eq!(Config::parse(&new.text().unwrap()), new);
+        // Whoever has settings already finds them as they were.
+        for old in
+            ["[general]\nname = 'Ada'", "[bar]\nmagnify = false", "[bar]\nright = ['notifications']", "[bar]\norder = 3", "[bar]\norder = ['status', 'pill', 'apps']", "[bar.rest]\ncall = 'detail'"]
+        {
+            let c = Config::parse(old);
+            assert!(!c.bar.has(Call), "{old}");
+            assert_eq!(c.bar.order.contains(&Disk), !old.contains("'status'"), "{old}");
+            assert_eq!(Config::parse(&c.text().unwrap()), c);
+        }
+        for named in ["order = ['call', 'pill']", "left = ['call']", "right = ['cpu', 'call']"] {
+            let c = Config::parse(&format!("[bar]\n{named}"));
+            assert_eq!((c.bar.islands().filter(|i| *i == Call).count(), c.bar.order.contains(&Call)), (1, named.starts_with("order")), "{named}");
+        }
+        // Switched on by hand it comes there too, wherever the pill is.
+        for zone in Bar::ZONES {
+            let mut b = Bar::default();
+            b.show(Call, false);
+            assert!(!b.has(Call));
+            b.put(Pill, Some(zone));
+            b.show(Call, true);
+            let row = b.row(zone);
+            assert_eq!(row.iter().position(|i| *i == Call).map(|n| n + 1), row.iter().position(|i| *i == Pill), "{zone:?}");
+        }
+    }
+    #[test]
+    fn no_window_moves_for_a_call() {
+        let mut b = Bar::default();
+        b.rest = b.islands().filter(|i| *i != Island::Call).map(|i| (i, Rest::Detail)).collect();
+        assert!(b.strip(58.0) == 0.0 && b.low() && b.rest_of(Island::Call) == Some(Rest::Full));
+        b.rest.insert(Island::Cpu, Rest::Full);
+        assert!(b.strip(58.0) == 58.0 && !b.low());
+        // Nor does one hide with an upright bar, where it can be nothing small.
+        for how in Rest::ALL {
+            b.rest.insert(Island::Call, *how);
+            b.edge = Edge::Left;
+            assert_eq!(b.rest_of(Island::Call), Some(Rest::Full), "{how:?}");
+            b.edge = Edge::Bottom;
+            assert_eq!(b.rest_of(Island::Call), Some(*how));
+        }
     }
     #[test]
     fn whoever_shows_notifications_reads_them() {
@@ -2579,7 +2641,9 @@ mod tests {
         let c = Config::parse("[ai.accounts]\nclaude = \"hidden\"\ncodex = \"somewhere\"\n");
         assert_eq!(c.ai.accounts, BTreeMap::from([("claude".into(), Showing::Hidden)]));
         // Nothing in it makes sense, or it is only whole with all its parts.
-        assert_eq!(Config::parse("[bar]\norder = [\"x\", 1]\n").bar.order, Bar::default().order);
+        let mut first = Bar::default();
+        first.show(Island::Call, false);
+        assert_eq!(Config::parse("[bar]\norder = [\"x\", 1]\n").bar.order, first.order);
         assert_eq!(Config::parse("[weather.town]\nname = \"Rome\"\nregion = \"\"\nlat = \"x\"\nlon = 1.0\n").weather.town, None);
     }
     #[test]

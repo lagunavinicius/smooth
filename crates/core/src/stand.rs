@@ -30,9 +30,14 @@ pub enum Rest {
 }
 impl Rest {
     pub const ALL: &'static [Rest] = &[Rest::Full, Rest::Summary, Rest::Detail];
-    /// What is chosen for an island. The notifications are out of the way unless told otherwise: they come out by themselves.
+    /// What is chosen for an island. The notifications are out of the way unless told otherwise: they come out by themselves. A call
+    /// is there only while there is one, and all of it is.
     pub fn of(chosen: &BTreeMap<Island, Rest>, i: Island) -> Option<Rest> {
-        let first = (i == Island::Notifications).then_some(Rest::Detail);
+        let first = match i {
+            Island::Notifications => Some(Rest::Detail),
+            Island::Call => Some(Rest::Full),
+            _ => None,
+        };
         chosen.get(&i).map(|r| if *r == Rest::Summary && !has_summary(i) { Rest::Full } else { *r }).or(first)
     }
 }
@@ -227,7 +232,8 @@ mod tests {
             let button = [Island::Tray, Island::Wallpaper, Island::Desktops, Island::ShowDesktop].contains(&i);
             assert_eq!(of(Rest::Summary), Some(if button { Rest::Full } else { Rest::Summary }), "{i:?}");
             assert_eq!((of(Rest::Full), of(Rest::Detail)), (Some(Rest::Full), Some(Rest::Detail)));
-            assert_eq!(Rest::of(&BTreeMap::new(), i), (i == Island::Notifications).then_some(Rest::Detail));
+            let first = [(Island::Notifications, Rest::Detail), (Island::Call, Rest::Full)].into_iter().find(|f| f.0 == i).map(|f| f.1);
+            assert_eq!(Rest::of(&BTreeMap::new(), i), first);
         }
     }
 

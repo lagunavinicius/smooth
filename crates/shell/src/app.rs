@@ -25,7 +25,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::jumps::{has_recent, Group};
 use smooth_core::release::{Memory, News, Version};
-use smooth_core::stand::Stand;
+use smooth_core::stand::{Rest, Stand};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
@@ -74,6 +74,8 @@ pub enum Tick {
     Pill,
     /// The island of the notifications goes on to the next one, or back.
     Notices,
+    /// The buttons of a call have been gone for long enough.
+    Calls,
     /// Windows has had time to file what came with a tray icon.
     Balloon,
     /// The pause was more than the gap between two songs.
@@ -440,7 +442,7 @@ pub fn file(name: &str) -> PathBuf {
 fn tells(cfg: &Config, i: Island, quiet: bool) -> Option<Duration> {
     let secs = match i {
         Island::Apps => cfg.alerts.seconds as u64,
-        Island::Music => 3,
+        Island::Music | Island::Call => 3,
         _ => return None,
     };
     (cfg.bar.hides(i) && !quiet).then_some(Duration::from_secs(secs))
@@ -1051,6 +1053,7 @@ impl App {
             }
             // Each look at it takes it further.
             Tick::Notices => {}
+            Tick::Calls => self.mind_calls(),
             Tick::Balloon => self.balloon_over(),
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
@@ -1755,6 +1758,7 @@ impl App {
             Msg::InUse(v) => {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
+                self.mind_calls();
             }
             Msg::Xbox(on) => {
                 if self.xbox != on {
@@ -2349,6 +2353,7 @@ impl App {
             self.st.badges.clear();
             self.st.progress.clear();
             self.st.take_buttons(Default::default(), false);
+            self.mind_calls();
         }
         self.reserve();
     }
@@ -2515,6 +2520,7 @@ impl App {
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.mind_calls();
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
             if !self.st.wins.iter().any(|w| w.hwnd == h) {
@@ -2711,7 +2717,7 @@ impl App {
             let called = self.called.filter(|c| c.0 == id).map(|c| c.1);
             let open = self.shown.panel.as_ref().filter(|p| p.monitor == id).and_then(|p| belongs_to(&self.st, &p.what));
             let (mut now, mut rest) = (BTreeMap::new(), BTreeMap::new());
-            for i in bar.islands().filter(|i| *i != Island::Notifications || self.st.notices_there(id)).chain(self.st.music_on(id).then_some(Island::Music)) {
+            for i in bar.islands().chain([Island::Music]).filter(|i| self.st.there(*i, id)) {
                 let covered = self.beneath.contains(&(id, i));
                 let k = Known {
                     covered,
@@ -2738,6 +2744,30 @@ impl App {
             if pointed {
                 self.after(Tick::Look, 400);
             }
+        }
+    }
+    /// Something of what makes a call has changed: who has the microphone, the buttons of programs, or the windows.
+    fn mind_calls(&mut self) {
+        let was: Vec<String> = self.st.calls.all().iter().map(|c| c.program.clone()).collect();
+        if self.st.mind_calls(Instant::now()) {
+            self.dirty |= topic::CALLS;
+        }
+        if self.st.calls.newest().is_some_and(|c| !was.contains(&c.program)) {
+            self.tell_call();
+        }
+        self.cancel(Tick::Calls);
+        if let Some(t) = self.st.calls.next() {
+            self.at(Tick::Calls, t);
+        }
+        if self.st.calls.newest().is_none() && self.panel() == Some(&What::Widget(Island::Call)) {
+            self.close(!self.soft);
+        }
+    }
+    /// A call that is nothing but a mark comes out when it begins and when its buttons change. A summary shows both by itself.
+    fn tell_call(&mut self) {
+        let i = Island::Call;
+        if self.st.cfg.bar.rest_of(i) == Some(Rest::Detail) || self.screens.iter().any(|s| s.stand(i).small()) {
+            self.tell(i, 0);
         }
     }
     /// An island that hides comes out for a moment, if it may.
@@ -3557,11 +3587,20 @@ impl App {
             }
             tray::Event::Buttons(all) => {
                 let open = matches!(self.panel(), Some(What::Windows(_)));
+                let (was, first) = (self.st.call_buttons(usize::MAX), self.st.call_buttons(crate::views::call::FIRST));
                 self.st.take_buttons(all, open);
-                // Nothing else shows them, and a player may change its own with every song.
+                // Only a call shows them besides, and a player may change its own with every song.
                 if open {
                     self.dirty |= topic::APPS;
                 }
+                if self.st.call_buttons(usize::MAX) != was {
+                    self.dirty |= topic::CALLS;
+                    // As a mark it tells nobody that they are muted now.
+                    if self.st.call_buttons(crate::views::call::FIRST).first() != first.first() {
+                        self.tell_call();
+                    }
+                }
+                self.mind_calls();
             }
             tray::Event::Balloon { hwnd, title, body, icon } => {
                 // Its icon may be one from before we started, which nobody told us about.
@@ -4273,8 +4312,9 @@ mod tests {
         for how in [Rest::Summary, Rest::Detail] {
             c.bar.rest = Island::ALL.iter().map(|i| (*i, how)).collect();
             assert_eq!((tells(&c, Island::Apps, false), tells(&c, Island::Music, false)), (Some(Duration::from_secs(c.alerts.seconds as u64)), Some(Duration::from_secs(3))));
-            assert!(tells(&c, Island::Apps, true).is_none() && tells(&c, Island::Music, true).is_none());
-            assert!(Island::ALL.iter().filter(|i| !matches!(i, Island::Apps | Island::Music)).all(|i| tells(&c, *i, false).is_none()));
+            assert_eq!(tells(&c, Island::Call, false), Some(Duration::from_secs(3)));
+            assert!([Island::Apps, Island::Music, Island::Call].into_iter().all(|i| tells(&c, i, true).is_none()));
+            assert!(Island::ALL.iter().filter(|i| !matches!(i, Island::Apps | Island::Music | Island::Call)).all(|i| tells(&c, *i, false).is_none()));
         }
         c.bar.rest.insert(Island::Music, Rest::Full);
         assert_eq!(tells(&c, Island::Music, false), None);

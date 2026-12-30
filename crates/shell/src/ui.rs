@@ -81,6 +81,7 @@ pub mod g {
     pub const TOUCHPAD: char = '\u{EFA5}';
     pub const GAMEPAD: char = '\u{E7FC}';
     pub const PHONE: char = '\u{E8EA}';
+    pub const CALL: char = '\u{E717}';
     pub const PERSON: char = '\u{E77B}';
     pub const BRUSH: char = '\u{E771}';
     pub const APPS: char = '\u{E71D}';

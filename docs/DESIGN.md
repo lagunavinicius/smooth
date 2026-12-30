@@ -426,7 +426,7 @@ a *detail*, which is only a mark at the edge. One for which nothing is chosen co
   A shared mark floats only while none of its islands is covered.
 - The strip kept free of windows is as high as the row needs: nothing for details, 36 units for summaries at the usual distance (`stand::strip`).
 - An island comes out by itself only with news: the pill as always, the apps when a window newly asks for attention, the music for
-  three seconds with another song, the notifications with a message. Do not disturb, focus and full screen hold for all of them, and nothing takes the keyboard.
+  three seconds with another song, the notifications with a message, a call that is only a detail for three seconds when it begins and when one of its first two buttons changes. Do not disturb, focus and full screen hold for all of them, and nothing takes the keyboard.
 - What only a detail is left of measures nothing. The numbers are asked for when it comes out.
 - Win+T lists the islands by name while any of them hides. Otherwise the key stays with Windows.
 
@@ -515,6 +515,30 @@ from before it are not changed; there it is switched on like any other island.
 - While it is on, the banners of Windows are put away, as below. If Smooth may not read the notifications, they stay, and the island says so once and
   leads to the settings of Windows.
 
+## The island of a call
+
+While somebody is in a call, the program it goes on in can have an island (`Island::Call`, `views/call.rs`), with the buttons that program puts below its
+preview. It is an ordinary one, in a row or anywhere, and without a call it leaves no gap and runs nothing. New settings have it beside the pill. Settings from
+before it are not changed; there it is switched on like any other island.
+
+- `core/calls.rs` decides what a call is. It begins when a program has the microphone and one of its windows shows such buttons. A player has only
+  the buttons and a recorder only the microphone, so neither is one. It goes on as long as the buttons do, since some programs let go of the microphone while
+  one is muted, and ends 1.2 seconds after the last of them has gone, or at once with the window or the program.
+- A program without such buttons gets no island. The sign for the microphone in the status island is there for all of them, and stays beside a call too: it says
+  what Windows knows, and goes out when the program lets go. The pill says nothing about a call.
+- What a button means is only known to the program, so nothing is guessed from its picture or its tip. Both are shown as they are now, and one colour alone is
+  turned to what can be read on the glass, as in the previews. A click goes the same way as there (`Act::Thumb`, `Row::press`): to that button of
+  that window by its id, or to nobody, and never takes the keyboard from the window in front.
+- Whole, it is the app and the first two buttons; upright without the name. A summary is one button, with the signs of those two. It is whole unless told otherwise, whatever
+  the bar does: it is only there while it is needed. When there is not enough room, it goes last of those that can go.
+- A click beside the buttons opens the panel, with all calls and all of their buttons. Its first line brings the window to the front. The tiles have room
+  for two rows of a name from the start, so none moves when it gets another one.
+- Of two calls the one that began last is on the island. A program has one call, however many windows it has.
+- Nothing asks at intervals. Windows tells of the microphone (`platform/privacy.rs`) and programs of their buttons, and one tick is set only while the buttons
+  of a call are gone. Nothing of it is written down.
+- A program that was open before Smooth has told its buttons to Explorer only, and there is no asking for them. Its calls are seen once it has been started again.
+- While the islands are arranged it is there with an example.
+
 ## Rows
 
 The bar has three rows of islands: one in the middle of the screen, and one at each end (`bar.order`, `bar.left`, `bar.right`; an island is in
@@ -522,7 +546,7 @@ one of them at most). `core/layout.rs` places them.
 
 - The middle row is centred, whatever is at the ends. It steps aside only when one of them needs the room, and they never lie on each other.
 - When there is not enough room, the apps take fewer places first, down to four. Then islands go: those that are read before those that are clicked, and
-  of these the one furthest from the pill. The pill, the apps and the clock always stay.
+  of these the one furthest from the pill, and a call last of all. The pill, the apps and the clock always stay.
 - A panel that grows out of an island at an end opens towards the middle, and moves only those it touches.
 - A dragged island goes to the place that would be closest to where it is held (`drop_at`). That is worked out from the pointer alone, not from what the
   bar looks like in the meantime, or a wide island would jump to and fro.
@@ -888,6 +912,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
   `wallpapers-empty`, `wallpapers-closed`, `wallpapers-starting`, `wallpapers-elevated`, `wallpapers-windows`, `wallpapers-missing`.
   `bar-notices` is the bar with three notifications, `bar-notices-9` with nine, `bar-notices-crowded` one that is full; `open=notices-one` puts a card there. The cards are `notices-one`, `-who` (only who it is from),
   `-again` (several of one sender), `-more` (of several) and `-long`; the list is `notices`, also as `-list-who`, `-list-long`, `-empty` and `-denied`.
+  `bar-call` is the bar during a call in a program that does not exist, `call` its panel, both also as `-muted`, `-two` (two programs), `-many` (seven buttons)
+  and `-long` (a long name).
   `edit` is the screen on which the islands are arranged, also as `-drag`, `-over`, `-choices`, `-restore`,
   `-leave`, `-none` and `-many`. `screen=1366x768` is a lower screen.
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.

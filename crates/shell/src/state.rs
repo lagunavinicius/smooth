@@ -4,6 +4,7 @@ use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::arrange::Mode;
+use smooth_core::calls::{self, Call, Calls};
 use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Bar, Border, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
@@ -855,6 +856,8 @@ pub struct State {
     pub button_pictures: HashMap<(isize, u32), Rc<Bitmap>>,
     /// Windows that have had buttons while their preview is open. It keeps the room for them, or it would leave the pointer.
     pub roomy: HashSet<isize>,
+    /// The programs that are in a call, and the windows with the buttons for it.
+    pub calls: Calls,
     /// The numbers of apps from the Store.
     pub numbers: os::badges::Numbers,
     pub tasks: Vec<Task>,
@@ -1104,6 +1107,7 @@ impl State {
             buttons: Default::default(),
             button_pictures: Default::default(),
             roomy: Default::default(),
+            calls: Default::default(),
             numbers: Default::default(),
             agents: None,
             tasks: vec![],
@@ -1523,16 +1527,22 @@ impl State {
     /// The islands in the rows of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.in_rows().filter(move |i| self.cfg.bar.is_on(*i, key) && (*i != Island::Notifications || self.notices_there(monitor)))
+        self.cfg.bar.in_rows().filter(move |i| self.cfg.bar.is_on(*i, key) && self.there(*i, monitor))
     }
     /// Those that stand by themselves there. The music is one of them while there is any.
     pub fn apart_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.apart().filter(move |i| match i {
+        self.cfg.bar.apart().filter(move |i| (*i == Island::Music || self.cfg.bar.is_on(*i, key)) && self.there(*i, monitor))
+    }
+    /// Is there anything to see of an island that is switched on? Some are only there while there is something to tell, and leave no
+    /// gap.
+    pub fn there(&self, i: Island, monitor: isize) -> bool {
+        match i {
             Island::Music => self.music_on(monitor),
-            Island::Notifications => self.cfg.bar.is_on(*i, key) && self.notices_there(monitor),
-            i => self.cfg.bar.is_on(*i, key),
-        })
+            Island::Notifications => self.notices_there(monitor),
+            Island::Call => self.arranges(monitor) || self.calls.newest().is_some(),
+            _ => true,
+        }
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -1629,6 +1639,30 @@ impl State {
         let row = self.buttons.get(&w)?;
         let b = row.shown().find(|b| b.id == id)?;
         row.press(id).then_some(b.closes)
+    }
+    /// Look at who is in a call now. Says whether that is different.
+    pub fn mind_calls(&mut self, now: Instant) -> bool {
+        let mut all: Vec<isize> = self.wins.iter().map(|w| w.hwnd).filter(|w| self.buttons.contains_key(w)).collect();
+        // Those that are put away, and those whose buttons may only be gone for a moment.
+        all.extend(self.buttons.keys().chain(self.calls.all().iter().map(|c| &c.window)));
+        let mut seen = HashSet::new();
+        all.retain(|w| seen.insert(*w));
+        let offer = |window: isize| {
+            let known = self.wins.iter().find(|w| w.hwnd == window).map(|w| (w.exe.clone(), w.aumid.as_str()));
+            let (program, id) = known.or_else(|| Some((os::util::process_path(os::tray::window_pid(window))?, "")))?;
+            let buttons = self.buttons.get(&window).map_or(0, |r| r.shown().count());
+            Some(calls::Offer { window, listens: calls::listens(&self.in_use.microphone, &program, id), program, buttons })
+        };
+        let all: Vec<_> = all.into_iter().filter_map(offer).collect();
+        self.calls.hear(now, &all)
+    }
+    /// The app a call goes on in.
+    pub fn call_app(&self, c: &Call) -> String {
+        self.owner.get(&c.window).cloned().unwrap_or_else(|| self.app_of(c.program.clone()))
+    }
+    /// The first `n` buttons of each call as somebody sees them.
+    pub fn call_buttons(&self, n: usize) -> Vec<Vec<os::thumbs::Button>> {
+        self.calls.all().iter().map(|c| self.buttons.get(&c.window).map_or(vec![], |r| r.shown().take(n).cloned().collect())).collect()
     }
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
         let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && !self.away.contains(&w.hwnd)).collect();

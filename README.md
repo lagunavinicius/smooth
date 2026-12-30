@@ -44,6 +44,10 @@ with a number, as you like. A new message opens it to a small card, which goes b
 You choose whether messages show their words or only who they are from, for each app if you like. New installations have it at the right end of the bar. If you
 have used Smooth before, switch it on under *Settings → Islands → Notifications*.
 
+**Calls** have an island while they last, for programs that put buttons below the preview of their window, as Discord does: mute yourself there without
+looking for the window. It shows the buttons of the program as they are now; a click beside them opens all of them. A program that was already open when Smooth
+started may have to be restarted once. If you have used Smooth before, switch it on under *Settings → Islands → Call*.
+
 **Lyrics** can stand beside the player at the top of the screen, lit word by word where somebody has timed them. Click a line to
 jump there. Switch them on under *Settings → Islands → Music*.
 
@@ -250,7 +254,8 @@ A program in the place of the taskbar sees more than most. None of this leaves y
   only while the window switcher is open it takes what you type there. It is gone once the Windows key, Alt+Tab, the volume keys, Win+V and *Small changes*
   are switched off. The colour picker has one of its own while you choose.
 - **Sound.** While the wave of the music is on the screen, Smooth measures what the speakers play. Nothing is kept but the height of five bars. It never
-  records a microphone or a camera, and only asks Windows which programs do.
+  records a microphone or a camera, and only asks Windows which programs do. From that and the buttons of a program it knows that you are in a call, only while
+  it lasts. That is neither written down nor sent anywhere.
 - **Screen.** Windows draws the previews of windows itself, without giving Smooth the pictures. Only the colour picker looks at the screen, at the one point
   under the pointer.
 - **Files of others.** The list of notifications of Windows, the recent files, the names of new downloads if you want to be told, the lists of games of Steam, and
