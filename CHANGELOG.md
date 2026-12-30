@@ -10,6 +10,11 @@ those who use Smooth: what they will notice, in plain words.
 - With Spotify Premium you can connect your own account: the player of the music island gets a heart to like the song that plays, and a button that
   shows what is up next. It is off until you set it up under Settings → Islands → Music, where it says how.
 
+### Better
+
+- The previews of windows have a slimmer frame: less room around the pictures, which are a little larger, and corners that follow each
+  other.
+
 ### Fixed
 
 - The words beside the player are found while Spotify's crossfade is on. Spotify then tells every song a few seconds shorter than it is, so
@@ -19,6 +24,8 @@ those who use Smooth: what they will notice, in plain words.
   now it only brought their window to the front.
 - Pressing Win over a program that runs as administrator, such as the Task Manager, no longer shows the Start menu of Windows for a moment
   before ours.
+- The buttons below the preview of Spotify, and of other programs that hand over their pictures the same way, show their icons. There were only
+  letters.
 
 ## 0.7.0
 

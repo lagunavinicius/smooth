@@ -1455,7 +1455,7 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale, Duration::ZERO);
+            self.thumbs.show(&list, views::PICTURE_ROUND * self.scale, Duration::ZERO);
         }
 
         let k = self.scale;
@@ -2151,7 +2151,7 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale, self.thumbs_fade);
+            self.thumbs.show(&list, views::PICTURE_ROUND * self.scale, self.thumbs_fade);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;

@@ -747,6 +747,8 @@ They are a strip below the picture, as nothing can be drawn on that, and only th
 are left out first. When a program takes its buttons back while somebody is looking, their room stays until the preview closes
 (`State::roomy`), so nothing moves away from the pointer. A click goes to the button as it is at that moment, by its id (`Row::press`), or to nobody.
 An app with buttons of its own gets none of our keys for its music. The names of the buttons are shown below them: above, they would be behind the pictures.
+A button brings its picture as an icon or, as with Spotify, as a place in a list of pictures that comes by itself, before the buttons or after them
+(`ThumbBarSetImageList`). That list is kept as it came, up to 2 MB, since a button may name another place in it later. Without either there is a letter.
 
 The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
 changes there the same way.
