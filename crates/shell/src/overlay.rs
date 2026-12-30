@@ -1155,7 +1155,7 @@ impl Overlay {
         let from = out.iter().find(|p| p.0 == Island::Notifications).map_or_else(end, |p| p.1);
         let arrival = (arrives == Some(Arrives::Beside)).then_some(Panel { what: What::Arrival, monitor: self.m.id, from, owner: None });
         // What is open is not to be covered by it.
-        let taken = popover.as_ref().map(&rect_of).or_else(|| opened.and_then(|o| out.iter().find(|p| p.0 == o.0)).map(|p| p.1));
+        let taken = popover.as_ref().map(rect_of).or_else(|| opened.and_then(|o| out.iter().find(|p| p.0 == o.0)).map(|p| p.1));
         let rect_of = |p: &Panel| match taken {
             Some(t) if p.what == What::Arrival => layout::clear(cx.ctx, rect_of(p), t),
             _ => rect_of(p),
