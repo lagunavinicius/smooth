@@ -232,7 +232,8 @@ impl Account {
     pub fn devices(&self) -> Result<Vec<Device>, Trouble> {
         devices(&self.ask(&Ask::devices())?).ok_or(Trouble::Unclear)
     }
-    /// Go on playing there. Takes the `id` of a device that was just listed; they do not last.
+    /// Go on playing there, or stay paused. Takes the `id` of a device that was just listed; they do not last. Spotify says yes before it
+    /// has happened: only `devices` tells whether it did.
     pub fn move_to(&self, device: &str) -> Result<(), Trouble> {
         self.ask(&Ask::move_to(device)).map(|_| ())
     }
@@ -1089,6 +1090,32 @@ mod tests {
         assert_eq!((a.devices(), asked.load(SeqCst)), (Ok(vec![]), 2));
         std::fs::remove_dir_all(dir).unwrap();
     }
+    /// Only what was asked for is sent, and nothing is tried again by itself.
+    #[test]
+    fn moving_to_a_device() {
+        let dir = folder("move");
+        let asked = Arc::new(Mutex::new(vec![]));
+        let log = asked.clone();
+        let a = signed_in(&dir, 3600, move |m, url, _, body| {
+            log.lock().unwrap().push(format!("{m} {} {body}", url.strip_prefix("https://api.spotify.com/v1/me/").unwrap()));
+            match body {
+                "" => answer(200, r#"{"devices":[{"id":"kitchen","name":"Kitchen","type":"Speaker"}]}"#),
+                b if b.contains("kitchen") => answer(204, ""),
+                b if b.contains("slow") => answer(202, ""),
+                b if b.contains("barred") => answer(403, r#"{"error":{"status":403,"reason":"PREMIUM_REQUIRED"}}"#),
+                b if b.contains("gone") => answer(404, r#"{"error":{"status":404,"message":"Device not found"}}"#),
+                _ => Ok(web::Answer { code: 429, wait: Some("7".into()), body: String::new() }),
+            }
+        });
+        assert_eq!(a.devices().unwrap()[0].name, "Kitchen");
+        let went = ["kitchen", "slow", "barred", "gone", "much", "kitchen"].map(|d| a.move_to(d));
+        assert_eq!(went[..5], [Ok(()), Ok(()), Err(Trouble::Forbidden), Err(Trouble::NotFound), Err(Trouble::Busy(7))]);
+        // Nobody is asked during a pause.
+        assert!(matches!(went[5], Err(Trouble::Busy(6..=8))));
+        let put = |d: &str| format!(r#"PUT player {{"device_ids":["{d}"]}}"#);
+        assert_eq!(*asked.lock().unwrap(), ["GET player/devices ".to_string(), put("kitchen"), put("slow"), put("barred"), put("gone"), put("much")]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn likes_only_what_windows_means() {
         let dir = folder("like");
@@ -1112,8 +1139,6 @@ mod tests {
         const URI: &str = "uris=spotify%3Atrack%3A7a3LWj5xSFhFRYmztS8wgK";
         let now = "GET player/currently-playing?additional_types=track,episode";
         assert_eq!(took(), [now, &format!("GET library/contains?{URI}"), now, &format!("PUT library?{URI}"), now, &format!("DELETE library?{URI}")]);
-        a.move_to("dev").unwrap();
-        assert_eq!(took(), ["PUT player"]);
         // Nothing plays.
         let a = signed_in(&dir, 3600, |_, _, _, _| answer(204, ""));
         assert_eq!((a.playing(), a.like("", "", true).unwrap_err()), (Ok(None), Trouble::Nothing));

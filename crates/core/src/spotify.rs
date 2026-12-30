@@ -133,7 +133,7 @@ impl Ask {
     pub fn devices() -> Ask {
         Ask::api(Place::Devices, "GET", "/me/player/devices")
     }
-    /// What plays goes on there, what is paused stays paused.
+    /// What plays goes on there, what is paused stays paused: without `play` Spotify keeps it as it is. It takes one device.
     pub fn move_to(device: &str) -> Ask {
         Ask { body: serde_json::json!({ "device_ids": [device] }).to_string(), ..Ask::api(Place::Player, "PUT", "/me/player") }
     }
@@ -387,15 +387,39 @@ pub struct Queue {
     pub now: Option<Song>,
     pub next: Vec<Song>,
 }
+/// What a device is, as far as it matters for a picture and a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Computer,
+    /// Or a tablet.
+    Phone,
+    /// Also what stands between a player and its speakers.
+    Speaker,
+    Tv,
+    Other,
+}
+impl Kind {
+    /// Spotify names three in its documentation and has more. It writes them in capitals or not.
+    fn of(s: &str) -> Kind {
+        match s.to_ascii_lowercase().as_str() {
+            "computer" | "chromebook" => Kind::Computer,
+            "smartphone" | "tablet" => Kind::Phone,
+            "speaker" | "avr" | "audiodongle" | "castaudio" => Kind::Speaker,
+            "tv" | "stb" | "castvideo" => Kind::Tv,
+            _ => Kind::Other,
+        }
+    }
+}
+/// What people call their devices is personal: it is shown to them and goes nowhere else.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
+    /// Lasts only so long. Empty if Spotify gives none.
     pub id: String,
     pub name: String,
-    /// `computer`, `smartphone`, `speaker` and others.
-    pub kind: String,
+    pub kind: Kind,
     /// It is playing, or would be.
     pub active: bool,
-    /// It takes no orders, so nothing can be moved there.
+    /// It takes no orders, or has no name for them, so nothing can be moved there.
     pub locked: bool,
 }
 
@@ -444,9 +468,16 @@ pub fn queue(json: &str) -> Option<Queue> {
 pub fn devices(json: &str) -> Option<Vec<Device>> {
     let v: Value = serde_json::from_str(json).ok()?;
     v.get("devices")?.as_array()?;
-    let one = |d: &Value| Device { id: text(d, "id"), name: text(d, "name"), kind: text(d, "type").to_lowercase(), active: yes(d, "is_active"), locked: yes(d, "is_restricted") };
-    // Without an id there is no way to name it in a request.
-    Some(list(&v, "devices").map(one).filter(|d| !d.id.is_empty()).take(50).collect())
+    let one = |d: &Value| {
+        let id = text(d, "id");
+        Device { name: text(d, "name"), kind: Kind::of(&text(d, "type")), active: yes(d, "is_active"), locked: yes(d, "is_restricted") || id.is_empty(), id }
+    };
+    // One that nobody could tell from another, by name or by id, is none.
+    Some(list(&v, "devices").map(one).filter(|d| !d.id.is_empty() || !d.name.is_empty()).take(50).collect())
+}
+/// Whether it surely plays somewhere else than on this computer. Of two computers nobody can say which one this is.
+pub fn elsewhere(all: &[Device]) -> bool {
+    all.iter().any(|d| d.active && d.kind != Kind::Computer)
 }
 /// The answer to `Ask::liked`: a list with one yes or no.
 pub fn liked(json: &str) -> Option<bool> {
@@ -759,11 +790,32 @@ mod tests {
         assert_eq!(queue(r#"{"queue":[]}"#), Some(Queue::default()));
         assert_eq!((queue("{}"), queue("null"), devices("{}"), devices("")), (None, None, None, None));
         let d =
-            devices(r#"{"devices":[{"id":"a","is_active":true,"is_restricted":false,"name":"PC","type":"Computer"},{"id":null,"name":"TV"},{"id":"b","is_restricted":true,"name":"Box"}]}"#).unwrap();
-        assert_eq!(d.len(), 2);
-        assert_eq!(d[0], Device { id: "a".into(), name: "PC".into(), kind: "computer".into(), active: true, locked: false });
-        assert!(d[1].locked && !d[1].active);
+            devices(r#"{"devices":[{"id":"a","is_active":true,"is_restricted":false,"name":"PC","type":"Computer"},{"id":null,"name":"Kitchen","type":"TV"},{"id":"b","is_restricted":true,"name":"Box"},{"id":null},7]}"#).unwrap();
+        assert_eq!(d.len(), 3);
+        assert_eq!(d[0], Device { id: "a".into(), name: "PC".into(), kind: Kind::Computer, active: true, locked: false });
+        // One that takes no orders, and one that cannot be named in any. Both are there to be seen.
+        assert_eq!((d[1].kind, d[1].locked, d[2].kind, d[2].locked, d[2].active), (Kind::Tv, true, Kind::Other, true, false));
         assert_eq!((liked("[true]"), liked("[false]"), liked("[]"), liked("[true,false]"), liked("true")), (Some(true), Some(false), None, None, None));
+    }
+    #[test]
+    fn kinds_of_devices() {
+        for (kinds, is) in [
+            (&["Computer", "computer", "Chromebook"][..], Kind::Computer),
+            (&["Smartphone", "Tablet"], Kind::Phone),
+            (&["Speaker", "AVR", "AudioDongle", "CastAudio"], Kind::Speaker),
+            (&["TV", "STB", "CastVideo"], Kind::Tv),
+            (&["", "Automobile", "GameConsole", "Unknown", "speaker "], Kind::Other),
+        ] {
+            assert!(kinds.iter().all(|k| Kind::of(k) == is), "{is:?}");
+        }
+    }
+    #[test]
+    fn elsewhere_is_only_what_is_sure() {
+        let one = |kind, active| Device { id: "a".into(), name: "Kitchen".into(), kind, active, locked: false };
+        assert!(elsewhere(&[one(Kind::Computer, false), one(Kind::Speaker, true)]) && elsewhere(&[one(Kind::Other, true)]));
+        for here in [vec![], vec![one(Kind::Phone, false)], vec![one(Kind::Computer, true), one(Kind::Phone, false)]] {
+            assert!(!elsewhere(&here), "{here:?}");
+        }
     }
     #[test]
     fn the_same_song() {
