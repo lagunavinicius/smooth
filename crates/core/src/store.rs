@@ -144,6 +144,11 @@ pub fn scraps(path: &Path) -> Vec<PathBuf> {
     let of = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()?.strip_prefix(name)).is_some_and(|rest| rest.starts_with('.') && rest.ends_with(".tmp"));
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(of).collect()
 }
+fn forget_old(path: &Path) {
+    for f in scraps(path).into_iter().chain([path.with_extension("bad")]) {
+        let _ = std::fs::remove_file(f);
+    }
+}
 /// What is left in our folder of writing that was cut short. Nobody writes for an hour.
 pub fn tidy(dir: &Path) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -161,6 +166,7 @@ static WRITER: OnceLock<Sender<Job>> = OnceLock::new();
 pub struct Writer(Sender<Job>);
 enum Job {
     Write(PathBuf, Vec<u8>, Seal),
+    Forget(PathBuf),
     /// Says when everything before it is done.
     Done(Sender<()>),
 }
@@ -177,6 +183,7 @@ impl Writer {
                             failed(&path);
                         }
                     }
+                    Job::Forget(path) => forget_old(&path),
                     Job::Done(to) => drop(to.send(())),
                 }
             }
@@ -193,6 +200,15 @@ impl Writer {
     }
     pub fn save<T: Serialize>(&self, path: PathBuf, value: &T) -> std::io::Result<()> {
         self.write(path, serde_json::to_vec_pretty(value)?, |b| b)
+    }
+    /// Write a file whose old text is to be gone: nothing that was put aside or cut short keeps any of it either.
+    pub fn save_anew<T: Serialize>(&self, path: PathBuf, value: &T) -> std::io::Result<()> {
+        self.save(path.clone(), value)?;
+        // Only now, as writing can put aside what could not be read before.
+        if let Err(SendError(Job::Forget(path))) = self.0.send(Job::Forget(path)) {
+            forget_old(&path);
+        }
+        Ok(())
     }
     /// Wait until everything is written. For the end of the program.
     pub fn finish(&self) {
@@ -335,6 +351,24 @@ mod tests {
         w.save(dir.join("a.json"), &7).unwrap();
         drop(w);
         assert_eq!(load::<i32>(&dir.join("a.json")), 7);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn what_is_written_anew_leaves_nothing_old_behind() {
+        let dir = std::env::temp_dir().join(format!("smooth-anew-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["habits.bad", "habits.json.77.0.tmp", "stash.bad"] {
+            std::fs::write(dir.join(f), "old").unwrap();
+        }
+        let w = Writer::new(|_| {});
+        // What was on its way before comes first, so it cannot come back.
+        w.save(dir.join("habits.json"), &vec!["old"]).unwrap();
+        w.save_anew(dir.join("habits.json"), &Vec::<String>::new()).unwrap();
+        w.finish();
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!((left, read(&dir.join("habits.json")).as_deref()), (vec!["habits.json".to_string(), "stash.bad".into()], Some("[]")));
+        drop(w);
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

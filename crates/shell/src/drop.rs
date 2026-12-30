@@ -32,6 +32,8 @@ pub enum Does {
     Copy,
     Link,
     Move,
+    /// It cannot be let go there.
+    Nothing,
 }
 /// What letting go would do, for the words next to the pointer.
 #[derive(Clone, Debug, PartialEq)]
@@ -181,6 +183,7 @@ fn describe(d: &IDataObject, h: Option<&Hint>) {
             Does::Copy => DROPIMAGE_COPY,
             Does::Link => DROPIMAGE_LINK,
             Does::Move => DROPIMAGE_MOVE,
+            Does::Nothing => DROPIMAGE_NONE,
         };
         let mut words = [0u16; 260];
         // A sign of its own there means whatever is filled in.
@@ -205,8 +208,10 @@ fn describe(d: &IDataObject, h: Option<&Hint>) {
 }
 
 impl Target {
+    /// Only ever a copy, so nobody takes the files away where they come from.
     fn effect(&self) -> DROPEFFECT {
-        if self.load.get() == Load::Other {
+        let refused = self.said.borrow().as_ref().is_some_and(|h| h.does == Does::Nothing);
+        if self.load.get() == Load::Other || refused {
             DROPEFFECT_NONE
         } else {
             DROPEFFECT_COPY
@@ -399,6 +404,24 @@ mod tests {
             t.say(h.clone());
             assert_eq!(*t.said.borrow(), h);
         }
+    }
+    #[test]
+    fn files_are_only_ever_copied_and_not_at_all_where_nothing_takes_them() {
+        let d: IDataObject = unsafe { SHCreateDataObject(None, None, None) }.unwrap();
+        let t: IDropTarget = Target { win: 0, load: Cell::new(Load::Files), helper: None, said: Default::default() }.into();
+        let (at, keys) = (POINTL::default(), MODIFIERKEYS_FLAGS(0));
+        let over = |does: Option<Does>| unsafe {
+            // Whoever offers them would also let them be moved.
+            let mut e = DROPEFFECT_COPY | DROPEFFECT_LINK | DROPEFFECT_MOVE;
+            OVER.set(Some(d.clone()));
+            hint(does.map(|does| Hint { does, text: "x".into() }));
+            t.DragOver(keys, at, &mut e).unwrap();
+            e
+        };
+        assert_eq!((over(Some(Does::Copy)), over(Some(Does::Nothing))), (DROPEFFECT_COPY, DROPEFFECT_NONE));
+        assert_eq!((over(None), over(Some(Does::Move))), (DROPEFFECT_COPY, DROPEFFECT_COPY), "also for the recycle bin, which we fill ourselves");
+        hint(None);
+        OVER.set(None);
     }
     unsafe fn put(d: &IDataObject, f: FORMATETC, bytes: &[u8]) {
         unsafe {

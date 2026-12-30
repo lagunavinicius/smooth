@@ -139,6 +139,8 @@ pub enum Menu {
     Reset(Page),
     /// The one before every island that stands by itself goes back to where it belongs.
     Gather,
+    /// The one before the search forgets what was chosen in it.
+    Learned,
     Stash(u64),
     /// Whoever sent a notification, or only flashed.
     Sender(String, bool),
@@ -483,6 +485,8 @@ pub enum Act {
     /// Make no files of what was dropped after all.
     StopMaking(u64),
     StashClear,
+    /// What was chosen for which letters in the search.
+    ForgetLearned,
     /// Copy the words in a picture.
     Words(String),
     /// Look at what is selected in the list with all the room there is, or go back to the list.
@@ -1456,6 +1460,15 @@ impl State {
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// The program the windows of an app belong to, or nothing if none is open.
+    pub fn exe_of(&self, id: &str) -> &str {
+        self.wins.iter().find(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).map_or("", |w| &w.exe)
+    }
+    /// Whether an app can be asked to open files, as far as that is known without looking at the disk.
+    pub fn takes_files(&self, id: &str) -> bool {
+        let program = self.app(id).map(|a| a.target.as_str()).filter(|t| !t.is_empty()).unwrap_or_else(|| self.exe_of(id));
+        self.profile(id).is_some() || smooth_core::tasks::takes_files(id, program)
     }
     /// The profile of a browser that a button stands for, if it is one without a shortcut on the taskbar.
     pub fn profile(&self, id: &str) -> Option<&Profile> {

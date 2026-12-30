@@ -186,6 +186,36 @@ pub fn arguments(own: &str, files: &[String]) -> String {
     own.into_iter().chain(quoted).collect::<Vec<_>>().join(" ")
 }
 
+/// Whether files can be handed to an app. `program` is what is behind it, or nothing if that is not known. A game of Steam is
+/// a link and has no use for them. Explorer opens none itself: it would start a program it is given.
+pub fn takes_files(id: &str, program: &str) -> bool {
+    if id.eq_ignore_ascii_case(EXPLORER) || id.contains("://") {
+        return false;
+    }
+    // Windows hands them to an app from the Store.
+    if id.contains('!') && !id.contains(":\\") {
+        return true;
+    }
+    let behind = if program.is_empty() { id } else { program };
+    // Otherwise it is only a name. Windows writes some of its folders as `{…}`.
+    if !(behind.contains(":\\") || behind.starts_with("\\\\") || behind.starts_with('{')) {
+        return true;
+    }
+    let file = behind.rsplit('\\').next().unwrap_or_default().to_lowercase();
+    // A page, a link or a document would open by itself and leave the files out.
+    let ends = |all: &[&str]| file.rsplit_once('.').is_some_and(|(_, e)| all.contains(&e));
+    file != "explorer.exe" && (ends(&["exe", "com"]) || script(&file) || program.is_empty() && ends(&["lnk"]))
+}
+/// These are read by the command prompt.
+fn script(program: &str) -> bool {
+    [".bat", ".cmd"].iter().any(|e| program.to_lowercase().ends_with(e))
+}
+/// Whether the names of the files arrive at `program` as they are. The command prompt puts in what stands between two `%`, also
+/// within quotes, and what comes of that could be a command. It also takes no more than 8191 characters, and says nothing.
+pub fn arrive_whole(program: &str, files: &[String]) -> bool {
+    !script(program) || !files.iter().any(|f| f.contains('%')) && files.iter().map(|f| f.len() + 3).sum::<usize>() < 7000
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -550,6 +580,49 @@ mod tests {
         assert_eq!(arguments("", &s(&[r"C:\a b\c.txt"])), r#""C:\a b\c.txt""#);
         assert_eq!(arguments(" --profile=\"One Two\" ", &s(&[r"C:\a.txt", r"D:\b.txt"])), r#"--profile="One Two" "C:\a.txt" "D:\b.txt""#);
         assert_eq!(arguments("", &s(&[r"C:\", r"D:\x"])), r#""C:\\" "D:\x""#, "a disk keeps its quote");
+    }
+    #[test]
+    fn only_programs_get_files() {
+        let paint = r"C:\Windows\System32\mspaint.exe";
+        let takes = [
+            (r"Vendor\Editor", ""),
+            ("Editor", ""),
+            ("Editor", paint),
+            (paint, ""),
+            (r"D:\tools\Tool.EXE", ""),
+            (r"\\nas\tools\tool.exe", ""),
+            ("Shop.Paint_8wekyb3d8bbwe!App", ""),
+            (r"C:\Paint.lnk", paint),
+            (r"C:\Paint.lnk", ""),
+            ("Run", r"C:\run.cmd"),
+        ];
+        for (id, program) in takes {
+            assert!(takes_files(id, program), "{id} {program}");
+        }
+        let explorer = r"C:\Windows\explorer.exe";
+        let not = [
+            (EXPLORER, explorer),
+            ("microsoft.windows.explorer", ""),
+            // By its path it is still Explorer, and so it is behind the shortcut to a folder.
+            (r"C:\WINDOWS\Explorer.EXE", ""),
+            (r"C:\Downloads.lnk", explorer),
+            ("steam://rungameid/10", ""),
+            (r"C:\Game.url", ""),
+            (r"C:\Report.lnk", r"C:\report.html"),
+            (r"C:\Folder.lnk", r"C:\Folder"),
+            (r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\services.msc", ""),
+        ];
+        for (id, program) in not {
+            assert!(!takes_files(id, program), "{id} {program}");
+        }
+    }
+    #[test]
+    fn a_name_with_a_variable_in_it_never_reaches_a_script() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(arrive_whole(r"C:\run.bat", &s(&[r"C:\a & b.txt"])) && arrive_whole(r"C:\run.exe", &s(&[r"C:\%PATH%.txt"])));
+        assert!(!arrive_whole(r"C:\Run.BAT", &s(&[r"C:\a.txt", r"C:\%PATH%&b.txt"])));
+        let many = vec![format!(r"C:\{}.txt", "x".repeat(90)); 80];
+        assert!(!arrive_whole(r"C:\run.bat", &many) && arrive_whole(r"C:\run.bat", &many[..60]) && arrive_whole(r"C:\run.exe", &many));
     }
     #[test]
     fn what_is_dropped_between_apps_gets_a_place_there() {

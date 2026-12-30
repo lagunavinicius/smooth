@@ -3165,7 +3165,7 @@ impl App {
         jobs::DOCUMENTS.next();
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
             self.st.jumps = if self.st.cfg.bar.jumps { smooth_platform::jumps::read(id) } else { vec![] };
-            if self.st.cfg.bar.jumps && !has_recent(&self.st.jumps) && self.st.app(id).is_some() && smooth_platform::apps::opens_files(id) {
+            if self.st.cfg.bar.jumps && !has_recent(&self.st.jumps) && self.st.app(id).is_some() && self.st.takes_files(id) {
                 jobs::documents(&self.link, id.clone());
             }
         }
@@ -4098,6 +4098,16 @@ impl App {
             self.unsaved = u;
             self.later(Tick::Save, 30_000);
         }
+    }
+    /// Everything that was chosen in the search is gone, here and on the disk.
+    pub fn forget_learned(&mut self) {
+        self.st.habits = Default::default();
+        // Not with the next save: until then the old list would still be in the file. If the disk says no now, that one goes on trying.
+        self.unsaved.habits = self.writer.save_anew(file(HABITS), &self.st.habits).is_err();
+        if self.unsaved.habits {
+            self.later(Tick::Save, 30_000);
+        }
+        self.dirty |= topic::VIEW;
     }
     /// The same for a file that could not be written on the other thread.
     fn not_saved(&mut self, path: &Path) {

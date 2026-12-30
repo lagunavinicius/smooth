@@ -314,6 +314,17 @@ number on the disk. The next start removes those a crash has left, but only if t
 Pictures lose their EXIF data on purpose, because it can say where they were taken; they are turned upright first. `core/zip.rs` writes the
 archives, because the `tar` of Windows crashes on names in Japanese.
 
+Files let go on an app are opened with it (`apps::open_files`), folders too; what it makes of them is up to the app. An app from the Store gets them
+through `ActivateForFile`, everything else as arguments, each of them in quotes. The way of Explorer, the `IDropTarget` of what they are dropped on,
+was tried and is worse: the apps in the list of Windows have none, a shortcut to a folder moves the files there, and only names with a space are put
+in quotes, so that a script runs what stands behind a `&`. A shortcut is started itself, for the sake of its folder and its rights, unless there is a
+`%` in a name: Windows would fill in variables. A script never gets such a name, nor more names than it can take. If there are more names than a
+command line holds, nothing is started, and the pill says that it did not work. Where nobody takes files (`tasks::takes_files`), the words beside the
+pointer say so and letting go does nothing. That goes for games of Steam, for shortcuts to pages, documents and folders, and for Explorer, also by its
+path: it would start a program that it is given. Its window still comes forward after a moment, so that they can be dropped there. We only ever answer
+with a copy, so nobody takes away files where they come from. Whether something is a folder, or there at all, is only looked up once they are let go,
+on the thread that starts the app, because a disk on the network can take its time.
+
 ## Taskbar
 
 1. `hide` writes the current state of the taskbar to `taskbar.txt`, then sets it to hide itself and makes its windows entirely see-through, which
@@ -758,6 +769,8 @@ changes there the same way.
 `core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters
 with gaps, and least of all one slip of the fingers. Accents do not count in any language. Commands that end a session and the titles of windows
 only match what was typed right. `core/habits.rs` lifts what was chosen before for the same letters.
+That can be forgotten in the settings, after a question (`App::forget_learned`). The empty list is written at once, behind whatever was still on its way
+to the disk, and what an unreadable or unfinished file has left beside it goes as well (`Writer::save_anew`).
 
 Pages of the settings and tools of Windows are one short table in `shell/search.rs`, with more words for each in every language. Windows keeps a
 longer list for its own search, but it took 17 seconds to read the first time and is full of things this computer does not have.
@@ -948,7 +961,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
   also as `-bad`, `-ready`, `-waiting`, `-connected`, `-barred`, `-late`, `-ended` and `-stuck`, and what the pill says `pill-spotify-ended` and `pill-spotify-failed`.
   `-over` is with windows beneath, `-out` with an island called. `detail` lets one island hide, `capsule` and `music-bar` are the choices for a detail and for the colour of the music. The glass is painted here: how it blurs, moves and is cut is up to the
   compositor and cannot be seen in these pictures.
-  `settings-<page>` is any page of the settings, `settings-islands` the list of islands. `settings-island-<name>` and `menu-island-<name>` are the page
+  `settings-<page>` is any page of the settings, `settings-privacy-new` the one with nothing learned yet, `settings-islands` the list of islands. `settings-island-<name>` and `menu-island-<name>` are the page
   and the menu of one: `cpu`, `apps`, `showdesktop`… An island stands by itself with `set=bar.places={cpu={anchor="top-right",x=0,y=0}}`, all of them in one
   argument, and `lines` are those that catch it while it is dragged.
   Wallpaper Engine with wallpapers that do not exist: `wallpapers`, `wallpapers-odd` (without previews, long titles), `wallpapers-search`, `wallpapers-nothing`,

@@ -9,14 +9,18 @@ those who use Smooth: what they will notice, in plain words.
 
 - With Spotify Premium you can connect your own account: the player of the music island gets a heart to like the song that plays, and a button that
   shows what is up next. It is off until you set it up under Settings → Islands → Music, where it says how.
+- What the search has learned from your choices can be cleared, under Settings → Privacy → "Forget what the search has learned".
 
 ### Better
 
 - The previews of windows have a slimmer frame: less room around the pictures, which are a little larger, and corners that follow each
   other.
+- Files held over an app that opens none, such as Explorer or a game of Steam, now say so beside the pointer, and nothing happens when you
+  let go. They went to the stash before.
 
 ### Fixed
 
+- Files dropped on a program that is pinned by its shortcut reach it also with two `%` in their name.
 - The words beside the player are found while Spotify's crossfade is on. Spotify then tells every song a few seconds shorter than it is, so
   that many songs had no words, or those of another recording.
 - Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.

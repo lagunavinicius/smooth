@@ -59,6 +59,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProcess(_)
             | Act::StashPin(_)
             | Act::StashDelete(_)
+            | Act::ForgetLearned
             | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Hush(..)
@@ -426,6 +427,7 @@ impl App {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
             }
+            Act::ForgetLearned => self.forget_learned(),
             Act::TodoDone(i) => {
                 if let Some(t) = self.st.todos.get_mut(i) {
                     t.done ^= true;
@@ -932,7 +934,7 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
-        let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
+        let exe = self.st.exe_of(&id).to_string();
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
         util::thread("open", move || {
             let opened =

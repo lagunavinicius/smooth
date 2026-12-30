@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
-use smooth_core::tasks::{Shortcut, EXPLORER};
+use smooth_core::tasks::{arrive_whole, takes_files, Shortcut, EXPLORER};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -575,16 +575,25 @@ pub fn launch(id: &str, admin: bool) -> bool {
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin) || id == EXPLORER && crate::util::run(&crate::util::explorer(), "", admin)
 }
 
-/// Whether files can be handed to it. A game of Steam is a link, and Explorer shows files but opens none itself.
-pub fn opens_files(id: &str) -> bool {
-    !id.starts_with("steam:") && id != EXPLORER
-}
 /// Open files with an app. `exe` is what its windows belong to, for an app that Windows has no entry for.
+/// The way Explorer takes for files that are dropped on something, its `IDropTarget`, is none here: what is in the list of apps has
+/// none, that of a shortcut to a folder would move the files there, and that of a program puts only names with a space in quotes,
+/// so a script would run whatever stands behind a `&` in one.
 pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
     let args = |own: &str| smooth_core::tasks::arguments(own, files);
-    // A program, or a shortcut, which adds its own arguments by itself.
+    let run = |program: &str, own: &str| takes_files(id, program) && arrive_whole(program, files) && there(program) && crate::util::run(program, &args(own), false);
     if id.contains(":\\") {
-        return crate::util::run(id, &args(""), false);
+        if !id.to_lowercase().ends_with(".lnk") {
+            return run(id, "");
+        }
+        let (target, own) = behind(id);
+        // A shortcut adds its own arguments by itself, and knows its folder. But Windows puts in what stands between two `%` there,
+        // also in the name of a file.
+        if files.iter().any(|f| f.contains('%')) {
+            return run(&target, &own);
+        }
+        let sound = target.is_empty() || there(&target);
+        return there(id) && sound && takes_files(id, &target) && crate::util::run(id, &args(""), false);
     }
     if id.contains('!') {
         // It says yes to the usual way, but may open without the picture.
@@ -595,9 +604,14 @@ pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
     }
     let (target, own) = behind(id);
     if target.contains(":\\") {
-        return crate::util::run(&target, &args(&own), false);
+        return run(&target, &own);
     }
-    !exe.is_empty() && crate::util::run(exe, &args(""), false)
+    run(exe, "")
+}
+/// Windows would ask what to do about a program that is gone.
+fn there(program: &str) -> bool {
+    // Asked like this, the names under which apps from the Store can be started count too.
+    std::fs::symlink_metadata(program).is_ok_and(|m| !m.is_dir())
 }
 /// Apps from the Store get files from Windows, if they have said that they open such ones. The others may still
 /// look at their arguments.
@@ -1091,6 +1105,30 @@ mod tests {
         unsafe {
             let _ = CloseHandle(stop);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Nothing is started here: each of these is turned down before.
+    #[test]
+    fn files_go_to_programs_and_to_nothing_else() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let dir = std::env::temp_dir().join(format!("smooth-dropped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        std::fs::write(at("run.bat"), "@exit").unwrap();
+        std::fs::write(at("page.html"), "").unwrap();
+        for (name, to) in [("folder.lnk", at("")), ("page.lnk", at("page.html")), ("gone.lnk", at("gone.exe")), ("explorer.lnk", crate::util::explorer()), ("run.lnk", at("run.bat"))] {
+            write_link(Path::new(&at(name)), &to, "", "").unwrap();
+        }
+        let file = [at("%PATH%.txt")];
+        for id in ["folder.lnk", "page.lnk", "gone.lnk", "explorer.lnk", "run.lnk", "run.bat", "gone.exe", "page.html"] {
+            assert!(!open_files(&at(id), "", &file), "{id}");
+        }
+        let plain = [at("nothing.txt")];
+        for id in ["folder.lnk", "page.lnk", "gone.lnk", "explorer.lnk"] {
+            assert!(!open_files(&at(id), "", &plain), "{id}");
+        }
+        assert!(!open_files(&crate::util::explorer(), "", &plain) && !open_files(EXPLORER, &crate::util::explorer(), &plain));
+        assert!(!open_files("Smooth.Test.Nobody", "", &plain) && !open_files("Smooth.Test.Nobody", &at("gone.exe"), &plain));
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

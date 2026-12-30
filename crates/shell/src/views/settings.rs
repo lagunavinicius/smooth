@@ -1188,6 +1188,11 @@ fn privacy(l: &mut List) {
         &tr("And up to {} pictures").replace("{}", &Stash::pictures(cfg.feeds.remember).to_string()),
         picks!(cfg.feeds.remember, feeds.remember; "50" => 50, "150" => 150, "500" => 500),
     );
+    if st.habits.is_empty() {
+        l.row(tr("Forget what the search has learned"), tr("Nothing here yet"), 0.0);
+    } else {
+        l.button(tr("Forget what the search has learned"), tr("What you chose before for the same letters"), tr("Clear everything"), Act::Open(What::Menu(Menu::Learned)));
+    }
     l.section(tr("What goes online"));
     l.note(if crate::update::ON {
         tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.")
@@ -1332,6 +1337,19 @@ mod tests {
         assert!(found("Spotify").0.contains(&Page::Island(Island::Music)) && found("client id").0 == [Page::Island(Island::Music)]);
         assert_eq!(found("memory").0, [Page::Islands, Page::Island(Island::Memory), Page::Island(Island::Memory)]);
         assert_eq!(found("no such thing"), (vec![], vec![]));
+    }
+    #[test]
+    fn what_the_search_has_learned_can_be_cleared_once_there_is_something() {
+        let (_queue, gfx) = painter();
+        let mut st = state();
+        let clears = |st: &State| painted(&gfx, st, &What::Settings(Page::Privacy)).1.spots.iter().filter(|s| matches!(s.act, Act::Open(What::Menu(Menu::Learned)))).count();
+        assert_eq!(clears(&st), 0, "nothing to clear");
+        st.habits.learn("ed", "editor", 1);
+        assert_eq!(clears(&st), 1);
+        for (q, n) in [("learned", 1), ("forget search", 1), ("glass", 0)] {
+            st.drafts.insert(Field::Find, TextBox::new(q));
+            assert_eq!(clears(&st), n, "{q}");
+        }
     }
     #[test]
     fn all_pages_can_be_reached_on_a_low_screen() {
