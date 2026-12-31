@@ -694,6 +694,7 @@ Shows a window while pointing at its preview, and the desktop at its button = Ö
 Show new songs in the pill = Yeni şarkıları kapsülde göster
 For a moment, also while it shows something else = Kısa bir süre, başka bir şey gösterirken bile
 Hidden from the bar = Çubukta gizli
+Apps hidden from the bar = Çubukta gizlenenler
 Hidden from Start = Başlat’ta gizli
 Show again = Yeniden göster
 Always show = Her zaman göster

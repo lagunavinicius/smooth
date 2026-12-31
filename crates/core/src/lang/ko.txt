@@ -692,6 +692,7 @@ Shows a window while pointing at its preview, and the desktop at its button = �
 Show new songs in the pill = 새 곡을 캡슐에 표시
 For a moment, also while it shows something else = 다른 내용을 표시하는 중에도 잠시 보여 줍니다
 Hidden from the bar = 바에서 숨긴 항목
+Apps hidden from the bar = 바에서 숨긴 항목
 Hidden from Start = 시작에서 숨긴 항목
 Show again = 다시 표시
 Always show = 항상 표시

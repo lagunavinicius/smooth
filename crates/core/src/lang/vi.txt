@@ -695,6 +695,7 @@ Shows a window while pointing at its preview, and the desktop at its button = Hi
 Show new songs in the pill = Hiện bài hát mới ở nút trung tâm
 For a moment, also while it shows something else = Trong chốc lát, kể cả khi đang hiện nội dung khác
 Hidden from the bar = Ẩn khỏi thanh
+Apps hidden from the bar = Ẩn khỏi thanh
 Hidden from Start = Đã ẩn khỏi Start
 Show again = Hiển thị lại
 Always show = Luôn hiển thị

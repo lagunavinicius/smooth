@@ -693,6 +693,7 @@ Shows a window while pointing at its preview, and the desktop at its button = �
 Show new songs in the pill = 在膠囊列中顯示新歌曲
 For a moment, also while it shows something else = 短暫顯示，即使膠囊列正在顯示其他內容
 Hidden from the bar = 已從工具列隱藏
+Apps hidden from the bar = 已從工具列隱藏
 Hidden from Start = 已從「開始」中隱藏
 Show again = 重新顯示
 Always show = 一律顯示

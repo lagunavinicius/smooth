@@ -672,7 +672,7 @@ pub fn part_name(p: Part) -> &'static str {
         Part::Previews => tr("Window previews"),
         Part::Icons => tr("Icons of the apps"),
         Part::Marks => tr("Marks under open apps"),
-        Part::Hidden => tr("Hidden from the bar"),
+        Part::Hidden => tr("Apps hidden from the bar"),
         Part::Always => tr("Always show"),
         Part::Message => tr("What a message shows"),
     }

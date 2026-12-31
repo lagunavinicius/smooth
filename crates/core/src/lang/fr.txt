@@ -696,6 +696,7 @@ Shows a window while pointing at its preview, and the desktop at its button = Af
 Show new songs in the pill = Afficher les nouveaux titres dans la pilule
 For a moment, also while it shows something else = Un instant, même si elle affiche autre chose
 Hidden from the bar = Masquée dans la barre
+Apps hidden from the bar = Masquées de la barre
 Hidden from Start = Masquée dans le menu Démarrer
 Show again = Réafficher
 Always show = Toujours afficher

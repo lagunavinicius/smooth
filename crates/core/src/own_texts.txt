@@ -12,6 +12,7 @@ Already small
 Always visible
 Another kind of device
 Another one disconnects the account
+Apps hidden from the bar
 Arrange
 Arrange the islands
 As the bar

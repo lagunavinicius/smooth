@@ -691,6 +691,7 @@ Shows a window while pointing at its preview, and the desktop at its button = П
 Show new songs in the pill = Показывать новые песни в капсуле
 For a moment, also while it shows something else = Ненадолго, даже если она занята другим
 Hidden from the bar = Скрыто с панели
+Apps hidden from the bar = Скрыто с панели
 Hidden from Start = Скрыто из «Пуска»
 Show again = Показать снова
 Always show = Всегда показывать

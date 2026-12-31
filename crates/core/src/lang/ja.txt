@@ -693,6 +693,7 @@ Shows a window while pointing at its preview, and the desktop at its button = �
 Show new songs in the pill = 新しい曲をピルに表示する
 For a moment, also while it shows something else = ほかの内容を表示しているときも、少しの間表示します
 Hidden from the bar = バーで非表示
+Apps hidden from the bar = バーで非表示のアプリ
 Hidden from Start = スタートで非表示
 Show again = 再び表示
 Always show = 常に表示

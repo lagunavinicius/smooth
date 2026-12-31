@@ -691,6 +691,7 @@ Shows a window while pointing at its preview, and the desktop at its button = Az
 Show new songs in the pill = Új számok megjelenítése a pirulában
 For a moment, also while it shows something else = Egy pillanatra, akkor is, ha épp mást mutat
 Hidden from the bar = Elrejtve a sávról
+Apps hidden from the bar = Elrejtve a sávról
 Hidden from Start = Elrejtve a Startból
 Show again = Megjelenítés újra
 Always show = Mindig látható

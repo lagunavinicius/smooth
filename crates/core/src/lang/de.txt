@@ -690,6 +690,7 @@ Shows a window while pointing at its preview, and the desktop at its button = Ze
 Show new songs in the pill = Neue Titel in der Pille zeigen
 For a moment, also while it shows something else = Kurz, auch während sie etwas anderes zeigt
 Hidden from the bar = In der Leiste ausgeblendet
+Apps hidden from the bar = In der Leiste ausgeblendet
 Hidden from Start = In Start ausgeblendet
 Show again = Wieder anzeigen
 Always show = Immer anzeigen

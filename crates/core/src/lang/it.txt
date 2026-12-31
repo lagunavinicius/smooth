@@ -689,6 +689,7 @@ Shows a window while pointing at its preview, and the desktop at its button = Mo
 Show new songs in the pill = Mostra i nuovi brani nella pillola
 For a moment, also while it shows something else = Per un momento, anche mentre mostra altro
 Hidden from the bar = Nascosta dalla barra
+Apps hidden from the bar = Nascoste dalla barra
 Hidden from Start = Nascosta da Start
 Show again = Mostra di nuovo
 Always show = Mostra sempre

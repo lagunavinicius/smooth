@@ -690,6 +690,7 @@ Shows a window while pointing at its preview, and the desktop at its button = Zo
 Show new songs in the pill = Zobrazit nové skladby v pilulce
 For a moment, also while it shows something else = Na okamžik, i když právě zobrazuje něco jiného
 Hidden from the bar = Skrytá na liště
+Apps hidden from the bar = Skryté na liště
 Hidden from Start = Skrytá ve Startu
 Show again = Zobrazit znovu
 Always show = Vždy zobrazit
