@@ -6,6 +6,7 @@ use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
+use smooth_compose::reading::reads_rtl;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::Edge;
@@ -129,6 +130,8 @@ struct Body {
     pushed: Option<(Instant, f32, f32, Spring)>,
     /// Whose list it is, if it is the list of a day.
     day: Option<Date>,
+    /// Read from right to left, so its mark is on the left.
+    rtl: bool,
     out: Out,
 }
 
@@ -177,6 +180,7 @@ impl Body {
             centre: None,
             pushed: None,
             day,
+            rtl: cx.st.rtl,
             out: Out::default(),
         })
     }
@@ -215,7 +219,7 @@ impl Body {
                     } else {
                         views::body(&mut ui, w);
                     }
-                    *out = ui.out;
+                    *out = ui.done();
                 })
             })?;
             if fresh {
@@ -342,12 +346,13 @@ impl Body {
     fn limit(&self) -> f32 {
         (self.total - self.area.h).max(0.0)
     }
-    /// Put the mark on the right edge where the scrolling has got to.
+    /// Put the mark on the edge where lines end, as far down as the scrolling has got to.
     fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
         let (y, h) = self.marked();
         let w = if self.held { 6.0 } else { 3.0 };
         self.thumb.SetSize(Vector2 { X: (w * k).round(), Y: h * k })?;
-        glide(&self.thumb, ((self.area.w - w - 1.0) * k).round(), y * k, spring)
+        let x = if self.rtl { 1.0 } else { self.area.w - w - 1.0 };
+        glide(&self.thumb, (x * k).round(), y * k, spring)
     }
     /// Where the mark is, and how long.
     fn marked(&self) -> (f32, f32) {
@@ -642,7 +647,7 @@ impl Page {
         self.chrome.paint(w_, h_, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
             views::draw(&mut ui, w);
-            out = ui.out;
+            out = ui.done();
         })?;
         self.out = out;
         self.parts(cx, soft)?;
@@ -725,7 +730,7 @@ impl Page {
                     if let Some(m) = self.marquee.take() {
                         self.part_out(cx, m.2.visual.cast()?, soft)?;
                     }
-                    let m = Marquee::new(cx.gfx, r, k, &t, s)?;
+                    let m = Marquee::new(cx.gfx, r, k, &t, s, cx.st.rtl && reads_rtl(&t))?;
                     if soft {
                         fade(&m.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                     }
@@ -757,7 +762,7 @@ impl Page {
                 let now = format!("{t}\n{:?}", s.color);
                 if let Some(v) = self.verse.as_mut().filter(|v| v.1 != now) {
                     let (on, time) = cx.motion.verse();
-                    v.2.show(cx.gfx, k, &t, s, on, time)?;
+                    v.2.show(cx.gfx, k, &t, s, cx.st.rtl, on, time)?;
                     v.1 = now;
                 }
             }
@@ -826,6 +831,8 @@ impl Page {
                         // Twice the pixels where the picture may grow.
                         let more = if s.magnify { 2.0 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
+                            // Of all these only the name of an island has words in it.
+                            p.mirror(cx.st.rtl && matches!(s.draw, Drawn::Tag(_)));
                             let a = p.area();
                             draw_sprite(p, &cx.pal, &s.draw, a)
                         })?;
@@ -995,7 +1002,8 @@ impl Page {
         let b = self.body.as_ref().filter(|b| b.area.contains(x, y))?;
         let (x, y) = (x - b.area.x, y - b.area.y + b.scroll);
         let (i, r) = b.out.pin_cells.iter().enumerate().find(|(_, r)| r.contains(x, y))?;
-        Some(Zone::at(i, (x - r.x) / r.w, (y - r.y) / r.h))
+        let along = (x - r.x) / r.w;
+        Some(Zone::at(i, if b.rtl { 1.0 - along } else { along }, (y - r.y) / r.h))
     }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
@@ -1192,7 +1200,7 @@ impl Page {
     pub fn edge(&self, x: f32, y: f32) -> Option<f32> {
         let b = self.body.as_ref().filter(|b| b.limit() > 0.0)?;
         let ((top, h), down) = (b.marked(), y - b.area.y);
-        let on = rect(b.area.right() - GRIP, b.area.y, GRIP, b.area.h).contains(x, y);
+        let on = rect(if b.rtl { b.area.x } else { b.area.right() - GRIP }, b.area.y, GRIP, b.area.h).contains(x, y);
         on.then(|| if (top..=top + h).contains(&down) { down - top } else { h / 2.0 })
     }
     /// The pointer has come to that edge, or left it.

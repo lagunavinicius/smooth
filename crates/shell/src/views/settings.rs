@@ -338,7 +338,7 @@ impl List<'_, '_, '_> {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
             self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail =
-                [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+                [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(smooth_core::i18n::comma());
         }
     }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
@@ -1107,7 +1107,7 @@ fn ai(l: &mut List) {
                 [w] => limit(&cfg.ai, w.used),
                 all => all.iter().map(|w| super::bar::percent(cfg.ai.shown(w.used / 100.0))).collect::<Vec<_>>().join(" · "),
             };
-            let sub = [&p.maker, &left].into_iter().filter(|s| !s.is_empty() && **s != p.name).cloned().collect::<Vec<_>>().join(", ");
+            let sub = [&p.maker, &left].into_iter().filter(|s| !s.is_empty() && **s != p.name).cloned().collect::<Vec<_>>().join(smooth_core::i18n::comma());
             let to = |s: Showing| -> Change {
                 let id = p.id.clone();
                 Rc::new(move |c: &mut Config| {

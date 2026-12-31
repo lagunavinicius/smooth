@@ -341,7 +341,12 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         v.push(Row::Do { part: None, title: title.into(), sub: tr("It stands where you dragged it"), label: tr("Put back"), act });
     }
     if let Some(now) = bar.zone(i) {
-        let ends = if bar.edge.upright() { [tr("Top"), tr("Bottom")] } else { [tr("Left"), tr("Right")] };
+        let ends = match bar.edge.upright() {
+            true => [tr("Top"), tr("Bottom")],
+            // Where one reads from right to left, the first group is on the right.
+            false if smooth_core::i18n::rtl() => [tr("Right"), tr("Left")],
+            false => [tr("Left"), tr("Right")],
+        };
         let items = [(ends[0], Zone::Left), (tr("Middle"), Zone::Middle), (ends[1], Zone::Right)];
         let items = items.map(|(label, z)| (label.to_string(), now == z && !free, set(move |c| c.bar.dock(i, z))));
         v.push(Row::Pick { part: Part::Place, sub: String::new(), items: items.into() });

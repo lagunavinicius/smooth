@@ -8,7 +8,7 @@ use smooth_compose::{Align, Painter};
 use smooth_core::arrange::Mode;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Edge, Island};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{comma, tr};
 use smooth_core::stand::Rest;
 use smooth_core::{place, rect, tags, Rect};
 
@@ -170,6 +170,8 @@ fn names(st: &State, sh: &Shared, ctx: Ctx) -> Vec<tags::Tag> {
 }
 pub fn stage(ui: &mut Ui) {
     let st = ui.st;
+    // These places are those on the screen already. Only what is in a name goes the other way.
+    ui.p.mirror(false);
     let Some(a) = arranging(st) else { return };
     let all = names(st, ui.p.shared(), ui.ctx);
     let line = ink(&ui.c).alpha(0.8);
@@ -198,8 +200,10 @@ pub fn stage(ui: &mut Ui) {
         let s = ui.spot(t.rect, &name, t.rect.h / 2.0, open.clone());
         (s.alt, s.role) = (open.clone(), Role::Part);
         if eye {
-            let label = format!("{}, {name}", tr("Put it away"));
-            let s = ui.spot(rect(t.rect.x, t.rect.y, 34.0, t.rect.h), &label, t.rect.h / 2.0, Act::Arrange(Arrange::Show(i, false)));
+            let label = format!("{}{}{name}", tr("Put it away"), comma());
+            const EYE: f32 = 34.0;
+            let x = if st.rtl { t.rect.right() - EYE } else { t.rect.x };
+            let s = ui.spot(rect(x, t.rect.y, EYE, t.rect.h), &label, t.rect.h / 2.0, Act::Arrange(Arrange::Show(i, false)));
             (s.alt, s.tip) = (open, Some(tr("Put it away").into()));
         }
     }
@@ -452,6 +456,29 @@ mod tests {
                 assert!(eyes.iter().all(|e| e.label.contains(own[0].label.as_str()) && e.label != own[0].label && own[1].r.contains(e.r.cx(), e.r.cy())));
             }
             assert!(!out.spots.iter().any(|s| eye(s).is_some_and(|i| i.fixed())));
+        }
+    }
+    #[test]
+    fn from_right_to_left_each_frame_is_still_where_its_island_is() {
+        let easel = Easel::new();
+        let (sh, size) = (easel.shared(), SIZES[0]);
+        let (st, ctx) = begun(&sh, here(size), |st| {
+            all_on(st);
+            st.rtl = true;
+            st.cfg.bar.places.insert(Island::Cpu, Place { anchor: Anchor::Right, x: 0.0, y: 60.0 });
+        });
+        let out = easel.draw(&st, ctx, size, stage);
+        let pieces = st.arranging.as_ref().unwrap().pieces.borrow();
+        let r = |i: Island| pieces.iter().find(|p| p.i == i).unwrap().r;
+        assert!(r(Island::Cpu).right() > size.0 - 60.0, "where somebody dragged it does not depend on the language");
+        assert_eq!(st.cfg.bar.zone(Island::ShowDesktop), Some(smooth_core::config::Zone::Right));
+        assert!(r(Island::ShowDesktop).right() < layout::row_places(&st, ctx)[0].right() && r(Island::Disk).cx() > r(Island::Status).cx(), "the row begins on the right");
+        for p in pieces.iter() {
+            assert!(out.spots.iter().any(|s| s.r == p.r && matches!(s.act, Act::Arrange(Arrange::Choices(i)) if i == p.i)), "{:?}", p.i);
+        }
+        for e in out.spots.iter().filter(|s| eye(s).is_some()) {
+            let name = out.spots.iter().find(|s| s.role == Role::Part && s.r.contains(e.r.cx(), e.r.cy())).unwrap();
+            assert_eq!(e.r.right(), name.r.right(), "the sign is where a name begins");
         }
     }
     #[test]

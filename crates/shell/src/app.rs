@@ -22,7 +22,7 @@ use smooth_core::config::{
 };
 use smooth_core::draft::Draft;
 use smooth_core::edit::TextBox;
-use smooth_core::i18n::{pair, tr};
+use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::jumps::{has_recent, Group};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stand::{Rest, Stand};
@@ -1348,6 +1348,7 @@ impl App {
                     self.restyle();
                     self.wallpaper();
                 }
+                self.digits();
                 self.look_at_keyboard();
                 self.after(Tick::Display, 400);
             }
@@ -2102,12 +2103,21 @@ impl App {
 
     // The desktop around.
 
+    /// The digits that belong to the language where the user is.
+    fn digits(&mut self) {
+        let zero = util::zero_digit(smooth_core::i18n::language_code()).unwrap_or(smooth_core::i18n::zero());
+        if self.gfx.shared.set_locale(smooth_core::i18n::tag(), zero) {
+            self.dirty |= topic::ALL;
+        }
+    }
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
-        let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, sys.language));
+        let sys = self.st.look;
+        smooth_core::i18n::set_language(smooth_core::i18n::resolve(&self.st.cfg.general.language, sys.language));
         smooth_core::i18n::set_typed(&util::typed_languages());
-        self.gfx.shared.set_locale(smooth_core::i18n::tag());
+        self.digits();
+        self.st.rtl = smooth_core::i18n::rtl();
+        let cfg = &self.st.cfg;
         let dark = match cfg.look.theme {
             Theme::Dark => true,
             Theme::Light => false,
@@ -3652,7 +3662,7 @@ impl App {
                 let limit = |used| views::bar::limit(&self.st.cfg.ai, used);
                 match t {
                     Turn::NearlyOut if w.resets_at > now => {
-                        self.say(&pair(name, tr("limit nearly used up")), &pair(&what, format!("{}, {}", limit(w.used), tr("resets in {}").replace("{}", &smooth_core::i18n::span(w.resets_at - now)))))
+                        self.say(&pair(name, tr("limit nearly used up")), &pair(&what, limit(w.used) + comma() + &tr("resets in {}").replace("{}", &smooth_core::i18n::span(w.resets_at - now))))
                     }
                     Turn::NearlyOut => self.say(&pair(name, tr("limit nearly used up")), &pair(&what, limit(w.used))),
                     Turn::Fresh => self.say(&pair(name, tr("limit is back")), &what),

@@ -322,7 +322,7 @@ impl App {
         let row = if grid { clips::COLS } else { 1 };
         let last = n.saturating_sub(1);
         let on = self.st.clips.get(at).copied();
-        let to = match k {
+        let to = match self.ahead(k) {
             VK_UP if at >= row => at - row,
             // The last row may be a short one.
             VK_DOWN if at / row < last / row => (at + row).min(last),

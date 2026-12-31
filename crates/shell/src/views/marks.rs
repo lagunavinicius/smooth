@@ -76,18 +76,18 @@ pub fn known(maker: &str) -> Option<&'static str> {
     let maker = maker.to_lowercase();
     MARKS.iter().find(|m| m.0.split('|').any(|w| maker.contains(w))).map(|m| m.1)
 }
-fn outlines(mark: &str, r: Rect) -> Vec<Vec<(f32, f32)>> {
-    let k = r.h / 240.0;
+fn outlines(mark: &str, size: f32) -> Vec<Vec<(f32, f32)>> {
+    let k = size / 240.0;
     let points = |o: &str| {
         let n: Vec<f32> = o.split(' ').filter_map(|n| n.parse().ok()).collect();
-        n.as_chunks::<2>().0.iter().map(|[x, y]| (r.x + x * k, r.y + y * k)).collect()
+        n.as_chunks::<2>().0.iter().map(|[x, y]| (x * k, y * k)).collect()
     };
     mark.split(';').map(points).collect()
 }
 /// The mark of a service, or its first letter.
 pub fn draw(p: &Painter, maker: &str, r: Rect, col: Color) {
     match known(maker) {
-        Some(m) => p.contours(&outlines(m, r), col),
+        Some(m) => p.contours(&outlines(m, r.h), r, col),
         None => p.text(&maker.chars().next().unwrap_or('?').to_uppercase().collect::<String>(), r, Ui::style(r.h, 600, col, smooth_compose::Align::Center)),
     }
 }
@@ -95,12 +95,11 @@ pub fn draw(p: &Painter, maker: &str, r: Rect, col: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_core::rect;
 
     #[test]
     fn every_mark_is_whole_and_fits() {
         for (name, mark) in MARKS {
-            let all = outlines(mark, rect(0.0, 0.0, 240.0, 240.0));
+            let all = outlines(mark, 240.0);
             // No number was left out as unreadable.
             assert_eq!(all.iter().map(|o| o.len() * 2).sum::<usize>(), mark.split([' ', ';']).count(), "{name}");
             assert!(all.iter().flatten().all(|p| (0.0..=240.0).contains(&p.0) && (0.0..=240.0).contains(&p.1)), "{name}");

@@ -12,7 +12,7 @@ use smooth_compose::{Align, TextStyle};
 use smooth_core::color::Color;
 use smooth_core::config::Island;
 use smooth_core::date::countdown;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{comma, tr};
 use smooth_core::lyrics::{sung_at, Song};
 use smooth_core::spotify::{Device, Kind, Queue, Trouble};
 use smooth_core::{rect, Rect};
@@ -205,24 +205,20 @@ fn player(ui: &mut Ui, t: &Track, r: Rect, corner: f32) {
     a.cut_top(14.0);
     let row = below(ui, t, a);
     // Halfway between the other keys, where nothing has to make way for them.
-    let between = |n: f32| rect(row.x + 8.0 + (row.w - 16.0) * n / 4.0 - KEYS / 2.0, row.y, KEYS, KEYS);
-    heart(ui, between(0.5), false);
-    list(ui, between(3.5), false);
+    let [like, next] = [0.5, 3.5].map(|n| slot(ui, row, n));
+    heart(ui, like, false);
+    list(ui, next, false);
 }
 /// Where in the song it is, and the keys. Returns the row of these.
 fn below(ui: &mut Ui, t: &Track, mut a: Rect) -> Rect {
-    let c = ui.c;
     if t.duration > 0.0 {
         let mut row = a.cut_top(SEEK);
         row.h = 14.0;
         // An hour has more digits.
         let w = if t.duration < 3600.0 { 36.0 } else { 50.0 };
-        let (left, right) = (row.cut_left(w), row.cut_right(w));
         // Where it is in the song only the other device knows.
         if ui.st.gone.is_none() {
-            ui.text(&countdown(t.now() as i64), left, 11.5, 400, c.dim);
-            ui.right(&countdown(t.duration as i64), right, 11.5, 400, c.dim);
-            home::seek(ui, t, row);
+            home::progress(ui, t, row, w);
         }
     }
     let row = a.cut_top(KEYS);
@@ -304,14 +300,14 @@ fn songs(ui: &mut Ui, q: &Queue) {
     ui.text(tr("Up next"), a.cut_top(HEADING), 13.0, 600, c.dim);
     for s in &q.next {
         let r = a.cut_top(NEXT);
-        let (artists, long) = (s.artists.join(", "), countdown(s.seconds as i64));
+        let (artists, long) = (s.artists.join(comma()), countdown(s.seconds as i64));
         let mut row = r;
         // An hour has more digits.
         ui.right(&long, row.cut_right(if s.seconds < 3600 { 38.0 } else { 52.0 }), 11.5, 400, c.dim);
         row.cut_right(8.0);
         ui.text(&s.title, rect(row.x, row.y + 3.0, row.w, 20.0), 13.5, 600, c.text);
         ui.text(&artists, rect(row.x, row.y + 21.0, row.w, 18.0), 12.0, 400, c.dim);
-        let label = [s.title.as_str(), &artists, &long].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
+        let label = [s.title.as_str(), &artists, &long].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(comma());
         let s = ui.spot(r, &label, 0.0, Act::None);
         (s.role, s.glow) = (Role::Text, None);
     }
@@ -385,7 +381,7 @@ fn places(ui: &mut Ui, all: &[Device]) {
         }
         ui.text(name, rect(row.x, row.y + 3.0, row.w, 20.0), 13.5, 600, if off { c.faint } else { c.text });
         ui.text(more, rect(row.x, row.y + 21.0, row.w, 18.0), 12.0, 400, if d.active || coming { lit } else { c.dim });
-        let label = format!("{name}, {more}");
+        let label = format!("{name}{}{more}", comma());
         if d.active || off || coming {
             let s = ui.spot(r, &label, 0.0, Act::None);
             (s.role, s.glow) = (if d.active { Role::Radio(true) } else { Role::Text }, None);
@@ -444,6 +440,10 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+/// The place of the key `n` in their row. Those that point along the song stay in their order in every language, and so the others do.
+fn slot(ui: &Ui, row: Rect, n: f32) -> Rect {
+    ui.fixed(rect(row.x + 8.0 + (row.w - 16.0) * n / 4.0 - KEYS / 2.0, row.y, KEYS, KEYS), row)
+}
 /// All keys spread evenly, the outer glyphs in line with what is above them. Each has its place, whether the others are
 /// there or not. Shuffle and repeat are quieter, and only there where the player lets them be changed.
 fn keys(ui: &mut Ui, t: &Track, row: Rect) {
@@ -470,8 +470,7 @@ fn keys(ui: &mut Ui, t: &Track, row: Rect) {
     ];
     for (n, key) in all.into_iter().enumerate() {
         let Some((glyph, label, cmd, mode)) = key else { continue };
-        let x = row.x + 8.0 + (row.w - 16.0) * n as f32 / 4.0;
-        let r = rect(x - KEYS / 2.0, row.y, KEYS, KEYS);
+        let r = slot(ui, row, n as f32);
         let (size, ink) = match mode {
             Some(on) => (16.0, if on { lit } else { c.faint }),
             None if n == 2 => (26.0, c.text),
@@ -604,6 +603,31 @@ mod tests {
         assert!(st.song().is_some() && matches!(st.words(), Words::Coming));
         st.cfg.bar.music_top = false;
         assert!(st.song().is_none(), "there is no player for them");
+    }
+    #[test]
+    fn a_song_runs_from_left_to_right_in_every_language() {
+        use crate::ui::tests::Easel;
+        let (easel, mut st) = (Easel::new(), playing(true));
+        st.track = st.track.map(|t| Track { app: "Spotify.exe".into(), can_prev: true, can_next: true, ..t });
+        st.made_up_spotify(Some(true), None);
+        let look = |st: &State| easel.draw(st, on(1920.0), size(st, on(1920.0)), draw).spots;
+        let there = look(&st);
+        st.rtl = true;
+        let here = look(&st);
+        assert_eq!(here.len(), there.len());
+        let w = size(&st, on(1920.0)).0;
+        for (a, b) in here.iter().zip(&there) {
+            assert_eq!(a.label, b.label);
+            // Only the player as a whole goes to the other side.
+            assert!((a.r.y, a.r.w, a.r.h) == (b.r.y, b.r.w, b.r.h) && a.r.x >= 0.0 && a.r.right() <= w, "{}: {:?} {:?}", a.label, a.r, b.r);
+        }
+        let row = |all: &[Spot]| {
+            let mut row: Vec<_> = all.iter().filter(|s| matches!(s.act, Act::Media(_)) || s.label == "Like" || s.label == "Up next").map(|s| (s.r.x as i32, s.label.clone())).collect();
+            row.sort();
+            row.into_iter().map(|s| s.1).collect::<Vec<_>>()
+        };
+        assert!(row(&there).len() >= 5);
+        assert_eq!(row(&here), row(&there));
     }
     #[test]
     fn a_heart_a_queue_and_devices_move_nothing() {

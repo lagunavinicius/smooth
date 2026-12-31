@@ -70,7 +70,7 @@ pub mod topic {
 
 /// What a surface is called, for those who cannot see it.
 pub fn title(st: &State, w: &What) -> String {
-    use smooth_core::i18n::tr;
+    use smooth_core::i18n::{comma, tr};
     match w {
         What::Music => tr("Music").into(),
         What::Home => tr("Home").into(),
@@ -87,16 +87,16 @@ pub fn title(st: &State, w: &What) -> String {
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
-        What::Settings(Page::Island(i)) => format!("{}, {}", settings::island_name(*i), tr("Settings")),
+        What::Settings(Page::Island(i)) => settings::island_name(*i).to_string() + comma() + tr("Settings"),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::System) => tr("System tools").into(),
         What::Menu(Menu::Islands) => tr("The islands of the bar").into(),
-        What::Menu(Menu::Island(i)) => format!("{}, {}", settings::island_name(*i), tr("Menu")),
+        What::Menu(Menu::Island(i)) => settings::island_name(*i).to_string() + comma() + tr("Menu"),
         What::Menu(Menu::Choices(i)) => settings::island_name(*i).into(),
-        What::Menu(Menu::Part(i, p)) => format!("{}, {}", settings::island_name(*i), island::part_name(*p)),
+        What::Menu(Menu::Part(i, p)) => settings::island_name(*i).to_string() + comma() + island::part_name(*p),
         What::Menu(Menu::End(p)) => menu::ending(st, p),
         What::Menu(Menu::Reset(p)) => settings::reset(*p).0.into(),
         What::Menu(Menu::Gather) => tr("Put all islands back in their places?").into(),

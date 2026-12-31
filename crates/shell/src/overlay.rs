@@ -1151,7 +1151,8 @@ impl Overlay {
         let grows = popover.as_ref().map_or(grow, |p| if centred(st, &p.what) { (0.5, 0.5) } else { edge_of(p).anchor() });
         self.owners = [&popover, &menu].map(|p| p.as_ref().and_then(|p| loner(st, self.m.id, p)));
         // Where the island has no room in the row, it comes from the end of that.
-        let end = || edge.place((cx.ctx.w, cx.ctx.h), Seat { at: edge.turn((cx.ctx.w, cx.ctx.h)).0, ..Default::default() });
+        let last = if layout::mirrored(st) { 0.0 } else { edge.turn((cx.ctx.w, cx.ctx.h)).0 };
+        let end = || edge.place((cx.ctx.w, cx.ctx.h), Seat { at: last, ..Default::default() });
         let from = out.iter().find(|p| p.0 == Island::Notifications).map_or_else(end, |p| p.1);
         let arrival = (arrives == Some(Arrives::Beside)).then_some(Panel { what: What::Arrival, monitor: self.m.id, from, owner: None });
         // What is open is not to be covered by it.
@@ -1164,7 +1165,8 @@ impl Overlay {
         let slots = [
             (&mut self.pop, popover, grows),
             (&mut self.sheet, sheet, if at_bar { grow } else { (0.5, 0.5) }),
-            (&mut self.menu, menu, (0.0, 0.0)),
+            // It opens to where one reads on.
+            (&mut self.menu, menu, (st.rtl as u8 as f32, 0.0)),
             (&mut self.note, card, (0.5, 0.5)),
             (&mut self.arrival, arrival, arrival_foot),
             (&mut self.tip, tip, tip_foot),
@@ -1731,7 +1733,7 @@ impl Overlay {
         }
         let Some(tray) = self.surface(Slot::Bar(Island::Tray)).filter(|s| s.rect.inset(-14.0, -14.0).contains(x, y)) else { return TrayDrop::Keep };
         // The gap for the one on the pointer does not count.
-        let along = |p: (f32, f32)| bar.edge_of(Island::Tray).turn(p).0;
+        let along = |p: (f32, f32)| bar.edge_of(Island::Tray).turn(p).0 * if layout::leftward(st, Island::Tray) { -1.0 } else { 1.0 };
         let centres = tray.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref()?, along(p.r.offset(tray.rect.x, tray.rect.y).center_point())))).filter(|p| p.0 != key);
         TrayDrop::Pin(centres.filter(|p| p.1 > along((x, y))).map(|p| p.0.clone()).next())
     }
@@ -2043,7 +2045,8 @@ impl Overlay {
         let time = motion.flight();
         let k = self.scale;
         let pill = self.surface(Slot::Bar(Island::Pill)).filter(|s| !time.is_zero() && self.shows(Island::Pill) && matches!(s.what, What::Island(_)))?.rect;
-        let to = px(views::bar::shot_place(st)?.offset(pill.x, pill.y), k);
+        let place = views::bar::shot_place(st)?;
+        let to = px(if st.rtl { place.mirror(pill.w) } else { place }.offset(pill.x, pill.y), k);
         // As large as the pointer can hold, and all of it on the screen.
         let w = (f.width * k).min(self.m.w as f32 / 3.0);
         let h = w * to.h / to.w;

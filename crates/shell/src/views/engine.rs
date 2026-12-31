@@ -62,14 +62,15 @@ pub fn draw(ui: &mut Ui, a: &mut Rect) -> bool {
     } else {
         let mut top = a.cut_top(36.0);
         a.cut_top(10.0);
-        let mut keys = top.cut_right(3.0 * 36.0 + 2.0 * 6.0);
+        let keys = top.cut_right(3.0 * 36.0 + 2.0 * 6.0);
         top.cut_right(8.0);
         ui.field(top, Field::Wallpapers, tr("Find a wallpaper"), Some(g::SEARCH), 13.0);
         // It does not say whether it is paused, so both are there, and neither looks switched on.
-        for (glyph, name, what) in [(g::PAUSE, tr("Pause"), Control::Pause), (g::PLAY, tr("Play"), Control::Play), (g::NEXT, tr("Next in the playlist"), Control::Next(None))] {
-            let s = ui.button(keys.cut_left(36.0), Some(glyph), "", Kind::Normal, Act::Engine(Ask::Control(what)));
+        let all = [(g::PAUSE, tr("Pause"), Control::Pause), (g::PLAY, tr("Play"), Control::Play), (g::NEXT, tr("Next in the playlist"), Control::Next(None))];
+        for (n, (glyph, name, what)) in all.into_iter().enumerate() {
+            let r = ui.fixed(rect(keys.x + n as f32 * 42.0, keys.y, 36.0, keys.h), keys);
+            let s = ui.button(r, Some(glyph), "", Kind::Normal, Act::Engine(Ask::Control(what)));
             (s.label, s.tip) = (name.into(), Some(name.into()));
-            keys.cut_left(6.0);
         }
         match shown(st).len() {
             0 => ui.empty(*a, g::SEARCH, tr("Nothing found"), st.draft(Field::Wallpapers)),
@@ -135,13 +136,13 @@ pub mod tests {
         gfx.offscreen(w as u32, h as u32, 1.0, |p| {
             let mut ui = Ui::new(p, st, CTX);
             views::draw(&mut ui, what);
-            chrome = ui.out;
+            chrome = ui.done();
             if let Some((r, total)) = chrome.body {
                 p.clip(r);
                 p.inner(rect(r.x, r.y, r.w, total), |p| {
                     let mut ui = Ui::new(p, st, CTX);
                     views::body(&mut ui, what);
-                    list = ui.out;
+                    list = ui.done();
                 });
                 p.unclip();
             }

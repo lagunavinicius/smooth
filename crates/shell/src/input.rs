@@ -12,6 +12,7 @@ use crate::ui::{g, Role, Spot};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
+use smooth_compose::reading::starts_rtl;
 use smooth_core::arrange::{Arrangement, Slot as Row};
 use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
 use smooth_core::drag::{At as Where, End};
@@ -1023,7 +1024,12 @@ impl App {
         }
     }
 
+    /// Whether that slider fills up from the right. A song runs from left to right in every language.
+    fn leftward(&self, s: &Slide) -> bool {
+        self.st.rtl && !matches!(s, Slide::Seek)
+    }
     fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
+        let x = if self.leftward(s) { r.x + r.right() - x } else { x };
         let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
         self.slide_to(s, v.clamp(0.0, 1.0));
     }
@@ -1144,14 +1150,16 @@ impl App {
         let x = edge.turn(at).0;
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let start = edge.turn((s.rect.x, s.rect.y)).0;
+        // In the order of the icons, which can be from right to left.
+        let way = if crate::layout::leftward(&self.st, Island::Apps) { -1.0 } else { 1.0 };
         let all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.app()?))).collect();
         let Some(from) = all.iter().position(|c| *c.1 == key) else { return };
-        let centres: Vec<(String, f32)> = all.iter().map(|(p, _, id)| (id.to_string(), edge.turn(p.r.center_point()).0 + start)).collect();
+        let centres: Vec<(String, f32)> = all.iter().map(|(p, _, id)| (id.to_string(), way * (edge.turn(p.r.center_point()).0 + start))).collect();
         // Not over the Start button or another island.
-        let at = x.clamp(centres[0].1, centres[centres.len() - 1].1) - start;
+        let at = way * (way * x).clamp(centres[0].1, centres[centres.len() - 1].1) - start;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.carry(edge, &key, at, scale));
         // The others make room.
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
+        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, way * x);
         // The windows of an app stay together.
         if centres[to].0 != centres[from].0 {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
@@ -1293,7 +1301,10 @@ impl App {
         // One that comes back from elsewhere has none yet.
         let now = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))).unwrap_or((Bar::ZONES.len(), 0));
         let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
-        let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, s.edge.turn((s.ctx.w, s.ctx.h)).0, GAP, bar.distance);
+        let whole = s.edge.turn((s.ctx.w, s.ctx.h)).0;
+        // From where the bar begins.
+        let x = if crate::layout::mirrored(&self.st) { whole - x } else { x };
+        let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, whole, GAP, bar.distance);
         before.behind(i, to.0, &others[to.0].iter().map(|k| k.kind).collect::<Vec<_>>(), to.1)
     }
 
@@ -1514,17 +1525,26 @@ impl App {
         if self.composing() {
             self.cancel_ime();
         }
-        let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
+        let Some((r, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.offset(s.rect.x, 0.0), q))) else { return };
         let sh = self.gfx.shared.clone();
         let masked = self.st.masked(f);
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
         let shown = if masked { "•".repeat(t.len()) } else { t.text.clone() };
-        t.place(sh.char_at(&shown, size, 400, x - left), select);
+        let rtl = starts_rtl(&shown);
+        // The text ends at the right edge in a mirrored layout, whichever way it is read itself.
+        let left = if self.st.rtl { r.right() - sh.typed(&shown, size, 400, rtl) } else { r.x };
+        t.place(sh.char_at(&shown, size, 400, x - left, rtl), select);
         self.dirty |= topic::EDIT;
+    }
+    /// Whether what is in a field is read from right to left. An empty one waits for the language of the interface.
+    fn reads_left(&self, f: Field) -> bool {
+        let text = self.st.drafts.get(&f).map_or("", |t| &t.text);
+        !self.st.masked(f) && if text.is_empty() { self.st.rtl } else { starts_rtl(text) }
     }
     /// Typing into a field; `true` when it changed the text.
     fn edit_key(&mut self, f: Field, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         let host = self.link_host();
+        let k = if self.reads_left(f) { turned(k) } else { k };
         let t = self.st.drafts.entry(f).or_default();
         let before = t.text.clone();
         match k {
@@ -1695,7 +1715,7 @@ impl App {
             }
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
-            VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k == VK_RIGHT) => return,
+            VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k) => return,
             // The letters stand in rows, other menus are read down.
             VK_UP | VK_DOWN if menu && !letters => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
@@ -1757,8 +1777,17 @@ impl App {
             _ => {}
         }
     }
+    /// The arrow that means the same in a row that begins at the right.
+    pub fn ahead(&self, k: VIRTUAL_KEY) -> VIRTUAL_KEY {
+        if self.st.rtl {
+            turned(k)
+        } else {
+            k
+        }
+    }
     /// Ctrl and an arrow move the pin that has the focus.
     fn move_tile(&mut self, k: VIRTUAL_KEY) -> bool {
+        let k = self.ahead(k);
         let Some((w, slot, p)) = self.focus else { return false };
         let Some(Act::StartTile(tile)) = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|s| s.0.act.clone()) else { return false };
         let folder = self.st.start_folder;
@@ -1778,14 +1807,17 @@ impl App {
         true
     }
     /// From the search field to the buttons of the selected result, and back. `false`: the arrow belongs to the text.
-    fn search_side(&mut self, right: bool) -> bool {
+    fn search_side(&mut self, k: VIRTUAL_KEY) -> bool {
+        // In the field the text says which way is on.
+        let leftward = if self.focus.is_none() { self.reads_left(Field::Search) } else { self.st.rtl };
+        let on = (k == VK_RIGHT) != leftward;
         let Some((n, slot)) = self.front() else { return false };
         let Some(s) = self.screens[n].surface(slot) else { return false };
         let order = s.page.order();
         let open = order.iter().position(|p| s.page.spot(*p).is_some_and(|spot| opens_result(&spot.act, spot.role, self.st.selected)));
         let Some(open) = open else { return false };
         let focus = self.focus.filter(|f| f.1 == slot).and_then(|f| order.iter().position(|p| *p == f.2));
-        if right {
+        if on {
             if focus.is_none() && !self.st.drafts.get(&Field::Search).is_some_and(at_end) {
                 return false;
             }
@@ -1910,7 +1942,7 @@ impl App {
         if matches!(slot, Slot::Bar(i) if self.st.cfg.bar.edge_of(i).upright()) {
             r.center_point()
         } else {
-            (r.x, r.bottom())
+            (if self.st.rtl { r.right() } else { r.x }, r.bottom())
         }
     }
     fn press_focus(&mut self, menu: bool) {
@@ -1931,7 +1963,7 @@ impl App {
         let Some((w, slot, p)) = self.focus else { return false };
         let Some(n) = self.index(w) else { return false };
         let Some((Act::Slide(s), v)) = self.screens[n].spot(slot, p).map(|(s, _)| (s.act.clone(), s.value)) else { return false };
-        self.slide_to(&s, (v + by).clamp(0.0, 1.0));
+        self.slide_to(&s, (v + if self.leftward(&s) { -by } else { by }).clamp(0.0, 1.0));
         self.slide_end(&s);
         true
     }
@@ -2212,7 +2244,7 @@ impl App {
     }
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
         let filter = !self.st.draft(Field::Filter).is_empty();
-        match k {
+        match self.ahead(k) {
             VK_ESCAPE => return self.end_switch(true),
             VK_LEFT => return self.choose(-1),
             VK_RIGHT => return self.choose(1),
@@ -2536,7 +2568,8 @@ impl App {
         }
         if load == Load::Files && slot == Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked && self.screens[n].stand(Island::Apps) == Stand::Out && drop::programs(&names()) {
             let s = self.screens[n].surface(slot)?;
-            let along = |p: (f32, f32)| self.st.cfg.bar.edge_of(Island::Apps).turn(p).0;
+            let way = if crate::layout::leftward(&self.st, Island::Apps) { -1.0 } else { 1.0 };
+            let along = |p: (f32, f32)| way * self.st.cfg.bar.edge_of(Island::Apps).turn(p).0;
             let at = along((x - s.rect.x, y - s.rect.y));
             let mut before = s.page.out.spots.iter().filter(|p| along(p.r.center_point()) < at).filter_map(|p| p.act.app().cloned());
             return Some(Goal::Pin(before.next_back()));
@@ -2654,6 +2687,13 @@ fn peek_change(current: Option<isize>, target: Option<isize>, inside: bool) -> P
     }
 }
 
+fn turned(k: VIRTUAL_KEY) -> VIRTUAL_KEY {
+    match k {
+        VK_LEFT => VK_RIGHT,
+        VK_RIGHT => VK_LEFT,
+        k => k,
+    }
+}
 fn at_end(t: &TextBox) -> bool {
     t.anchor == t.caret && t.caret == t.len()
 }

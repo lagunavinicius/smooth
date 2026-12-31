@@ -7,7 +7,7 @@ use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::calls::Call;
 use smooth_core::config::Island;
-use smooth_core::i18n::{pair, tr};
+use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::thumbs::Button;
 
@@ -86,7 +86,7 @@ pub fn detail(st: &State) -> String {
     if all.is_empty() {
         String::new()
     } else {
-        pair(tr("In a call"), all.join(", "))
+        pair(tr("In a call"), all.join(comma()))
     }
 }
 

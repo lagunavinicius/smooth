@@ -7,6 +7,7 @@ pub mod notch;
 pub mod painter;
 pub mod parts;
 pub mod play;
+pub mod reading;
 mod seam;
 pub mod thumbs;
 

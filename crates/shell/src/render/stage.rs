@@ -87,8 +87,13 @@ pub fn paint(gfx: &Rc<Gfx>, st: &mut State, name: &str, wall: Option<&str>, (w, 
         let mut ui = Ui::new(p, look, ctx);
         ui.c = look.black;
         views::draw(&mut ui, &What::Stage);
-        let (dots, others): (Vec<_>, Vec<_>) = ui.out.sprites.into_iter().partition(|s| matches!(s.draw, Drawn::Dot(_)));
-        dots.iter().chain(&others).for_each(|s| draw_sprite(p, &look.black, &s.draw, s.r));
+        let (dots, others): (Vec<_>, Vec<_>) = ui.done().sprites.into_iter().partition(|s| matches!(s.draw, Drawn::Dot(_)));
+        for s in dots.iter().chain(&others) {
+            p.inner(s.r, |p| {
+                p.mirror(look.rtl && matches!(s.draw, Drawn::Tag(_)));
+                draw_sprite(p, &look.black, &s.draw, p.area())
+            });
+        }
         let mut open = |what: What, r: Rect| {
             let radius = views::radius(look, &what, (r.w, r.h));
             backdrop(p, soft.as_ref(), r, radius, (w, h));

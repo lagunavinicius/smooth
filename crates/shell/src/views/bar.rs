@@ -10,7 +10,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{pair, plural, span, tr};
+use smooth_core::i18n::{comma, pair, plural, span, tr};
 use smooth_core::stand;
 use smooth_core::stash::StashKind;
 use smooth_core::usage::{seats, Plan, Window};
@@ -236,12 +236,12 @@ pub fn offered(st: &State) -> Option<u64> {
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
     match i {
-        Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(part(s.mem_used, s.mem_total)), bytes(s.mem_used)),
+        Island::Memory if s.mem_total > 0 => percent(part(s.mem_used, s.mem_total)) + comma() + &bytes(s.mem_used),
         Island::Cpu => percent(s.cpu),
         Island::Gpu => match gpu(st) {
             (None, _) => String::new(),
             (Some(g), GpuShows::Load) => percent(g.load),
-            (Some(g), GpuShows::Memory) => format!("{}, {}", percent(part(g.used, g.total)), bytes(g.used)),
+            (Some(g), GpuShows::Memory) => percent(part(g.used, g.total)) + comma() + &bytes(g.used),
             (Some(g), GpuShows::Temperature) => g.celsius.map(|t| temperature(st, t)).unwrap_or_default(),
         },
         Island::Disk => disk(st).map_or(String::new(), |d| {
@@ -252,10 +252,10 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                     DiskShows::Activity => tr("{} active").replace("{}", &percent(d.busy)),
                 }
         }),
-        Island::Network => format!("{} {}, {} {}", tr("Download"), speed(&st.cfg.bar, s.down), tr("Upload"), speed(&st.cfg.bar, s.up)),
+        Island::Network => format!("{} {}{}{} {}", tr("Download"), speed(&st.cfg.bar, s.down), comma(), tr("Upload"), speed(&st.cfg.bar, s.up)),
         Island::Batteries => {
             let one = |d: &Peripheral| [d.name.as_str(), &device_level(d), battery_state(d)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-            st.device_batteries().iter().map(one).collect::<Vec<_>>().join(", ")
+            st.device_batteries().iter().map(one).collect::<Vec<_>>().join(comma())
         }
         Island::Ai => {
             let all: Vec<_> = on_bar(st)
@@ -264,13 +264,13 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                     all.into_iter().map(|w| pair(format!("{} {}", p.name, super::widgets::window_name(&w)), limit(&st.cfg.ai, w.used))).chain(b)
                 })
                 .collect();
-            all.join(", ")
+            all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Notifications => super::notices::detail(st),
         Island::Call => super::call::detail(st),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
-            Some(w) if st.cfg.pill.at_rest == AtRest::Weather => format!("{}, {}", degrees(st, w.temp), super::widgets::sky_name(w.sky)),
+            Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
         },
         _ => String::new(),
@@ -544,7 +544,7 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Network => Some(st.net.name.clone()),
         Symbol::Sound if st.sound.muted => Some(tr("Muted").to_string()),
         Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
-        Symbol::Battery => st.battery.as_ref().map(|b| format!("{}, {}", smooth_core::i18n::percent(b.percent), super::quick::battery(b))),
+        Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
         _ => None,
     };
     symbols(st).iter().filter_map(words).collect()
@@ -564,6 +564,15 @@ pub fn other_tray(st: &State, ctx: Ctx) -> Vec<usize> {
     all
 }
 
+/// The edge of the screen an island opens from, for what is painted: in a language that is read from right to left the painter turns
+/// both sides around, but what is upright stays where it is.
+fn edge(st: &State, i: Island) -> Edge {
+    match st.cfg.bar.edge_of(i) {
+        Edge::Left if st.rtl => Edge::Right,
+        Edge::Right if st.rtl => Edge::Left,
+        e => e,
+    }
+}
 /// The middle of a slot, so long along the bar and so deep.
 fn cell(slot: Rect, edge: Edge, long: f32, deep: f32) -> Rect {
     let (w, h) = edge.turn((long, deep));
@@ -576,7 +585,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if pins.is_empty() && !others {
         return;
     }
-    let edge = st.cfg.bar.edge_of(Island::Tray);
+    let edge = edge(st, Island::Tray);
     f.gap(5.0);
     if others {
         f.add(28.0, |ui, r| {
@@ -613,7 +622,7 @@ pub fn desk_name(st: &State, n: usize) -> String {
     }
 }
 fn desks(f: &mut Flow, st: &State) {
-    let (c, edge) = (f.c, st.cfg.bar.edge_of(Island::Desktops));
+    let (c, edge) = (f.c, edge(st, Island::Desktops));
     f.gap(8.0);
     for (n, d) in st.desks.all.iter().enumerate() {
         let on = n == st.desks.shown;
@@ -749,7 +758,7 @@ fn content(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let rings = if st.cfg.status.devices { rings(st.device_batteries()) } else { vec![] };
             if !rings.is_empty() {
                 let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
-                chunk(f, "Bluetooth", words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
+                chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
                     for (n, (d, v)) in rings.iter().enumerate() {
                         f.gap(if n > 0 { 7.0 } else { 0.0 });
                         f.add(20.0, |ui, r| {
@@ -763,7 +772,7 @@ fn content(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let shown = symbols(st);
             if !shown.is_empty() {
                 let words = status(st);
-                chunk(f, tr("Quick settings"), words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                     for (n, s) in shown.iter().enumerate() {
                         if n > 0 {
                             f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
@@ -803,7 +812,7 @@ fn content(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let long = smooth_core::i18n::long_date(day);
             let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
-            chunk(f, tr(name), format!("{long}, {}", st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
+            chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
                 let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
                 if f.down {
                     return lines(f, if clock { &time } else { "" }, &date);
@@ -1129,7 +1138,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
-    let (c, edge) = (f.c, st.cfg.bar.edge_of(Island::Apps));
+    let (c, edge) = (f.c, edge(st, Island::Apps));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
     f.gap(5.0);
@@ -1166,7 +1175,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.text(&name, rect(r.right() - 2.0, r.y, title - 6.0, r.h), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
             }
             let alert = st.alert(t);
-            let open = if t.windows.is_empty() || key != t.id { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
+            let open = if t.windows.is_empty() || key != t.id { String::new() } else { comma().to_string() + &plural(t.windows.len() as u64, "window", "windows") };
             let s = ui.spot(cell(all, edge, SLOT + title - 4.0, 34.0), &format!("{name}{open}"), 11.0, act);
             s.alt = menu;
             let progress = st.progress(t);
@@ -1262,7 +1271,7 @@ pub fn greeting(st: &State) -> String {
     if name.is_empty() {
         hello.into()
     } else {
-        format!("{hello}, {name}")
+        format!("{hello}{}{name}", comma())
     }
 }
 /// What the pill says while nothing is going on.
@@ -1378,7 +1387,7 @@ fn media_in_pill(f: &mut Flow, st: &State, ctx: Ctx) {
             let a = ui.p.area();
             let line = rect(a.h / 2.0, a.h - 4.5, a.w - a.h, 2.0);
             ui.p.fill(line, 1.0, c.track);
-            ui.p.fill(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), 1.0, music_color(st, &c));
+            ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), line), 1.0, music_color(st, &c));
         });
     }
     cover(f, st, t, &IN_PILL);
@@ -1404,7 +1413,12 @@ fn media_in_pill(f: &mut Flow, st: &State, ctx: Ctx) {
         step
     };
     let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
-    for (can, glyph, label, cmd) in [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)] {
+    let mut all = [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)];
+    if st.rtl {
+        // A song runs from left to right in every language.
+        all.reverse();
+    }
+    for (can, glyph, label, cmd) in all {
         f.add(step, |ui, r| {
             let r = r.center(30.0, 30.0);
             if can {
@@ -1623,7 +1637,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(18.0);
             f.icon(g::KEY, 14.0, c.dim);
             f.gap(9.0);
-            f.text(&spaced(&k.digits), 16.0, 600, c.text);
+            // With the digits that have to be typed.
+            let digits = spaced(&k.digits);
+            f.add(f.sh.typed(&digits, 16.0, 600, false).ceil() + 1.0, |ui, r| ui.p.typed(&digits, r, 16.0, 600, c.text, false));
             f.gap(10.0);
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
@@ -1741,7 +1757,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                 f.add(2.0, |ui, r| {
                     let r = r.center(26.0, 2.0);
                     ui.p.fill(r, 1.0, c.track);
-                    ui.p.fill(rect(r.x, r.y, (r.w * (t.now() / t.duration) as f32).max(2.0), r.h), 1.0, music_color(st, &c));
+                    ui.p.fill(ui.fixed(rect(r.x, r.y, (r.w * (t.now() / t.duration) as f32).max(2.0), r.h), r), 1.0, music_color(st, &c));
                 });
             }
             f.gap(6.0);
@@ -1875,9 +1891,10 @@ pub fn code(ui: &mut Ui) {
     let total = n as f32 * w + (n as f32 - 1.0) * gap + if half < n { mid - gap } else { 0.0 };
     let mut x = row.cx() - total / 2.0;
     for (i, ch) in k.digits.chars().enumerate() {
-        let r = rect(x, row.y, w, row.h);
+        let r = ui.fixed(rect(x, row.y, w, row.h), row);
         ui.plate(r, 13.0, if k.copied { c.good.alpha(0.22) } else { c.card });
-        ui.center(&ch.to_string(), r, 28.0, 600, if k.copied { c.good } else { c.text });
+        let ch = ch.to_string();
+        ui.p.typed(&ch, r.center(ui.p.shared().typed(&ch, 28.0, 600, false), r.h), 28.0, 600, if k.copied { c.good } else { c.text }, false);
         x += w + if i + 1 == half { mid } else { gap };
     }
     let b = a.cut_bottom(38.0);

@@ -786,7 +786,8 @@ fn thumb_buttons(ui: &mut Ui, w: &Win, r: Rect) {
     let wide = ((r.w - (n - 1.0) * GAP) / n).floor().min(36.0);
     let row_at = r.center(n * wide + (n - 1.0) * GAP, r.h);
     for (i, b) in row.shown().enumerate() {
-        let r = rect(row_at.x + i as f32 * (wide + GAP), r.y, wide, r.h);
+        // In the order of the program: mostly they are the keys of a player.
+        let r = ui.fixed(rect(row_at.x + i as f32 * (wide + GAP), r.y, wide, r.h), row_at);
         let q = (r.h / 2.0).min(14.0);
         if !b.bare && !b.still {
             ui.plate(r, q, c.track);
