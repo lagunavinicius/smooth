@@ -1,0 +1,188 @@
+A detail lies on the edge, or floats until a window is there
+A line over windows
+A program that is already open when Smooth starts may have to be restarted once before its calls are seen.
+A right-click on an island shows its choices too.
+Active now
+Add songs to the queue in Spotify
+Agree on Spotify's page, then come back
+All islands are on the screen
+All islands back to their places
+All settings of this island
+Already small
+Always visible
+Another kind of device
+Another one disconnects the account
+Arrange
+Arrange the islands
+As the bar
+As the bar does
+Away from the edges there are no details. Point at a summary and the island comes out.
+Back to the bar
+Back to the top of the screen
+Black
+Brief
+Bring to the front
+Call
+Can only be chosen in Spotify
+Capsule
+Choose some in Wallpaper Engine
+Clean screen
+Click to open the prompt
+Colour
+Complete
+Computer
+Connect Spotify
+Connect again in the settings of the music island
+Connected to Spotify
+Convert
+Curve
+Device batteries
+Discard
+Drag islands along the bar to arrange them, or away from it to put them anywhere.
+Drag one to the screen or click its eye
+Drag them anywhere. They snap to the edges, the middle and other islands.
+Everything
+Files cannot be opened with {}
+Find a wallpaper
+Forget what the search has learned
+Forget what the search has learned?
+GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.
+Hidden islands
+In a call
+It has several pictures
+It is spotify.bin in the folder with your data
+It stands where you dragged it
+Its page to sign in opens in your browser
+Its wallpapers are here once it runs
+Keep arranging
+Keep for later
+Last known
+Leave without saving?
+Like
+Lock the islands
+Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill, their island or login codes need them.
+Lyrics beside the player
+Moving here…
+Music at the top of the screen
+Music players
+New message
+New ones come out here instead of in the pill
+Next in the playlist
+No device battery readings
+No device was found
+No icon is pinned
+No wallpapers yet
+Nobody is signed in to Spotify. Connect in the settings of the music island.
+Not quite disconnected
+Nothing came back from the browser. If it showed an error, compare the Client ID and the redirect address with the dashboard.
+Nothing is up next
+On a bar at the side of the screen an island is always whole. Drag it off the bar, and it can be a summary or a detail there too.
+On an island of its own instead of in the pill
+On the whole screen, and nothing is kept until you save it
+One file
+Only a detail
+Only there during a call, with the buttons of its program
+Only what you switch on: weather (Open-Meteo), lyrics (lrclib.net), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.
+Only where the islands are and how they rest. What else you chose for them stays, and you can undo it.
+Only who it is from
+Open Wallpaper Engine
+Outside of here none of them moves by accident
+Phone or tablet
+Play on another device
+Plays on another device
+Point at a summary or a detail and the island comes out. Under a window a summary becomes a detail.
+Put all islands back in their places?
+Put away
+Put back
+Put it away
+Ready in the stash
+Ready-made modes
+Redirect address
+Redo
+Release to put it away
+Release to snap here
+Repeat
+Repeat one song
+Restore
+Restore the default
+Restore the default?
+Right-click a message to choose it for one app
+Save
+Sends title, artist and length of each song to lrclib.net
+Show in the pill
+Show only who it is from
+Shuffle
+Smaller
+Smooth was not connected. You can close this page.
+Speaker
+Spotify asks for a pause. Try again in {}.
+Spotify cannot be reached. Check the internet connection and try again.
+Spotify did not confirm it. The list shows what is active.
+Spotify does not allow this. It takes Premium, and the account has to be among the users of your app in the dashboard.
+Spotify does not know this Client ID. Copy it from the dashboard once more.
+Spotify gave an answer that Smooth does not understand. Try again later.
+Spotify has a problem of its own. Try again later.
+Spotify has ended the connection
+Spotify has ended the connection, as it does after 180 days. Connect again.
+Spotify has to be open on the other device.
+Spotify is left alone until you connect an account. From then on, while the player of the music island is open and Spotify's own app plays, Spotify is asked which song that is and whether you like it, and what is up next if you want to see it. When you open the list of your devices, Spotify is asked for it, and told which one you choose. The sign-in stays encrypted on this PC until you disconnect.
+Spotify is not active on any device. Play a song there first.
+Spotify is not connected
+Spotify was at another song. Try again.
+Spotify's dashboard for developers
+Start Wallpaper Engine
+Starting…
+Summary
+Switch islands on or off and choose what each one shows
+TV
+Take off the bar
+That you are in a call is only known while it lasts, from the microphone and the buttons of the program. It is neither written down nor sent anywhere.
+The bar is at the top, so the pill shows the music. With the bar at the bottom, the music can have an island of its own.
+The browser did not open. Choose a default browser in Windows, then connect once more.
+The devices did not come
+The islands of the bar
+The old sign-in could not be deleted
+The picture is too large
+The queue did not come
+The settings of the music island say why
+The sign-in could not be deleted, so the next start would find it. Try again.
+The sign-in is kept encrypted on this PC
+The sign-in was cancelled.
+The volume here is that of this PC.
+There is nothing to see of this island until an icon is pinned
+This cannot be liked on Spotify.
+This device is gone. Open Spotify on it.
+This is not a Client ID. One has 32 letters and digits
+This takes Premium, or the device does not allow it.
+Those you dragged somewhere else
+Undo
+Up next
+Upright at the side
+Waiting for the browser…
+Wallpaper Engine covers these pictures
+Wallpaper Engine is not running
+Wallpaper Engine runs as administrator
+What a message shows
+What it says goes one below the other
+What it shows
+What programs send comes out of the island of the notifications. This is for everything else.
+What you chose before for the same letters
+What you chose for them stays
+What you copied is not encrypted
+What you have changed here would be lost.
+What you type in the search to open an app or a setting is remembered in that folder as well, so that it comes first the next time.
+When not in use
+Windows could not do it, so the list is saved as it is
+Windows did not let Smooth wait for the browser or keep the sign-in. Restart Smooth, then connect once more.
+Windows does not let others control it
+Windows is waiting for your permission
+With Spotify Premium the player gets a heart for the song and a list of what is up next. The music can also go on playing on another device, such as a phone or a speaker. For this Spotify wants you to have an app of your own there: create one in the dashboard, tick Web API, give it the redirect address below, and copy its Client ID to here. Nobody asks for the Client Secret.
+Without any the island is not there. While it is on the bar, Windows shows no banners, except for calls, alarms and reminders.
+Without what lies on other computers
+Working…
+You can close this page and go back to Smooth.
+You have declined on Spotify's page. If you did not mean to, connect once more.
+Your apps, files and settings stay as they are
+new message|new messages
+picture could not be converted|pictures could not be converted
+puts it back

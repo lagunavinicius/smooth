@@ -14,7 +14,7 @@ use smooth_compose::Bitmap;
 use smooth_core::config::Island;
 use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{pair, plural, tr};
 use smooth_core::rect;
 use smooth_core::secrets::looks_secret;
 use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
@@ -81,12 +81,12 @@ fn outcome(files: &[String], failed: &[Failed]) -> Option<(String, String)> {
         if why.is_empty() {
             f.name.clone()
         } else {
-            format!("{}: {why}", f.name)
+            pair(&f.name, why)
         }
     };
     let left = match bad[..] {
         [] if small.is_empty() => None,
-        [] => Some(format!("{}: {}", clips::names(&small), tr("Already small"))),
+        [] => Some(pair(clips::names(&small), tr("Already small"))),
         [f] => Some(why(f)),
         [f, ..] => Some(format!("{} ({})", plural(bad.len() as u64, "picture could not be converted", "pictures could not be converted"), why(f))),
     };

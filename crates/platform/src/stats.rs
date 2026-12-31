@@ -382,6 +382,8 @@ mod tests {
     fn this_process_is_found_with_what_it_uses() {
         let mut s = Sampler::default();
         s.top(1, By::Cpu, &HashSet::new());
+        // Windows counts in steps of up to 16 ms, so over a shorter time the sum would say anything.
+        std::thread::sleep(std::time::Duration::from_millis(300));
         let me = std::process::id();
         let all = s.top(usize::MAX, By::Memory, &[me].into());
         let own = all.iter().find(|p| p.all.iter().any(|i| i.pid == me)).unwrap();

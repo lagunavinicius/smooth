@@ -6,7 +6,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::{Align, TextStyle};
 use smooth_core::config::Island;
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{pair, plural, tr};
 use smooth_core::notices::{Notice, Shown};
 use smooth_core::toast::callers;
 use smooth_core::{rect, Rect};
@@ -81,18 +81,22 @@ fn words(n: &Notice, count: usize) -> (String, String) {
 pub fn spoken(s: &Shown) -> String {
     match s {
         Shown::Message { newest: n, count } => {
-            let more = if *count > 1 && n.words.is_some() { format!("{}: ", new(*count)) } else { String::new() };
-            more + &read(n, *count)
+            let said = read(n, *count);
+            if *count > 1 && n.words.is_some() {
+                pair(new(*count), said)
+            } else {
+                said
+            }
         }
-        Shown::More { count, from } => format!("{}: {from}", new(*count)),
+        Shown::More { count, from } => pair(new(*count), from),
     }
 }
 fn read(n: &Notice, count: usize) -> String {
     let (title, body) = words(n, count);
     if title == n.from {
-        format!("{title}: {body}")
+        pair(title, body)
     } else {
-        format!("{}: {title}. {body}", n.from)
+        pair(&n.from, format!("{title}. {body}"))
     }
 }
 

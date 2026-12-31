@@ -124,7 +124,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let (v, cfg) = (w.used / 100.0, &st.cfg.ai);
                 f.add(15.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 6.2, 2.4, cfg.shown(v), load_color(&c, v), load_track(&c, v)));
                 f.gap(if f.down { 3.0 } else { 6.0 });
-                f.sized(&percent(cfg.shown(v)), "88%", 12.0, 600, c.text);
+                f.sized(&percent(cfg.shown(v)), &percent(0.88), 12.0, 600, c.text);
             }
             // Somebody may only pay by use.
             None => match on_bar(st).find_map(|(p, _)| p.balance.as_ref()) {
@@ -177,7 +177,7 @@ fn glyph(f: &mut Flow, glyph: char, col: smooth_core::color::Color) {
 }
 fn load(f: &mut Flow, v: f32) {
     let col = if v > 0.8 { load_color(&f.c, v) } else { f.c.text };
-    f.sized(&percent(v), "88%", 12.0, 600, col);
+    f.sized(&percent(v), &percent(0.88), 12.0, 600, col);
 }
 /// As much of it as there is room for. That is none where it stands upright, and what they are about has a sign.
 fn words(f: &mut Flow, s: &str) {
@@ -254,12 +254,12 @@ fn pill(f: &mut Flow, st: &State, monitor: isize) {
         }
         Pill::Volume => {
             glyph(f, volume_glyph(st), c.text);
-            f.sized(&percent(if st.sound.muted { 0.0 } else { st.sound.volume }), "100%", 12.0, 600, c.text);
+            f.sized(&percent(if st.sound.muted { 0.0 } else { st.sound.volume }), &percent(1.0), 12.0, 600, c.text);
         }
         Pill::Light => {
             let Some((v, _)) = st.light else { return };
             glyph(f, g::SUN, c.text);
-            f.sized(&percent(v), "100%", 12.0, 600, c.text);
+            f.sized(&percent(v), &percent(1.0), 12.0, 600, c.text);
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };

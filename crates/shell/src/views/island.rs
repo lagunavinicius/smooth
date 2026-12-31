@@ -381,7 +381,7 @@ pub fn rows(st: &State, i: Island) -> Vec<Row> {
         Island::Apps => {
             v.push(start_button(st));
             if bar.all_screens {
-                let items = [(tr("All"), AppsOn::Everywhere), (tr("All on main"), AppsOn::MainAndOwn), (tr("Only its own"), AppsOn::Own)];
+                let items = [(tr("Every app"), AppsOn::Everywhere), (tr("All on main"), AppsOn::MainAndOwn), (tr("Only its own"), AppsOn::Own)];
                 let items = items.map(|(label, on)| (label.to_string(), bar.apps_on == on, set(move |c| c.bar.apps_on = on)));
                 v.push(Row::Pick { part: Part::OpenApps, sub: tr("On the bar of each screen").into(), items: items.into() });
             }

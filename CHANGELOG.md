@@ -214,6 +214,9 @@ Not released yet. This is what is in so far; more is on its way.
 - The files an app opened last are in its menu on the bar, also when the app leaves that to Windows, as Notepad does.
 - The weather can be that of where you are: Windows is asked once, and only to about a kilometre.
 - A tile in the quick settings for what a second screen shows, as with Win+P (off at first).
+- 22 more languages: Bahasa Indonesia, Català, Dansk, Eesti, Hrvatski, Latviešu, Lietuvių, Nederlands, Norsk bokmål, Română, Slovenčina,
+  Slovenščina, Srpski, Suomi, Svenska, Ελληνικά, Български, Қазақша, Українська, हिन्दी, বাংলা and ไทย. That makes 38. Appointments and
+  timers are understood in each of them.
 
 ### Better
 
@@ -304,6 +307,12 @@ Not released yet. This is what is in so far; more is on its way.
   kept, but an older version of Smooth would start with an empty list.
 - A picture dragged from a web page onto the pill is kept as a picture, not only as its address.
 - The README says what Smooth can see of keys, sound, the screen and the files of other programs.
+- Better words in Spanish, Italian, French, Russian, Czech, Japanese, Korean, Chinese and Vietnamese, closer to the ones Windows uses.
+- French sets a colon apart, writes "1er" for the first of a month and sizes in Ko, Mo and Go. Percent signs stand apart where a language
+  wants it.
+- More ways to say a timer are understood in Russian.
+- The menu of the languages shows all of them side by side.
+- Choices in the settings share their room by what their words need, so that fewer of them are cut.
 
 ### Fixed
 
@@ -396,6 +405,8 @@ Not released yet. This is what is in so far; more is on its way.
 - The menu of a single window no longer offers what belongs to the app whose menu was open before.
 - Buttons and icons in a panel say their names again when the pointer rests on them.
 - Screen readers are told where things are after a list was scrolled.
+- Labels of the tiles in the quick settings lost their end in some languages, although there was room.
+- In several languages long descriptions in the settings were cut.
 - "This evening" is understood in every language: "Film heute Abend um 8:30" is no longer in the morning.
 
 ## 0.6.0

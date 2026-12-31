@@ -7,7 +7,7 @@ use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::calls::Call;
 use smooth_core::config::Island;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{pair, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::thumbs::Button;
 
@@ -86,7 +86,7 @@ pub fn detail(st: &State) -> String {
     if all.is_empty() {
         String::new()
     } else {
-        format!("{}: {}", tr("In a call"), all.join(", "))
+        pair(tr("In a call"), all.join(", "))
     }
 }
 
@@ -144,7 +144,7 @@ fn one(ui: &mut Ui, mut a: Rect, call: &Call) {
     let mut head = a.cut_top(HEAD);
     // Put away next to the clock, a program has no window to bring back, but it knows itself what to do when it is started again.
     let act = if st.wins.iter().any(|w| w.hwnd == call.window) { Act::Window(call.window) } else { Act::App(app.clone()) };
-    let s = ui.spot(rect(head.x - 6.0, head.y - 4.0, head.w + 12.0, HEAD + 8.0), &format!("{name}: {}", tr("Bring to the front")), 14.0, act);
+    let s = ui.spot(rect(head.x - 6.0, head.y - 4.0, head.w + 12.0, HEAD + 8.0), &pair(&name, tr("Bring to the front")), 14.0, act);
     s.detail = tr("In a call").into();
     s.tip = Some(tr("Bring to the front").into());
     ui.picture(&IconRef::App(app), head.cut_left(40.0).center(40.0, 40.0));
