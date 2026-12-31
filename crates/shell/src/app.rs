@@ -1348,7 +1348,7 @@ impl App {
                     self.restyle();
                     self.wallpaper();
                 }
-                self.digits();
+                self.region();
                 self.look_at_keyboard();
                 self.after(Tick::Display, 400);
             }
@@ -2103,10 +2103,11 @@ impl App {
 
     // The desktop around.
 
-    /// The digits that belong to the language where the user is.
-    fn digits(&mut self) {
+    /// What goes by the region of Windows: the digits that belong to the language there, and the day a week begins with.
+    fn region(&mut self) {
         let zero = util::zero_digit(smooth_core::i18n::language_code()).unwrap_or(smooth_core::i18n::zero());
-        if self.gfx.shared.set_locale(smooth_core::i18n::tag(), zero) {
+        let week = std::mem::replace(&mut self.st.week, util::first_day());
+        if self.gfx.shared.set_locale(smooth_core::i18n::tag(), zero) || week != self.st.week {
             self.dirty |= topic::ALL;
         }
     }
@@ -2115,7 +2116,7 @@ impl App {
         let sys = self.st.look;
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&self.st.cfg.general.language, sys.language));
         smooth_core::i18n::set_typed(&util::typed_languages());
-        self.digits();
+        self.region();
         self.st.rtl = smooth_core::i18n::rtl();
         let cfg = &self.st.cfg;
         let dark = match cfg.look.theme {

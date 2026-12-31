@@ -219,8 +219,8 @@ fn pill(f: &mut Flow, st: &State, monitor: isize) {
             }
             (AtRest::Date | AtRest::Weather, _) if f.down => {
                 let day = Date::of(st.now);
-                f.text(smooth_core::i18n::weekday_short(day.weekday()), 10.0, 400, c.dim);
-                f.text(&day.d.to_string(), 14.0, 600, c.text);
+                f.text(smooth_core::i18n::weekday_alone(day.weekday()), 10.0, 400, c.dim);
+                f.text(&st.day_number(day), 14.0, 600, c.text);
             }
             (AtRest::Date | AtRest::Weather, _) => words(f, &resting(st)),
             (AtRest::Words, _) if !f.down && !st.cfg.pill.words.trim().is_empty() => words(f, &resting(st)),

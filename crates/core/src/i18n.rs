@@ -522,24 +522,44 @@ pub fn weekday(w: usize) -> &'static str {
 pub fn weekday_short(w: usize) -> &'static str {
     name(|c| &c.days_short, w % 7)
 }
+/// The short one where it stands alone. Persian shortens to a letter, which only says something in a row of seven.
+pub fn weekday_alone(w: usize) -> &'static str {
+    let short = weekday_short(w);
+    if rtl() && short.chars().count() == 1 {
+        weekday(w)
+    } else {
+        short
+    }
+}
 pub fn month(m: u8) -> &'static str {
     name(|c| &c.months_nominative, (m.max(1) as usize - 1) % 12)
 }
 /// `December 2026`.
 pub fn month_year(d: crate::date::Date) -> String {
-    current().head().month_year.replace("{month}", month(d.m)).replace("{year}", &d.y.to_string())
+    month_and_year(month(d.m), &d.y.to_string())
+}
+/// The same with the month and the year of another calendar.
+pub fn month_and_year(month: &str, year: &str) -> String {
+    current().head().month_year.replace("{month}", month).replace("{year}", year)
 }
 /// Polish names of days are written small, but not at the beginning of a line.
 pub fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
 }
+/// The number of the first day of a month in a date: `1`, or `1er` in French.
+pub fn first_day() -> &'static str {
+    current().head().first_day
+}
 /// `Thursday, December 24` / `czwartek, 24 grudnia`.
 pub fn long_date(d: crate::date::Date) -> String {
     let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
-    let head = current().head();
-    let day = if d.d == 1 { head.first_day.to_string() } else { d.d.to_string() };
-    head.long_date.replace("{weekday}", weekday(d.weekday())).replace("{day}", &day).replace("{month}", month)
+    weekday_and_day(d.weekday(), &d.d.to_string(), month)
+}
+/// The same with the day and the month of another calendar.
+pub fn weekday_and_day(w: usize, day: &str, month: &str) -> String {
+    let day = if day == "1" { first_day() } else { day };
+    current().head().long_date.replace("{weekday}", weekday(w)).replace("{day}", day).replace("{month}", month)
 }
 
 pub fn span(secs: i64) -> String {
@@ -633,6 +653,7 @@ mod tests {
         assert_eq!((rtl(), zero()), (true, '۰'));
         assert_eq!((f(1), f(5)), ("1 پنجره".into(), "5 پنجره".into()));
         assert_eq!((long_date(d), month_year(d)), ("پنجشنبه، 24 دسامبر".into(), "دسامبر 2026".into()));
+        assert_eq!((weekday_short(5), weekday_alone(5)), ("ش", "شنبه"));
         assert_eq!(crate::date::clock(0, false), "12:00 ق.ظ");
         assert_eq!(comma(), "، ");
         assert_eq!(together("4 × 3".into()), "\u{200e}4 × 3\u{200e}\u{200f}");
@@ -723,6 +744,8 @@ mod tests {
         set_language("fr");
         assert_eq!([plural(0, "day", "days"), plural(1, "day", "days"), plural(2, "day", "days")], ["0 jour", "1 jour", "2 jours"].map(String::from));
         assert_eq!((long_date(crate::date::Date::new(2027, 1, 1)), pair("Wi-Fi", 1)), ("vendredi 1er janvier".into(), "Wi-Fi\u{a0}: 1".into()));
+        assert_eq!(crate::calendars::Day::read("1|rajab|rajab|1448|1 rajab|1/7/1448").unwrap().full, "1er rajab");
+        assert_eq!(weekday_and_day(4, "1", "farvardin"), "vendredi 1er farvardin");
         set_language("en");
     }
     /// The texts that only this version of Smooth has.

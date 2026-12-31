@@ -3,7 +3,9 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## Unreleased
+## Only in this version
+
+What the original does not have.
 
 ### New
 
@@ -26,18 +28,40 @@ those who use Smooth: what they will notice, in plain words.
 - Files dropped on a program that is pinned by its shortcut reach it also with two `%` in their name.
 - The words beside the player are found while Spotify's crossfade is on. Spotify then tells every song a few seconds shorter than it is, so
   that many songs had no words, or those of another recording.
-- Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
-- A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until
-  now it only brought their window to the front.
 - Pressing Win over a program that runs as administrator, such as the Task Manager, no longer shows the Start menu of Windows for a moment
   before ours.
 - The bars of the sound wave in the island of the music are round and move smoothly. At the edge of the screen they were cut in steps.
 - The buttons below the preview of Spotify, and of other programs that hand over their pictures the same way, show their icons. There were only
   letters.
 
+## 0.7.1
+
+### Fixed
+
+- Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
+- A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until
+  now it only brought their window to the front.
+
 ## 0.7.0
 
-Not released yet. This is what is in so far; more is on its way.
+Nearly all of this was proposed, sent in or reported by you: 773 pull requests and 563 issues were gone through for it. Most of what is new
+is off until you switch it on, so Smooth looks as before, and the settings have a search field to find it.
+
+### In short
+
+- The bar can stand upright at the left or the right edge, has a left and a right end next to its middle, and can be one strip of glass.
+- Smooth speaks 40 languages. Arabic and Persian are laid out from right to left.
+- The battery in percent, the batteries of Bluetooth devices, an island for the graphics card, and a compact form of everything that is
+  measured.
+- The pill can show the words of the song, a finished download, Caps Lock and a reminder before an event.
+- Start has folders, a list with letters, three sizes and three places to open. Win+X opens the tools of Windows.
+- Apps on the bar show badges and the progress of a copy, take files dropped on them, and can have an icon for every window.
+- Virtual desktops on the bar, touch everywhere, and more ways to use Alt+Tab.
+- Text from a picture, QR codes for links, and a clipboard list that is encrypted on the disk.
+- A calendar panel, a second calendar such as the lunar one, a stopwatch, and the weather hour by hour.
+- Settings can go into a file for another PC, there is a version for ARM, and Smooth calms down while Windows saves energy.
+- The taskbar of Windows should no longer flash on a second screen, and maximized windows follow when the bar moves.
+- It is still one file of 4 MB, and does next to nothing while nothing happens.
 
 ### New
 
@@ -215,8 +239,16 @@ Not released yet. This is what is in so far; more is on its way.
 - The weather can be that of where you are: Windows is asked once, and only to about a kilometre.
 - A tile in the quick settings for what a second screen shows, as with Win+P (off at first).
 - 22 more languages: Bahasa Indonesia, Català, Dansk, Eesti, Hrvatski, Latviešu, Lietuvių, Nederlands, Norsk bokmål, Română, Slovenčina,
-  Slovenščina, Srpski, Suomi, Svenska, Ελληνικά, Български, Қазақша, Українська, हिन्दी, বাংলা and ไทย. That makes 38. Appointments and
-  timers are understood in each of them.
+  Slovenščina, Srpski, Suomi, Svenska, Ελληνικά, Български, Қазақша, Українська, हिन्दी, বাংলা and ไทย. Appointments and timers are
+  understood in each of them.
+- Smooth speaks Arabic and Persian, which makes 40 languages. In both, everything is laid out from right to left: the bar, all panels, menus
+  and fields. Clocks, codes, pictures and the keys of the player stay as they are.
+- Numbers are written with the digits that Windows uses in your region.
+- Quick entries, timers and sums understand Arabic and Persian words, digits and signs.
+- A second calendar can stand below the days of the month: Persian, Islamic, Hebrew, or the lunar one of China, Vietnam or Korea (Settings →
+  General, off by default). Today is then also named beside the date and in the tip of the clock.
+- Months, days and dates can go by the Persian, Islamic or Hebrew calendar (Settings → General → Calendar). Your appointments keep their
+  dates.
 
 ### Better
 
@@ -313,6 +345,7 @@ Not released yet. This is what is in so far; more is on its way.
 - More ways to say a timer are understood in Russian.
 - The menu of the languages shows all of them side by side.
 - Choices in the settings share their room by what their words need, so that fewer of them are cut.
+- The week begins with the day Windows begins it with in your region, and can also begin on Saturday. What you have chosen before stays.
 
 ### Fixed
 

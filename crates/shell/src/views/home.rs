@@ -6,7 +6,7 @@ use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::color::Color;
 use smooth_core::date::{countdown, minutes, part, Part};
-use smooth_core::i18n::{capital, long_date, pair, tr, weekday_short};
+use smooth_core::i18n::{capital, pair, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Cmd, Track};
@@ -42,9 +42,9 @@ fn weeks(st: &State) -> usize {
     if !st.month {
         return 1;
     }
-    let first = smooth_core::date::Date::new(st.day.y, st.day.m, 1);
-    let start = first.week_start(st.cfg.general.week_starts_monday);
-    ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
+    let (first, len) = st.month_of(st.day);
+    let start = first.week_start(st.first_day());
+    ((first.days() - start.days() + len) as usize).div_ceil(7)
 }
 
 /// What there is room for.
@@ -152,7 +152,11 @@ pub fn draw(ui: &mut Ui) {
     ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
-    ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+    let mut date = capital(&st.long_date(st.today()));
+    if let Some(d) = st.second(st.today()) {
+        date += &format!(" · {}", d.full);
+    }
+    ui.text(&date, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if parts.media {
         media(ui, a.cut_top(116.0));
@@ -610,7 +614,6 @@ pub fn body(ui: &mut Ui) {
 fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     let (st, c) = (ui.st, ui.c);
     let (whole, weeks) = (fixed.is_some() || st.month, fixed.unwrap_or_else(|| weeks(st)));
-    let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
     ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks as f32 * 40.0));
     let mut head = a.cut_top(34.0);
@@ -620,16 +623,22 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = smooth_core::i18n::month_year(st.day);
+    let title = st.month_year(st.day);
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     if fixed.is_none() {
         ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
         ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
+        head.cut_left(8.0);
     }
     ui.text(&title, t, 14.0, 600, c.text);
+    // What the chosen day is called in the second calendar, if that fits.
+    if let Some(d) = st.second(st.day).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
+        ui.text(&d.full, head, 12.0, 400, c.faint);
+    }
 
-    let first = if whole { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
+    let (from, len) = st.month_of(st.day);
+    let first = if whole { from } else { st.day }.week_start(st.first_day());
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
@@ -646,17 +655,38 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
             }
             let col = if on {
                 c.on_accent
-            } else if whole && d.m != st.day.m {
+            } else if whole && !(0..len).contains(&(d.days() - from.days())) {
                 c.faint
             } else {
                 c.text
             };
-            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+            let mut number = rect(q.x, q.y - 1.0, q.w, q.h - 4.0);
+            let mut dots = q.bottom() - 6.5;
+            let mut detail = String::new();
+            // The day of the second calendar goes between the two, so that the month needs no more room.
+            if let Some(o) = st.second(d) {
+                number.y -= 4.5;
+                dots += 2.5;
+                let color = if on || col == c.faint {
+                    col
+                } else if o.marked(st.cfg.general.second_calendar) {
+                    c.accent
+                } else {
+                    c.dim
+                };
+                // The first of a month says which one it is.
+                let short = if o.first() && ui.p.measure(&o.title, 9.0, 400) <= r.w { &o.title } else { &o.number };
+                ui.center(short, rect(r.x, q.y + 18.0, r.w, 12.0), 9.0, 400, color);
+                detail = o.full.clone();
+            }
+            ui.center(&st.day_number(d), number, 13.5, 600, col);
             let n = st.count(d, 3);
             for k in 0..n {
-                ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+                ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, dots, 1.7, if on { c.on_accent } else { c.accent });
             }
-            ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+            let spot = ui.spot(q, &st.long_date(d), 12.0, Act::Day(d));
+            spot.role = Role::Radio(on);
+            spot.detail = detail;
         }
     }
     a.cut_top(8.0);

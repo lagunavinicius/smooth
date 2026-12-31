@@ -4,15 +4,16 @@ use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::arrange::Mode;
+use smooth_core::calendars::{self, Day};
 use smooth_core::calls::{self, Call, Calls};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Bar, Border, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Bar, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::habits::Habits;
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics;
@@ -126,6 +127,9 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The calendars to choose from, for the months and as the second one.
+    Calendar,
+    SecondCalendar,
     /// The typefaces to choose from.
     Fonts,
     /// The screens to change the settings for.
@@ -819,6 +823,8 @@ pub struct State {
     pub look: os::util::SystemLook,
     /// The language is read from right to left, and so everything is laid out.
     pub rtl: bool,
+    /// The day a week begins with in the region of Windows: 0 = Monday … 6 = Sunday.
+    pub week: usize,
     /// While a contrast theme is on in Windows, its colours are the ones to use.
     pub contrast: Option<Contrast>,
     pub pal: Palette,
@@ -1096,6 +1102,7 @@ impl State {
             cfg,
             look,
             rtl: false,
+            week: 0,
             contrast: None,
             accent,
             now,
@@ -1294,6 +1301,16 @@ impl State {
             Clock::H12 => false,
         }
     }
+    /// The day weeks begin with: 0 = Monday … 6 = Sunday.
+    pub fn first_day(&self) -> usize {
+        use smooth_core::config::Week;
+        match self.cfg.general.week {
+            Week::Auto => self.week,
+            Week::Monday => 0,
+            Week::Saturday => 5,
+            Week::Sunday => 6,
+        }
+    }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
     }
@@ -1309,13 +1326,39 @@ impl State {
             self.clock(smooth_core::date::minutes(secs))
         }
     }
+    /// A day in the calendar that months go by. `None` for the Gregorian one, about which nobody needs to be asked.
+    fn dated(&self, day: Date) -> Option<Rc<Day>> {
+        let of = self.cfg.general.calendar;
+        (of != Calendar::Gregorian).then(|| os::calendars::day(of, day))?
+    }
+    /// And in the second one, if there is one.
+    pub fn second(&self, day: Date) -> Option<Rc<Day>> {
+        let of = self.cfg.general.second_calendar;
+        (of != self.cfg.general.calendar).then(|| os::calendars::day(of, day))?
+    }
+    /// `24`, `Thursday, December 24` and `December 2026`, in the calendar in use.
+    pub fn day_number(&self, day: Date) -> String {
+        self.dated(day).map_or_else(|| day.d.to_string(), |d| d.number.clone())
+    }
+    pub fn long_date(&self, day: Date) -> String {
+        self.dated(day).map_or_else(|| i18n::long_date(day), |d| i18n::weekday_and_day(day.weekday(), &d.number, &d.month))
+    }
+    pub fn month_year(&self, day: Date) -> String {
+        self.dated(day).map_or_else(|| i18n::month_year(day), |d| i18n::month_and_year(&d.title, &d.year))
+    }
+    /// The first day of the month a day is in, and how many days that has.
+    pub fn month_of(&self, day: Date) -> (Date, i64) {
+        calendars::month(day, |d| self.dated(d)?.number.parse().ok()).unwrap_or((Date::new(day.y, day.m, 1), day.month_len() as i64))
+    }
     /// Today as the bar would show it.
     pub fn bar_date(&self, how: DateShows) -> String {
-        let (day, d) = (self.today(), smooth_core::i18n::weekday_short(self.today().weekday()));
+        let (day, d) = (self.today(), smooth_core::i18n::weekday_alone(self.today().weekday()));
+        // Windows writes a date in the calendar of the region, which may be another one.
+        let short = || self.dated(day).map_or_else(|| os::util::short_date(day), |d| d.digits.clone());
         match how {
-            DateShows::Day => format!("{d} {}", day.d),
-            DateShows::Windows => os::util::short_date(day),
-            DateShows::Full => format!("{d} {}", os::util::short_date(day)),
+            DateShows::Day => format!("{d} {}", self.day_number(day)),
+            DateShows::Windows => short(),
+            DateShows::Full => format!("{d} {}", short()),
             DateShows::Off => String::new(),
         }
     }
@@ -1946,7 +1989,7 @@ impl State {
     /// The day so many leaves of the calendar further: months when a `whole` one is open, otherwise weeks.
     pub fn leaf(&self, n: i64, whole: bool) -> Date {
         if whole {
-            self.day.add_months(n as i32)
+            calendars::further(self.day, n, |d| self.dated(d)?.number.parse().ok()).unwrap_or_else(|| self.day.add_months(n as i32))
         } else {
             self.day.add(n * 7)
         }
@@ -2221,6 +2264,15 @@ pub mod tests {
         st.day = Date::new(2026, 1, 31);
         assert_eq!(st.leaf(-1, false), Date::new(2026, 1, 24));
         assert_eq!([st.leaf(1, true), st.leaf(-2, true)], [Date::new(2026, 2, 28), Date::new(2025, 11, 30)]);
+        assert_eq!(st.month_of(st.day), (Date::new(2026, 1, 1), 31));
+        // The months of Iran begin between ours: this is 31 Ordibehesht, and Mehr has only 30 days.
+        st.cfg.general.calendar = Calendar::Persian;
+        st.day = Date::new(2026, 5, 21);
+        assert_eq!((st.month_of(st.day), st.day_number(st.day).as_str()), ((Date::new(2026, 4, 21), 31), "31"));
+        assert_eq!([st.leaf(1, true), st.leaf(5, true), st.leaf(1, false)], [Date::new(2026, 6, 21), Date::new(2026, 10, 22), Date::new(2026, 5, 28)]);
+        // The same one twice says nothing.
+        st.cfg.general.second_calendar = Calendar::Persian;
+        assert_eq!(st.second(st.day), None);
     }
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {

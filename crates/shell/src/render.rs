@@ -631,6 +631,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-island-apps" => What::Menu(Menu::Island(Island::Apps)),
         "menu-icons" => What::Menu(Menu::Part(Island::Apps, Part::Icons)),
         "menu-island" => What::Menu(Menu::Island(Island::Status)),
+        "menu-calendar" => What::Menu(Menu::Calendar),
+        "menu-calendars" => What::Menu(Menu::SecondCalendar),
         "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),

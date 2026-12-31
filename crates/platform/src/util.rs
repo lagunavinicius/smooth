@@ -249,6 +249,11 @@ pub fn zero_digit(language: &str) -> Option<char> {
     region(LOCALE_SNATIVEDIGITS).chars().next().map(|c| if plain { '0' } else { c })
 }
 
+/// The day a week begins with where the user is: 0 = Monday … 6 = Sunday.
+pub fn first_day() -> usize {
+    region(LOCALE_IFIRSTDAYOFWEEK).parse().unwrap_or(0)
+}
+
 /// A date the way Windows writes it on its own taskbar, with the changes the user made to that.
 pub fn short_date(d: smooth_core::date::Date) -> String {
     let day = SYSTEMTIME { wYear: d.y as u16, wMonth: d.m as u16, wDay: d.d as u16, ..Default::default() };

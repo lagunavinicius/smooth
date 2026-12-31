@@ -810,7 +810,7 @@ fn content(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(6.0);
                 return;
             }
-            let long = smooth_core::i18n::long_date(day);
+            let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
             let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
             chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
                 let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
@@ -1277,7 +1277,7 @@ pub fn greeting(st: &State) -> String {
 /// What the pill says while nothing is going on.
 pub fn resting(st: &State) -> String {
     match st.cfg.pill.at_rest {
-        AtRest::Date | AtRest::Weather => smooth_core::i18n::capital(&smooth_core::i18n::long_date(Date::of(st.now))),
+        AtRest::Date | AtRest::Weather => smooth_core::i18n::capital(&st.long_date(Date::of(st.now))),
         AtRest::Words if !st.cfg.pill.words.trim().is_empty() => st.cfg.pill.words.trim().into(),
         _ => greeting(st),
     }
@@ -1724,8 +1724,8 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             (AtRest::Weather | AtRest::Date, _) => {
                 let day = Date::of(st.now);
                 f.gap(8.0);
-                f.text(smooth_core::i18n::weekday_short(day.weekday()), 11.0, 400, c.dim);
-                f.text(&day.d.to_string(), 17.0, 600, c.text);
+                f.text(smooth_core::i18n::weekday_alone(day.weekday()), 11.0, 400, c.dim);
+                f.text(&st.day_number(day), 17.0, 600, c.text);
                 f.gap(9.0);
             }
             _ => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),

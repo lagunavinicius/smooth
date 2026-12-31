@@ -8,7 +8,7 @@ use crate::ui::*;
 use smooth_core::color::Color;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
-use smooth_core::i18n::{english, percent, plural, tr};
+use smooth_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
 use smooth_core::notices::Shows as Reads;
 use smooth_core::release::Version;
 use smooth_core::search::mentions;
@@ -372,6 +372,19 @@ macro_rules! picks {
     };
 }
 
+pub fn calendar_name(of: Calendar) -> &'static str {
+    match of {
+        Calendar::Off => tr("Off"),
+        Calendar::Gregorian => tr("Gregorian calendar"),
+        Calendar::Persian => tr("Persian calendar"),
+        Calendar::Islamic => tr("Islamic calendar"),
+        Calendar::Hebrew => tr("Hebrew calendar"),
+        Calendar::Chinese => tr("Chinese lunar calendar"),
+        Calendar::Vietnamese => tr("Vietnamese lunar calendar"),
+        Calendar::Korean => tr("Korean lunar calendar"),
+    }
+}
+
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
@@ -403,7 +416,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.language",
             "general.size",
             "general.clock",
-            "general.week_starts_monday",
+            "general.week",
+            "general.calendar",
+            "general.second_calendar",
             "general.replace_taskbar",
             "games.step_aside",
             "tools.task_manager",
@@ -595,7 +610,13 @@ fn general(l: &mut List) {
     let size = st.size.unwrap_or(cfg.general.size);
     l.amount(tr("Size"), &format!("{size}%"), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::Size);
     l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
-    l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+    let [monday, saturday, sunday] = [0, 5, 6].map(|w| capital(weekday_alone(w)));
+    l.pick(tr("First day of the week"), "", picks!(cfg.general.week, general.week; tr("Automatic") => Week::Auto, &monday => Week::Monday, &saturday => Week::Saturday, &sunday => Week::Sunday));
+    let widest = Calendar::ALL.iter().map(|of| l.ui.p.measure(calendar_name(*of), 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Calendar"), "", calendar_name(cfg.general.calendar), widest, Menu::Calendar);
+    // The one in use already is no second one.
+    let second = Some(cfg.general.second_calendar).filter(|of| *of != cfg.general.calendar).unwrap_or(Calendar::Off);
+    l.select(tr("Second calendar"), tr("Such as lunar days, below those of the month"), calendar_name(second), widest, Menu::SecondCalendar);
     l.section("Windows");
     if !st.installed {
         l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);

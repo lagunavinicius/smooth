@@ -163,6 +163,18 @@ choice!(
 );
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
+choice!(
+    /// The day a week begins with. `Auto`: the one Windows has for the region.
+    Week { Auto, Monday, Saturday, Sunday }
+);
+choice!(
+    /// The calendars a day can be shown in. `Off` is only for the second one.
+    Calendar { Off, Gregorian, Persian, Islamic, Hebrew, Chinese, Vietnamese, Korean }
+);
+impl Calendar {
+    /// Those whose months can be the ones on show.
+    pub const MAIN: [Self; 4] = [Self::Gregorian, Self::Persian, Self::Islamic, Self::Hebrew];
+}
 choice!(Units { Celsius, Fahrenheit });
 choice!(
     /// How Start shows all apps: as tiles, or as a list under letters.
@@ -441,7 +453,11 @@ pub struct General {
     /// Win+S opens our search, not that of Windows.
     pub search_key: bool,
     pub clock: Clock,
-    pub week_starts_monday: bool,
+    pub week: Week,
+    /// What months, days and years are counted by.
+    pub calendar: Calendar,
+    /// Another one, whose days stand below those of the month.
+    pub second_calendar: Calendar,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
@@ -1364,7 +1380,9 @@ impl Default for General {
             clips_key: true,
             search_key: true,
             clock: Clock::Auto,
-            week_starts_monday: true,
+            week: Week::Auto,
+            calendar: Calendar::Gregorian,
+            second_calendar: Calendar::Off,
             welcomed: false,
             updates: true,
         }
@@ -1684,6 +1702,10 @@ impl Config {
         if !t.is_empty() && !named("order", "call") {
             c.bar.order.retain(|i| *i != Island::Call);
         }
+        // Up to 0.6 a week began on Monday or on Sunday, whatever Windows said.
+        if let Some(monday) = t.get("general").filter(|g| g.get("week").is_none()).and_then(|g| g.get("week_starts_monday")?.as_bool()) {
+            c.general.week = if monday { Week::Monday } else { Week::Sunday };
+        }
         c.repair();
         c
     }
@@ -1699,6 +1721,9 @@ impl Config {
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
+        }
+        if !Calendar::MAIN.contains(&self.general.calendar) {
+            self.general.calendar = Calendar::Gregorian;
         }
         let size = &mut self.general.size;
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
@@ -2004,6 +2029,18 @@ mod tests {
         for n in &all {
             assert!(!["token", "secret", "password", "refresh", "session"].iter().any(|s| n.contains(s)), "{n}");
         }
+    }
+    #[test]
+    fn a_week_begins_as_before() {
+        let week = |t: &str| Config::parse(t).general.week;
+        assert_eq!([week(""), week("[general]\nweek_starts_monday = true"), week("[general]\nweek_starts_monday = false")], [Week::Auto, Week::Monday, Week::Sunday]);
+        assert_eq!(week("[general]\nweek_starts_monday = true\nweek = \"saturday\""), Week::Saturday, "what was chosen since counts");
+    }
+    #[test]
+    fn not_every_calendar_can_be_the_main_one() {
+        let of = |main: &str| Config::parse(&format!("[general]\ncalendar = \"{main}\"\nsecond_calendar = \"chinese\"")).general;
+        let read = ["persian", "chinese", "off", "maya"].map(|c| (of(c).calendar, of(c).second_calendar));
+        assert_eq!(read, [Calendar::Persian, Calendar::Gregorian, Calendar::Gregorian, Calendar::Gregorian].map(|c| (c, Calendar::Chinese)));
     }
     #[test]
     fn a_file_of_another_program_holds_no_settings() {
@@ -2586,6 +2623,10 @@ mod tests {
             let (mut old, mut new) = (BTreeMap::new(), BTreeMap::new());
             values(&file.parse().unwrap(), "", &mut old);
             values(&toml::to_string_pretty(&c).unwrap().parse().unwrap(), "", &mut new);
+            // A week begins with a day that is named, and with the same one.
+            let monday = old.remove("general/week_starts_monday").unwrap().as_bool().unwrap();
+            old.insert("general/week".into(), if monday { "monday" } else { "sunday" }.into());
+            old.insert("general/second_calendar".into(), "off".into());
             // The size is a number now, and the button for the desktop has its place at the right end.
             old.insert("general/size".into(), toml::Value::Float(size));
             old.insert("bar/order".into(), order);

@@ -146,7 +146,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let days = quickadd::sum(q, smooth_core::date::Date::of(st.now));
     if let Some(sum) = days {
         let (title, sub, copy) = match sum {
-            quickadd::Sum::Day(d) => (smooth_core::i18n::capital(&smooth_core::i18n::long_date(d)), d.key(), d.key()),
+            quickadd::Sum::Day(d) => (smooth_core::i18n::capital(&st.long_date(d)), d.key(), d.key()),
             quickadd::Sum::Days(n) => (smooth_core::i18n::plural(n, "day", "days"), q.to_string(), n.to_string()),
         };
         v.push(hit(&title, &sub, IconRef::Glyph(g::CALENDAR), tr("Result"), Act::Copy(copy), 1000));

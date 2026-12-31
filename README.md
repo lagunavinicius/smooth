@@ -8,7 +8,7 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.6, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.7, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
@@ -37,7 +37,8 @@ notification, a volume change, a microphone or camera in use, a login code to co
 - player with seeking, a volume of its own and, if you switch them on, the words of the song; timer, stopwatch and focus mode;
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event. The pill can remind you a few
-  minutes before one, and when it is a video call, a click joins it.
+  minutes before one, and when it is a video call, a click joins it. The days of a second calendar can stand below those of the
+  month: the Persian, Islamic or Hebrew one, or the lunar one of China, Vietnam or Korea. The first three can also count the months.
 
 **Notifications** can have an island of their own. It is gone while there are none. Otherwise it is a mark at the edge of the screen, or the icons of the last apps
 with a number, as you like. A new message opens it to a small card, which goes back by itself; a click opens what it belongs to, and a click on the island the list by app.
@@ -210,7 +211,7 @@ about one of this version.
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one. Programs a file names, and paths on other computers, are left out.
 
-Needs Windows 11, on x64 or ARM64. So far it has run on one build of Windows, 26300.
+Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.
 
 **Updates** are off in this version: it does not look for new ones, and it neither downloads nor installs anything. Those of the original program would take
 its place. A new version is a new build.
@@ -221,11 +222,11 @@ Release build of the original program, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Wind
 
 | | |
 |---|---|
-| Program file | 4.2 MB, nothing beside it |
+| Program file | 4 MB, nothing beside it |
 | From starting it to seeing the bar | 120–150 ms |
-| Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
-| Private memory, three screens | 37 MB |
-| Processor while nothing is touched | 0.4–0.9 % of one core (of sixteen), with the memory, processor and disk islands on |
+| Private memory, one 1080p screen | 20 MB; 44 MB after Start has shown its apps |
+| Private memory, three screens | 26 MB |
+| Processor while nothing is touched | 0.2–0.4 % of one core (of sixteen), with the memory, processor and disk islands on |
 | The guard process | under 1 MB |
 
 The interface sleeps between events, and the compositor moves things at the refresh rate of each screen without it. Processor

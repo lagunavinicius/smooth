@@ -8,6 +8,7 @@ pub mod blink;
 pub mod bluetooth;
 pub mod bubble;
 pub mod calc;
+pub mod calendars;
 pub mod calls;
 pub mod codes;
 pub mod config;
