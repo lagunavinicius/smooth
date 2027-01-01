@@ -22,6 +22,7 @@ What the original does not have.
 - Files held over an app that opens none, such as Explorer or a game of Steam, now say so beside the pointer, and nothing happens when you
   let go. They went to the stash before.
 - The round corners of the live pictures in the previews of windows are smooth. They were cut in steps.
+- When the words of a song could not be fetched, they are looked for again after 5 seconds, then 15. It took a minute before.
 
 ### Fixed
 

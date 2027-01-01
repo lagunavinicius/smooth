@@ -43,11 +43,12 @@ impl PartialEq for Id {
 }
 
 enum Entry {
-    /// The answer is on its way.
-    Asked,
+    /// The answer is on its way, after so many that failed.
+    Asked(usize),
     /// `None`: there are no words for it.
     Known(Option<Rc<Song>>),
-    Failed(Instant),
+    /// When, and how many in a row.
+    Failed(Instant, usize),
 }
 
 /// What is there to be shown for a song.
@@ -83,16 +84,16 @@ impl Lyrics {
     }
     pub fn words(&self, id: &Id) -> Words {
         match self.entry(id) {
-            None | Some(Entry::Asked) => Words::Coming,
+            None | Some(Entry::Asked(_)) => Words::Coming,
             Some(Entry::Known(Some(s))) if !s.lines.is_empty() || !s.plain.is_empty() => Words::Here(s.clone()),
-            Some(Entry::Known(_) | Entry::Failed(_)) => Words::None,
+            Some(Entry::Known(_) | Entry::Failed(..)) => Words::None,
         }
     }
     /// A song that stands still does not go on asking until somebody answers.
     pub fn step(&self, id: &Id, playing: bool, now: Instant) -> Step {
         match self.entry(id) {
             None => Step::Ask,
-            Some(Entry::Failed(at)) if playing => match lyrics::ask_again_in(Some(*at), now) {
+            Some(Entry::Failed(at, n)) if playing => match lyrics::ask_again_in(*n, *at, now) {
                 Duration::ZERO => Step::Ask,
                 left => Step::Wait(left),
             },
@@ -107,7 +108,11 @@ impl Lyrics {
         self.kept.push((id, e));
     }
     pub fn asked(&mut self, id: Id) {
-        self.put(id, Entry::Asked);
+        let failed = match self.entry(&id) {
+            Some(Entry::Failed(_, n)) => *n,
+            _ => 0,
+        };
+        self.put(id, Entry::Asked(failed));
     }
     /// Words that are there without anybody having been asked, for pictures and tests.
     pub fn made_up(&mut self, id: Id, lines: Vec<Line>) {
@@ -118,15 +123,13 @@ impl Lyrics {
     /// now. An answer nobody waits for any more, because the switch is off since, is thrown away. Returns whether it was
     /// kept.
     pub fn answered(&mut self, id: Id, answer: Result<Vec<Song>, ()>, now: Instant) -> bool {
-        let waited = matches!(self.entry(&id), Some(Entry::Asked));
-        if waited {
-            let entry = match answer {
-                Ok(songs) => Entry::Known(self.pick(&id, &songs).cloned().map(Rc::new)),
-                Err(()) => Entry::Failed(now),
-            };
-            self.put(id, entry);
-        }
-        waited
+        let Some(Entry::Asked(failed)) = self.entry(&id) else { return false };
+        let entry = match (answer, *failed) {
+            (Ok(songs), _) => Entry::Known(self.pick(&id, &songs).cloned().map(Rc::new)),
+            (Err(()), n) => Entry::Failed(now, n + 1),
+        };
+        self.put(id, entry);
+        true
     }
     /// The recording for a song. What its recordings say about the player counts for this one already.
     fn pick<'a>(&mut self, id: &Id, songs: &'a [Song]) -> Option<&'a Song> {
@@ -213,13 +216,20 @@ mod tests {
     #[test]
     fn an_error_is_not_the_last_word() {
         let (mut l, now) = (Lyrics::default(), Instant::now());
+        // Soon at first, and then ever later.
+        for wait in [5, 15, 60, 60] {
+            l.asked(id("A"));
+            assert!(matches!(l.words(&id("A")), Words::Coming));
+            l.answered(id("A"), Err(()), now);
+            assert!(matches!(l.words(&id("A")), Words::None));
+            assert_eq!(l.step(&id("A"), true, now + Duration::from_secs(1)), Step::Wait(Duration::from_secs(wait - 1)));
+            assert_eq!(l.step(&id("A"), true, now + Duration::from_secs(wait)), Step::Ask);
+            // Nobody listens, so there is no hurry.
+            assert_eq!(l.step(&id("A"), false, now + Duration::from_secs(wait)), Step::Nothing);
+        }
         l.asked(id("A"));
-        l.answered(id("A"), Err(()), now);
-        assert!(matches!(l.words(&id("A")), Words::None));
-        assert_eq!(l.step(&id("A"), true, now + Duration::from_secs(20)), Step::Wait(Duration::from_secs(40)));
-        assert_eq!(l.step(&id("A"), true, now + Duration::from_secs(60)), Step::Ask);
-        // Nobody listens, so there is no hurry.
-        assert_eq!(l.step(&id("A"), false, now + Duration::from_secs(60)), Step::Nothing);
+        assert!(l.answered(id("A"), Ok(vec![found("[00:01.00]one\n[00:02.00]two")]), now));
+        assert!(matches!(l.words(&id("A")), Words::Here(_)));
     }
     #[test]
     fn nothing_arrives_after_switching_off() {
