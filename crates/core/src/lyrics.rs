@@ -18,8 +18,9 @@ const LETTERS: usize = 300;
 const NAME: usize = 500;
 /// A larger offset, in milliseconds, is a mistake.
 const OFFSET: u32 = 600_000;
-/// The least time between two questions about a song that brought nothing.
-const AGAIN: Duration = Duration::from_secs(60);
+/// The seconds between two questions about a song, after the first one that failed, the second, and every other. Most failures pass
+/// at once; a service that is down is not pressed.
+const AGAIN: [u64; 3] = [5, 15, 60];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
@@ -191,9 +192,9 @@ pub fn around(lines: &[Line], t: f64, before: usize, after: usize) -> Around {
     Around { current, shown, next_at: next_at(lines, t) }
 }
 
-/// How long to wait before asking about a song whose last question, at `last`, brought nothing.
-pub fn ask_again_in(last: Option<Instant>, now: Instant) -> Duration {
-    last.map_or(Duration::ZERO, |l| AGAIN.saturating_sub(now.saturating_duration_since(l)))
+/// How long to wait before asking about a song once more, after so many questions in a row that `failed`, the last one at `last`.
+pub fn ask_again_in(failed: usize, last: Instant, now: Instant) -> Duration {
+    Duration::from_secs(AGAIN[failed.clamp(1, AGAIN.len()) - 1]).saturating_sub(now.saturating_duration_since(last))
 }
 
 #[cfg(test)]
@@ -252,9 +253,9 @@ mod tests {
     #[test]
     fn waits_before_asking_again() {
         let then = Instant::now();
-        let after = |s| ask_again_in(Some(then), then + Duration::from_secs(s));
-        assert_eq!(ask_again_in(None, then), Duration::ZERO);
-        assert_eq!([0, 1, 59, 60, 600].map(|s| after(s).as_secs()), [60, 59, 1, 0, 0]);
+        let after = |failed, s| ask_again_in(failed, then, then + Duration::from_secs(s)).as_secs();
+        assert_eq!([0, 1, 5, 600].map(|s| after(1, s)), [5, 4, 0, 0]);
+        assert_eq!([0, 1, 2, 3, 4, usize::MAX].map(|n| after(n, 0)), [5, 5, 15, 60, 60, 60]);
     }
     #[test]
     fn survives_odd_input() {

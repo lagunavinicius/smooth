@@ -507,7 +507,7 @@ Two switches want them, both off from the start: `pill.lyrics` for music in the 
 `shell/lyrics.rs` whom to ask and when, `views/music.rs` how it looks.
 
 - lrclib.net is asked once for a song that has been there for 700 ms, whether the player is open or not, so that the panel opens at its size. The last
-  24 answers stay in memory and nowhere else. After an error it takes a minute, and a song that stands still is not asked about again. An answer
+  24 answers stay in memory and nowhere else. After an error it is asked again in 5 seconds, then in 15 and then every minute, and a song that stands still is not asked about again. An answer
   belongs to the song it was asked for and is never shown for another.
 - The panel is wider only if there is something to read. For what is not found, instrumental or went wrong it stays as it is without
   lyrics: an empty place with an excuse in it is worth less than none. While the next song is looked up it keeps its width, so it changes at most once
