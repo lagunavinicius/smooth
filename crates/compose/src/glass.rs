@@ -4,6 +4,7 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
+use crate::hem::{Hem, Trim};
 use crate::notch::{self, Way};
 use crate::seam::Seam;
 use smooth_motion::{Animated, Fade, Spring, FULL};
@@ -47,6 +48,8 @@ pub struct GlassStyle {
     shadow_reach: f32,
     /// How far it falls, and which way.
     shadow_drop: (f32, f32),
+    /// The far side of what is black.
+    hem: Option<Hem>,
 }
 
 impl GlassStyle {
@@ -67,7 +70,11 @@ impl GlassStyle {
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop), hem: None })
+    }
+    /// The same, where the far side of what is black has a hem.
+    pub fn hemmed(self, hem: Option<Hem>) -> GlassStyle {
+        GlassStyle { hem, ..self }
     }
     /// The same for what lies at another edge of the screen, `way` as for `new`.
     pub fn falling(&self, way: (f32, f32)) -> GlassStyle {
@@ -224,6 +231,7 @@ pub struct Glass {
     /// What is known about its sides, if it can be small.
     seam: RefCell<Option<Seam>>,
     mark: RefCell<Option<Mark>>,
+    trim: RefCell<Option<Trim>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
@@ -317,6 +325,7 @@ impl Glass {
             solid: Cell::new(None),
             seam: RefCell::new(None),
             mark: RefCell::new(None),
+            trim: RefCell::new(None),
             frost: RefCell::new(None),
         })
     }
@@ -407,7 +416,10 @@ impl Glass {
             seam.thick(self, if p.edge.is_some() { 2.0 } else { 1.0 })?;
         }
         match (&*self.seam.borrow(), self.solid.get()) {
-            (Some(seam), Some(solid)) => self.harden(seam, solid.colors(p)),
+            (Some(seam), Some(solid)) => {
+                let hem = s.hem.filter(|_| solid == Solid::Black && p.edge.is_none() && !self.way().upright());
+                self.harden(seam, solid.colors(p), hem)
+            }
             (Some(seam), None) => self.sew(seam, s, p),
             _ => Ok(()),
         }
@@ -416,6 +428,9 @@ impl Glass {
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
+        if let Some(t) = &*self.trim.borrow() {
+            t.resize(s)?;
+        }
         self.content.Parent()?.cast::<Visual>()?.SetSize(s)
     }
 
@@ -528,7 +543,7 @@ impl Glass {
         near.max(high.left(now, FLAT * k))
     }
     /// What is solid has no shine, no shadow and nothing behind it.
-    fn harden(&self, seam: &Seam, (fill, low, high): (Color, Color, Color)) -> Result<()> {
+    fn harden(&self, seam: &Seam, (fill, low, high): (Color, Color, Color), hem: Option<Hem>) -> Result<()> {
         self.backdrop.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(fill))?)?;
         let way = self.way();
         let ((x, y), (w, h)) = (way.from(), way.size());
@@ -538,12 +553,19 @@ impl Glass {
         self.veil.SetIsVisible(false)?;
         self.shadow.SetIsVisible(false)?;
         let brush = self.gfx.compositor.CreateColorBrush()?;
-        brush.StartAnimation(h!("Color"), &self.ink(seam, high, low)?)?;
+        brush.StartAnimation(h!("Color"), &self.ink(seam, high, hem.map_or(low, |h| h.mark))?)?;
         for v in seam.rims.iter().chain([&self.rim]) {
             stroke(v)?.SetStrokeBrush(&brush)?;
         }
         self.trace(seam)?;
-        seam.close(self, 0.0, false)
+        if let Some(old) = self.trim.take() {
+            old.remove(self)?;
+        }
+        seam.hem(self, hem.is_some())?;
+        if let Some(hem) = hem {
+            self.trim.replace(Some(Trim::new(self, seam, &hem, high, &brush.cast()?)?));
+        }
+        seam.close(self, 0.0, false, hem.is_some())
     }
     /// The colour of the line along it, which is another one for a mark.
     fn ink(&self, seam: &Seam, usual: Color, mark: Color) -> Result<ExpressionAnimation> {
@@ -583,7 +605,7 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(way.pair(&format!("{w} + {o} * (2 + {LEFT} + {RIGHT})"), &format!("{h} + {o} * 2")))?)?;
         // A mark lies on the ground, and what still belongs together throws none on each other.
         self.shadow.StartAnimation(h!("Opacity"), &expr(format!("(1 - j.low) * (1 - Max({LEFT}, {RIGHT}))"))?)?;
-        seam.close(self, o, matches!(s.backdrop, Backdrop::Wallpaper(_)))
+        seam.close(self, o, matches!(s.backdrop, Backdrop::Wallpaper(_)), false)
     }
     /// The edge that it or its mark hangs on.
     pub(crate) fn way(&self) -> Way {

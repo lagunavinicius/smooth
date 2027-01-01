@@ -1,6 +1,8 @@
 //! The sign of the styles for the night: a bat with its wings spread. It is a drawing of our own, and the same in every language.
-use smooth_compose::Painter;
+use crate::state::State;
+use smooth_compose::{Cut, Hem, Painter};
 use smooth_core::color::Color;
+use smooth_core::config::Motif;
 use smooth_core::{rect, Rect};
 
 /// A part of the outline: straight to a point, or drawn towards one or two others on the way there.
@@ -82,6 +84,17 @@ pub fn corner(card: Rect, taken: &[Rect]) -> Option<(f32, f32)> {
 pub fn sign(p: &Painter, at: (f32, f32), col: Color) {
     p.light(at, LIGHT, col.alpha(0.45));
     draw(p, at, SIGN, col, None);
+}
+
+/// The hem of what is black, which belongs to the same style.
+pub fn hem(st: &State) -> Option<Hem> {
+    let (cut, line) = match st.motif() {
+        Motif::Off => return None,
+        Motif::Signal => (Cut::Cape, None),
+        Motif::Rain => (Cut::Torn, None),
+        Motif::Deco => (Cut::Steps, Some(st.black.accent.alpha(0.75))),
+    };
+    Some(Hem { cut, line, mark: st.black.accent.alpha(0.9) })
 }
 
 #[cfg(test)]

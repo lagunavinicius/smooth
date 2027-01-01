@@ -1598,7 +1598,8 @@ fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32,
     let outline = Outline::new(r, radius, k, layout::way(edge), hangs, shared);
     let small = deep <= 7.0 * k;
     let (fill, low, high) = solid.unwrap_or(Solid::Mark).colors(&st.pal);
-    let ink = if small { low } else { high };
+    let hem = views::wings::hem(st).filter(|_| solid == Some(Solid::Black) && !edge.upright());
+    let ink = if small { hem.map_or(low, |h| h.mark) } else { high };
     // Whatever is solid has the same line in all sizes.
     let bare = small || solid.is_some();
     let thick = if bare { k } else { 1.0 };
@@ -1650,7 +1651,19 @@ fn seam(p: &mut Painter, (pw, ph): (u32, u32), st: &State, r: Rect, radius: f32,
 fn island(p: &mut Painter, size: (u32, u32), st: &State, r: Rect, radius: f32, joint: Joint, shared: Sides, mark: Option<Rect>, scale: f32) {
     match (joint, mark) {
         (Joint::Plain, _) => glass(p, st, r, radius),
-        (Joint::Joined(e, solid), _) => seam(p, size, st, r, radius, e, true, shared, scale, Some(solid)),
+        (Joint::Joined(e, solid), _) => {
+            seam(p, size, st, r, radius, e, true, shared, scale, Some(solid));
+            if let Some(hem) = views::wings::hem(st).filter(|_| solid == Solid::Black) {
+                for d in smooth_compose::hem::drawn(&hem, r, radius, 1.0, layout::way(e), solid.colors(&st.pal).2) {
+                    let at = rect(0.0, 0.0, p.size.0, p.size.1);
+                    if d.filled {
+                        p.contours(&[d.points], at, d.color);
+                    } else {
+                        p.trace(&[d.points], false, at, 1.0, d.color);
+                    }
+                }
+            }
+        }
         (Joint::Small(e), Some(r)) => seam(p, size, st, r, r.w.min(r.h) / 2.0, e, true, shared, scale, Some(Solid::Mark)),
         (Joint::Small(e), None) => seam(p, size, st, r, radius, e, false, shared, scale, None),
     }

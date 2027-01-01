@@ -77,6 +77,13 @@ blur between backdrop and tint that takes care of those (`Glass::over`). And Win
 as there is glass in the window: whatever opens above the bar would make all of it brighter or darker. So one point of glass lies there at all times
 (`Overlay::feel`).
 
+A style for the night (`look.motif`, `core/motif.rs`) is a choice that makes others: the dark theme, an accent, corners and a typeface, all of which can be
+changed afterwards. What they were before is kept in `look.before`, as long as a style is on and no longer, and *Off* puts it back; going from one style to the next
+leaves it alone. Besides, it has colours for dark glass (`Palette::on_glass`) and shapes of its own (`views/wings.rs`): a bat for the mark on the start button, for
+the knob on the line of a song and in the corner of a notification, if no word or button is there. Its own accent is used as it is, as it was chosen for that glass;
+any other is made readable on it. Light glass stays as it always is. In a contrast theme there are neither the colours nor the shapes (`State::motif`),
+and the row is not in the settings.
+
 What hangs on the edge of the screen is no glass (`Glass::join`, `compose/seam.rs`): one colour, a line of one unit along its outline, no tint and no shadow.
 It widens in a soft curve where it meets the edge and is round on the other side. A mark, an island and a panel are the same shape in
 different sizes: `compose/notch.rs` works the curves out from the height, once as expressions for the compositor and once in Rust for tests and
@@ -95,6 +102,11 @@ the soft ends are jagged. One that is told to float (*Capsule*) is ordinary glas
   22 % for all that is higher, or it would be lost on a dark wallpaper. What is painted on it uses the dark colours (`views::palette`).
 - A *mark* is what is left of an island: a nearly solid fill and a line against it (`Palette::mark`). Plain glass that thin cannot be seen where the
   theme and the wallpaper look alike. Glass that floats turns into the same below 7 units of height and begins to do so at 18.
+
+With a style, what is black has a hem on its far side (`compose/hem.rs`): one list of points for each cut, which the compositor and `--render` both draw. How deep it
+is follows from the height of the glass by an expression, so it grows and goes with the springs: none up to 60 units of height, all of it from 130 on, and
+28 units at the most. A mark has a small one in the accent. It lies below the glass and fills up its round corners, and the line of the glass ends where its own
+begins. It is no part of the input region, so a click on it belongs to the program below. Upright pieces and those in the glass of the bar have none.
 
 Two pieces that touch are one: on a side that is *shared* (`Sides`, `layout::shared`) there is no end, no line and no shadow. That moves with the same spring as the glass.
 

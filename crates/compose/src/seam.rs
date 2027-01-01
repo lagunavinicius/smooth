@@ -29,7 +29,7 @@ const WIDE: f32 = 4096.0;
 
 /// Tells the compositor about a path of Direct2D.
 #[implement(IGeometrySource2D, IGeometrySource2DInterop)]
-struct Path(ID2D1Geometry);
+pub(crate) struct Path(pub ID2D1Geometry);
 impl IGeometrySource2D_Impl for Path_Impl {}
 impl IGeometrySource2DInterop_Impl for Path_Impl {
     fn GetGeometry(&self) -> Result<ID2D1Geometry> {
@@ -80,10 +80,10 @@ pub(crate) struct Seam {
 
 impl Seam {
     /// `j` in formulas. `wide` and `high` are the soft ends as they are at the moment, `low` how much it is only a mark, `line`
-    /// how thick the line along it is, and `whole` how much there is of the glass and not of its mark.
+    /// how thick the line along it is, `hem` how much there is of a hem, and `whole` how much there is of the glass and not of its mark.
     pub fn new(glass: &Glass) -> Result<Seam> {
         let (props, h) = (glass.gfx.compositor.CreatePropertySet()?, glass.way().size().1);
-        for n in NAMES.iter().chain(&[h!("wide"), h!("high"), h!("low"), h!("line")]) {
+        for n in NAMES.iter().chain(&[h!("wide"), h!("high"), h!("low"), h!("line"), h!("hem")]) {
             props.InsertScalar(n, 0.0)?;
         }
         props.InsertScalar(h!("whole"), 1.0)?;
@@ -176,10 +176,18 @@ impl Seam {
         }
         Ok(())
     }
+    /// Let it have a hem from a certain height on, or none any more.
+    pub fn hem(&self, glass: &Glass, on: bool) -> Result<()> {
+        if on {
+            self.props.StartAnimation(h!("hem"), &self.expr(glass, &crate::hem::grows())?)
+        } else {
+            put(&self.props, h!("hem"), 0.0)
+        }
+    }
     /// The outline goes on beyond a side that is shared, but the glass and the line do not, and where there are soft ends the
     /// line stops above them. Until it is no longer shared, nothing goes any further there, not even the shadow. `reach`: how
-    /// far that does, `whole`: the backdrop is a picture as large as the screen.
-    pub fn close(&self, glass: &Glass, reach: f32, whole: bool) -> Result<()> {
+    /// far that does, `whole`: the backdrop is a picture as large as the screen. `hem`: the line does not go all the way round.
+    pub fn close(&self, glass: &Glass, reach: f32, whole: bool, hem: bool) -> Result<()> {
         let (c, way, up) = (&glass.gfx.compositor, glass.way(), glass.up());
         let ((x, y), (w, h)) = (way.from(), way.size());
         let open = c.CreateRectangleGeometry()?;
@@ -188,8 +196,15 @@ impl Seam {
             _ if up > 0.0 => format!("{y} + j.high"),
             _ => format!("{y} + {h} - j.high - {FAR}"),
         };
+        let ends = crate::hem::line_ends();
+        let (from, far) = match (hem, up) {
+            (true, u) if u > 0.0 => (from, ends),
+            (true, _) => (format!("{y} + {h} - j.high - {ends}"), ends),
+            (false, 0.0) => (from, (2.0 * FAR).to_string()),
+            (false, _) => (from, FAR.to_string()),
+        };
         open.StartAnimation(h!("Offset"), &self.expr(glass, &way.pair(x, &from))?)?;
-        open.StartAnimation(h!("Size"), &self.expr(glass, &way.pair(w, &(if up == 0.0 { 2.0 * FAR } else { FAR }).to_string()))?)?;
+        open.StartAnimation(h!("Size"), &self.expr(glass, &way.pair(w, &far))?)?;
         let open = c.CreateGeometricClipWithGeometry(&open)?;
         glass.rim.SetClip(&open)?;
         if up == 0.0 {
