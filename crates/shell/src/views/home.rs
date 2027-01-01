@@ -5,6 +5,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::color::Color;
+use smooth_core::config::Motif;
 use smooth_core::date::{countdown, minutes, part, Part};
 use smooth_core::i18n::{capital, pair, tr, weekday_short};
 use smooth_core::stash::StashKind;
@@ -390,6 +391,8 @@ pub(super) fn progress(ui: &mut Ui, t: &Track, mut row: Rect, w: f32) {
     ui.right(&ends[1], row.cut_right(w), 11.5, 400, c.dim);
     seek(ui, t, row);
 }
+/// How wide the knob is with a style for the night.
+const WINGS: f32 = 28.0;
 /// How far the song is, to be moved where the player allows it.
 fn seek(ui: &mut Ui, t: &Track, line: Rect) {
     let (tint, c) = (music_color(ui.st, &ui.c), ui.c);
@@ -398,7 +401,15 @@ fn seek(ui: &mut Ui, t: &Track, line: Rect) {
     ui.p.fill(bar, 2.0, c.track);
     ui.p.fill(ui.fixed(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), bar), 2.0, tint);
     if t.can_seek {
-        ui.p.circle(ui.fixed(rect(bar.x + bar.w * v, bar.y, 0.0, 4.0), bar).x, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+        let knob = tint.mix(c.text, 0.3);
+        if ui.st.motif() == Motif::Off {
+            ui.p.circle(ui.fixed(rect(bar.x + bar.w * v, bar.y, 0.0, 4.0), bar).x, bar.cy(), 5.0, knob);
+        } else {
+            // It is wider than the round one, and must not reach into the times at the ends.
+            let x = (bar.w * v).clamp(WINGS / 2.0 - 4.0, bar.w - WINGS / 2.0 + 4.0);
+            let gap = if c.dark { Color::BLACK } else { c.solid };
+            super::wings::draw(ui.p, (ui.fixed(rect(bar.x + x, bar.y, 0.0, 4.0), bar).x, bar.cy()), WINGS, knob, Some(gap));
+        }
         let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
         s.role = Role::Slider;
         s.glow = None;

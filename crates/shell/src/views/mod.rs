@@ -20,6 +20,7 @@ pub mod switcher;
 pub mod update;
 pub mod welcome;
 pub mod widgets;
+pub mod wings;
 
 use crate::state::*;
 use crate::ui::{Ctx, Ui};

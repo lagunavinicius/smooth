@@ -221,6 +221,34 @@ impl Shared {
         let m = self.extent(text, size, weight, Some(w), '0', true);
         (m.1, m.2)
     }
+    /// The room that the words of each row of a wrapped paragraph take, counted from where its rows begin.
+    pub fn taken(&self, text: &str, size: f32, weight: u16, w: f32) -> Vec<Rect> {
+        let text = shown(text, self.zero.get(), false).into_owned();
+        let rows = || unsafe {
+            let l = self.layout(&text, size, weight, Some(w))?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            l.GetMetrics(&mut m)?;
+            let (mut lines, mut n) = (vec![DWRITE_LINE_METRICS::default(); m.lineCount as usize], 0);
+            l.GetLineMetrics(Some(&mut lines), &mut n)?;
+            let (mut at, mut y, mut out) = (0, 0.0, vec![]);
+            for line in &lines {
+                let words = line.length - line.trailingWhitespaceLength;
+                let mut found = vec![DWRITE_HIT_TEST_METRICS::default(); words as usize];
+                let mut n = 0;
+                if words > 0 {
+                    l.HitTestTextRange(at, words, 0.0, 0.0, Some(&mut found), &mut n)?;
+                }
+                let found = &found[..n as usize];
+                let (left, right) = (found.iter().map(|m| m.left).fold(f32::MAX, f32::min), found.iter().map(|m| m.left + m.width).fold(0.0, f32::max));
+                if left < right {
+                    out.push(rect(0.0, y, right - left, line.height));
+                }
+                (at, y) = (at + line.length, y + line.height);
+            }
+            Ok(out)
+        };
+        rows().unwrap_or_else(|_: windows::core::Error| vec![rect(0.0, 0.0, w, 1e5)])
+    }
     fn extent(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, zero: char, anywhere: bool) -> (f32, f32, u32) {
         let key = (text.to_string(), (size * 100.0) as u32, weight, zero, wrap.map_or(u32::MAX, |w| (w * 100.0) as u32), anywhere);
         if let Some(m) = self.widths.borrow().get(&key) {
@@ -515,6 +543,35 @@ impl<'a> Painter<'a> {
         });
         if let (Some(g), Some(b)) = (g, self.brush(col)) {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
+    /// The lines of such outlines. `closed`: each leads back to where it begins.
+    pub fn trace(&self, all: &[Vec<(f32, f32)>], closed: bool, a: Rect, width: f32, col: Color) {
+        let a = self.at(a);
+        let g = self.path(|s| unsafe {
+            for o in all {
+                let Some((first, rest)) = o.split_first() else { continue };
+                s.BeginFigure(v2(a.x + first.0, a.y + first.1), D2D1_FIGURE_BEGIN_HOLLOW);
+                rest.iter().for_each(|p| s.AddLine(v2(a.x + p.0, a.y + p.1)));
+                s.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+            }
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
+    /// A soft light around a point, which is gone so far from it.
+    pub fn light(&self, (x, y): (f32, f32), far: f32, col: Color) {
+        let x = self.at_x(x);
+        let stops = [(0.0, 1.0), (0.35, 0.62), (0.7, 0.16), (1.0, 0.0)].map(|(position, a)| D2D1_GRADIENT_STOP { position, color: c(col.alpha(col.a * a)) });
+        let b = unsafe {
+            self.dc.cast::<ID2D1RenderTarget>().and_then(|t| t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)).and_then(|s| {
+                let round = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: v2(x, y), gradientOriginOffset: v2(0.0, 0.0), radiusX: far, radiusY: far };
+                self.dc.CreateRadialGradientBrush(&round, None, &s)
+            })
+        };
+        if let Ok(b) = b {
+            unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: far, radiusY: far }, &b) }
         }
     }
     /// Closed outlines filled with a colour, counted from the corner of `a`. One inside of another is a hole.

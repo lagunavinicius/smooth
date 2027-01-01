@@ -244,6 +244,8 @@ pub enum Drawn {
     Mark,
     /// The same as four plain squares.
     Squares,
+    /// What takes the place of `Mark` with a style for the night.
+    Wings,
     /// The name of an island while they are being arranged.
     Tag(Tag),
 }
@@ -288,6 +290,10 @@ impl Drawn {
     pub fn turns(&self) -> bool {
         matches!(self, Drawn::Mark | Drawn::Squares)
     }
+    /// Whether it is the sign of Start at all, which stands on nothing.
+    pub fn sign(&self) -> bool {
+        self.turns() || matches!(self, Drawn::Wings)
+    }
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -296,7 +302,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Tag(a), Drawn::Tag(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
+            (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) | (Drawn::Wings, Drawn::Wings) => true,
             _ => false,
         }
     }
@@ -697,6 +703,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.w.min(r.h) / 2.0, *col),
         Drawn::Tag(t) => t.draw(p, c, r),
+        Drawn::Wings => crate::views::wings::draw(p, (r.cx(), r.cy()), r.w, c.accent, None),
         // Four drops around a point, or four squares; the same in every language.
         Drawn::Mark | Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

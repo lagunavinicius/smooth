@@ -5,7 +5,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::{Align, TextStyle};
-use smooth_core::config::Island;
+use smooth_core::config::{Island, Motif};
 use smooth_core::i18n::{pair, plural, tr};
 use smooth_core::notices::{Notice, Shown};
 use smooth_core::toast::callers;
@@ -149,6 +149,15 @@ pub fn draw_card(ui: &mut Ui) {
     ui.text(&head, rect(X, 12.0, WORDS - 24.0, 17.0), 11.5, 400, c.dim);
     ui.text(&title, rect(X, 29.0, WORDS, 20.0), 13.5, 600, c.text);
     ui.p.text(&body, rect(X, TOP, WORDS, a.h - TOP - 14.0), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.text.alpha(0.86), wrap: true });
+    if st.motif() != Motif::Off {
+        let sh = ui.p.shared();
+        let line = |t: &str, size, weight, y, w: f32, h| rect(X, y, sh.measure(t, size, weight, None).0.min(w), h);
+        let mut taken = vec![face, rect(a.w - 38.0, 8.0, 28.0, 28.0), line(&head, 11.5, 400, 12.0, WORDS - 24.0, 17.0), line(&title, 13.5, 600, 29.0, WORDS, 20.0)];
+        taken.extend(sh.taken(&body, 12.5, 400, WORDS).iter().map(|r| rect(X, TOP + r.y, r.w, r.h)));
+        if let Some(at) = super::wings::corner(a, &taken) {
+            super::wings::sign(ui.p, at, c.accent);
+        }
+    }
     // Several are more than anybody should throw away unread.
     if let Shown::Message { newest, .. } = shown {
         ui.icon_button(rect(a.w - 38.0, 8.0, 28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(newest.id));

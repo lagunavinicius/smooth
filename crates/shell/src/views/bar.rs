@@ -7,7 +7,7 @@ use smooth_core::agents::{Maker, Phase};
 use smooth_core::battery::{rings, Peripheral};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Motif, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -1148,10 +1148,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
         f.add(SLOT, |ui, r| {
             let a = cell(r, edge, 36.0, 32.0);
+            let mark = if st.motif() == Motif::Off { Drawn::Mark } else { Drawn::Wings };
             let draw = match start {
                 StartButton::Squares => Drawn::Squares,
-                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
-                _ => Drawn::Mark,
+                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(mark, |b| Drawn::Icon(b, 1.0)),
+                _ => mark,
             };
             ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
             let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));

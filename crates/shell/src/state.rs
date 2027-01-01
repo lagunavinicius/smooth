@@ -7,7 +7,7 @@ use smooth_core::arrange::Mode;
 use smooth_core::calendars::{self, Day};
 use smooth_core::calls::{self, Call, Calls};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Bar, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Bar, Border, Calendar, Config, Corner, DateShows, Hide, Island, Motif, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::drops::Offer;
 use smooth_core::edit::TextBox;
@@ -1268,6 +1268,14 @@ impl State {
             Saving::Never => false,
         }
     }
+    /// The style whose shapes are drawn. In a contrast theme there is none: people who need one need the shapes they know.
+    pub fn motif(&self) -> Motif {
+        if self.contrast.is_some() {
+            Motif::Off
+        } else {
+            self.cfg.look.motif
+        }
+    }
     /// The accent that the settings say, if they say one. They can say any colour, also one that would be lost on dark glass; that of
     /// a style goes with its own glass.
     pub fn told_accent(&self, dark: bool) -> Option<Color> {
@@ -2063,7 +2071,6 @@ pub mod tests {
     }
     #[test]
     fn a_style_colours_dark_glass_and_nothing_else() {
-        use smooth_core::config::Motif;
         let mut st = with(vec![]);
         let plain = |dark| Palette::new(dark, st.accent, st.cfg.look.tint);
         let (dark, light) = (plain(true), plain(false));
@@ -2078,11 +2085,11 @@ pub mod tests {
         // The user's choice of a border goes first.
         st.cfg.look.border = Border::Off;
         st.colour(true, st.accent);
-        assert_eq!(st.pal.rim.0.a, 0.0);
+        assert_eq!((st.pal.rim.0.a, st.motif()), (0.0, Motif::Deco));
         // A contrast theme goes before all of that.
         st.contrast = Some(Contrast { window: Color::BLACK, text: Color::WHITE, highlight: Color::WHITE, highlight_text: Color::BLACK, link: Color::WHITE });
         st.colour(true, st.accent);
-        assert_eq!((st.pal, st.black), (Palette::contrast(st.contrast.unwrap()), st.pal));
+        assert_eq!((st.pal, st.black, st.motif()), (Palette::contrast(st.contrast.unwrap()), st.pal, Motif::Off));
         (st.contrast, st.cfg.look) = (None, Default::default());
         st.colour(true, st.accent);
         assert_eq!((st.pal, st.black), (dark, dark));
