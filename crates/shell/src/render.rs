@@ -93,6 +93,10 @@ pub fn run(args: &[String]) -> Result<()> {
                 if has("light") { [0xfffaef, 0x3d3d3d, 0x903909, 0xfff5e3, 0x1c5e75] } else { [0x000000, 0xffffff, 0xd6b4fd, 0x2b2b2b, 0x8080ff] }.map(rgb);
             st.contrast = Some(Contrast { window, text, highlight, highlight_text, link });
         }
+        // A style brings its colour; the rest of the settings is as `set=` says.
+        if st.cfg.look.motif != smooth_core::config::Motif::Off {
+            st.accent = st.told_accent(st.pal.dark).unwrap_or(st.accent);
+        }
         st.colour(st.pal.dark, st.accent);
         if !st.cfg.status.names_keyboard(&[1, 2]) {
             st.keyboard = Default::default();

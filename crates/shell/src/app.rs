@@ -16,7 +16,6 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
-use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
 };
@@ -2126,8 +2125,7 @@ impl App {
         };
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
-            // The file can say any colour, also one that would be lost on dark glass.
-            c => Color::parse(c).map(|c| if dark { smooth_core::color::readable(c) } else { c }),
+            _ => self.st.told_accent(dark),
         };
         let accent = accent.unwrap_or(self.st.accent);
         self.motion = Motion {

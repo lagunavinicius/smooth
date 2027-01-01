@@ -1268,6 +1268,13 @@ impl State {
             Saving::Never => false,
         }
     }
+    /// The accent that the settings say, if they say one. They can say any colour, also one that would be lost on dark glass; that of
+    /// a style goes with its own glass.
+    pub fn told_accent(&self, dark: bool) -> Option<Color> {
+        let look = &self.cfg.look;
+        let own = look.motif.wear().is_some_and(|w| w.accent.eq_ignore_ascii_case(&look.accent));
+        Color::parse(&look.accent).map(|c| if dark && !own { smooth_core::color::readable(c) } else { c })
+    }
     /// The colours for everything.
     pub fn colour(&mut self, dark: bool, accent: Color) {
         if let Some(c) = self.contrast {
@@ -1277,10 +1284,20 @@ impl State {
             return;
         }
         let look = &self.cfg.look;
+        // Light glass is the same with every style.
         let made = |dark| {
             let mut p = Palette::new(dark, accent, look.tint);
+            let wear = look.motif.wear().filter(|_| dark);
+            if let Some(w) = wear {
+                p = p.on_glass(w.glass);
+            }
             let line = match look.border {
-                Border::Normal => return p,
+                Border::Normal => {
+                    if let Some(c) = wear.and_then(|w| w.rim) {
+                        p.rim = (c.alpha(0.34), c.alpha(0.13));
+                    }
+                    return p;
+                }
                 Border::Clear if dark => Color::WHITE.alpha(0.45),
                 Border::Clear => Color::BLACK.alpha(0.30),
                 Border::Off => Color::WHITE.alpha(0.0),
@@ -2043,6 +2060,32 @@ pub mod tests {
             let ink = |id| st.button_pictures.get(&(1, id)).map(|b| b.bgra[(3 * 8 + 3) * 4] > 127);
             assert_eq!([1, 2, 3].map(ink), [Some(dark), Some(dark), None]);
         }
+    }
+    #[test]
+    fn a_style_colours_dark_glass_and_nothing_else() {
+        use smooth_core::config::Motif;
+        let mut st = with(vec![]);
+        let plain = |dark| Palette::new(dark, st.accent, st.cfg.look.tint);
+        let (dark, light) = (plain(true), plain(false));
+        for m in Motif::ALL.iter().filter(|m| **m != Motif::Off) {
+            st.cfg.look.motif = *m;
+            st.colour(true, st.accent);
+            assert!(st.pal == st.black && st.pal.tint != dark.tint && st.pal.solid != dark.solid, "{m:?}");
+            assert_eq!(st.pal.rim != dark.rim, *m == Motif::Deco);
+            st.colour(false, st.accent);
+            assert_eq!(st.pal, light, "{m:?}");
+        }
+        // The user's choice of a border goes first.
+        st.cfg.look.border = Border::Off;
+        st.colour(true, st.accent);
+        assert_eq!(st.pal.rim.0.a, 0.0);
+        // A contrast theme goes before all of that.
+        st.contrast = Some(Contrast { window: Color::BLACK, text: Color::WHITE, highlight: Color::WHITE, highlight_text: Color::BLACK, link: Color::WHITE });
+        st.colour(true, st.accent);
+        assert_eq!((st.pal, st.black), (Palette::contrast(st.contrast.unwrap()), st.pal));
+        (st.contrast, st.cfg.look) = (None, Default::default());
+        st.colour(true, st.accent);
+        assert_eq!((st.pal, st.black), (dark, dark));
     }
     #[test]
     fn a_click_goes_to_the_button_as_it_is_now_or_to_nobody() {

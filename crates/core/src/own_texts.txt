@@ -15,6 +15,7 @@ Another one disconnects the account
 Apps hidden from the bar
 Arrange
 Arrange the islands
+Art deco
 As the bar
 As the bar does
 Away from the edges there are no details. Point at a summary and the island comes out.
@@ -30,6 +31,7 @@ Choose some in Wallpaper Engine
 Clean screen
 Click to open the prompt
 Colour
+Colours and shapes for the night
 Complete
 Computer
 Connect Spotify
@@ -98,6 +100,7 @@ Put back
 Put it away
 Ready in the stash
 Ready-made modes
+Red rain
 Redirect address
 Redo
 Release to put it away
@@ -113,6 +116,7 @@ Sends title, artist and length of each song to lrclib.net
 Show in the pill
 Show only who it is from
 Shuffle
+Signal
 Smaller
 Smooth was not connected. You can close this page.
 Speaker
@@ -133,6 +137,7 @@ Spotify was at another song. Try again.
 Spotify's dashboard for developers
 Start Wallpaper Engine
 Starting…
+Style
 Summary
 Switch islands on or off and choose what each one shows
 TV

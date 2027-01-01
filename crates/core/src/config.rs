@@ -3,6 +3,7 @@ use crate::agents::Maker;
 use crate::arrange::Arrangement;
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::motif::Before;
 use crate::place::Place;
 use crate::spotify::ClientId;
 use crate::stand::{has_summary, Rest, Stand};
@@ -55,6 +56,10 @@ choice!(
 choice!(
     /// Ready-made places for the islands: all in the middle, or Start and the apps on the left and the clock on the right.
     Layout { Middle, Windows }
+);
+choice!(
+    /// A style for the night, which brings its own colours, corners, typeface and shapes. See `motif.rs`.
+    Motif { Off, Signal, Rain, Deco }
 );
 choice!(
     /// Whether the bar lies on one strip of glass from side to side: never, while a window fills the screen, or always.
@@ -497,6 +502,10 @@ pub struct Look {
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
+    pub motif: Motif,
+    /// What `motif` has taken the place of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<Before>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1405,6 +1414,8 @@ impl Default for Look {
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
+            motif: Motif::Off,
+            before: None,
         }
     }
 }
@@ -1734,12 +1745,16 @@ impl Config {
             pins.repair();
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        for part in [&mut self.look.shadows, &mut self.look.corners] {
+        let (corners, accent) = self.look.before.as_mut().map(|b| (&mut b.corners, &mut b.accent)).unzip();
+        for part in [&mut self.look.shadows, &mut self.look.corners].into_iter().chain(corners) {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
         }
-        if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
-            self.look.accent.clear();
+        for accent in [&mut self.look.accent].into_iter().chain(accent) {
+            if !matches!(accent.as_str(), "" | "windows") && Color::parse(accent).is_none() {
+                accent.clear();
+            }
         }
+        self.look.settle();
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         let shows = self.alerts.shows;
         self.alerts.shows_of.retain(|_, s| *s != shows);
@@ -1808,6 +1823,10 @@ impl Config {
                 Some(v) => part.insert(key.into(), v.clone()),
                 None => part.remove(key),
             };
+            if (section, key) == ("look", "motif") {
+                // What it has taken the place of would come back otherwise.
+                part.remove("before");
+            }
         }
         let mut c = Config::parse(&t.to_string());
         if keys.iter().any(|k| k.as_ref() == "bar.order") && c.bar.has_tray() {

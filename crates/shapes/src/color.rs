@@ -229,6 +229,12 @@ impl Palette {
             }
         }
     }
+    /// The same on dark glass of another colour, which lets as much through. `solid` is a little lighter, as it has nothing behind it.
+    pub fn on_glass(mut self, (top, low): (Color, Color)) -> Self {
+        self.tint = (top.alpha(self.tint.0.a), low.alpha(self.tint.1.a));
+        self.solid = top.mix(Color::WHITE, 0.015);
+        self
+    }
     /// The filling and the outline of something of this glass that is so small that it would get lost on what is behind it:
     /// nearly solid, with a line that differs from both.
     pub fn mark(&self) -> (Color, Color) {
@@ -318,6 +324,14 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn another_glass_lets_as_much_through_and_keeps_its_text() {
+        let p = Palette::new(true, rgb(0xf5c400), 0.62);
+        let q = p.on_glass((rgb(0x14161b), rgb(0x0a0b0e)));
+        assert_eq!((q.tint.0.a, q.tint.1.a, q.solid.a), (p.tint.0.a, p.tint.1.a, 1.0));
+        assert_eq!(Palette { tint: p.tint, solid: p.solid, ..q }, p);
+        assert!(q.solid.mix(q.faint.alpha(1.0), q.faint.a).contrast(q.solid) >= 4.5);
     }
     #[test]
     fn a_mark_is_seen_on_whatever_is_behind_it() {

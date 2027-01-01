@@ -426,6 +426,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "tools.settings",
         ],
         Page::Look => &[
+            "look.motif",
             "look.theme",
             "look.glass",
             "look.tint",
@@ -647,6 +648,9 @@ fn look(l: &mut List) {
     if !own {
         l.note(tr("A contrast theme is switched on in Windows, so its colours are used here too."));
     } else {
+        let all = [(tr("Off"), Motif::Off), (tr("Signal"), Motif::Signal), (tr("Red rain"), Motif::Rain), (tr("Art deco"), Motif::Deco)];
+        let all = all.map(|(name, m)| (name.to_string(), cfg.look.motif == m, Act::Set(Rc::new(move |c: &mut Config| c.look.choose(m)))));
+        l.choose(tr("Style"), tr("Colours and shapes for the night"), &all);
         l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
         if st.look.transparency {
             l.pick(
