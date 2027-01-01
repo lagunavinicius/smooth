@@ -70,7 +70,7 @@ pub fn draw(p: &Painter, (x, y): (f32, f32), wide: f32, col: Color, gap: Option<
 const SIGN: f32 = 27.0;
 const LIGHT: f32 = 26.0;
 /// Closer than that nothing may be. Further out the light is so faint that nobody sees it on a word.
-const NEAR: f32 = 18.0;
+const NEAR: f32 = 20.0;
 /// The middle of the sign at the lower right of a card, if none of these is too close.
 pub fn corner(card: Rect, taken: &[Rect]) -> Option<(f32, f32)> {
     let at = (card.right() - 25.0, card.bottom() - 21.0);

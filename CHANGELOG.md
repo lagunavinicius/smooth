@@ -13,7 +13,7 @@ What the original does not have.
   shows what is up next. It is off until you set it up under Settings → Islands → Music, where it says how.
 - With that account the music can move to another device: a button in the player lists your phone, speakers and computers on which Spotify is open.
   A click on one goes on playing there, and back again. What is paused stays paused.
-- Three styles for the night, under Settings → Appearance → Style: Signal in yellow, Red rain and Art deco in gold. Each brings its colours, its
+- Three styles for the night, under Settings → Appearance → Night style: Signal in yellow, Red rain and Art deco in gold. Each brings its colours, its
   corners and its typeface, a bat on the start button, on the line of the song and on notifications, and a player whose lower edge is cut like a
   cape, like torn cloth or in steps. You can change all of that afterwards, and "Off" brings back what you had before.
 - What the search has learned from your choices can be cleared, under Settings → Privacy → "Forget what the search has learned".

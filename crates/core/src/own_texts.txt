@@ -137,7 +137,7 @@ Spotify was at another song. Try again.
 Spotify's dashboard for developers
 Start Wallpaper Engine
 Starting…
-Style
+Night style
 Summary
 Switch islands on or off and choose what each one shows
 TV

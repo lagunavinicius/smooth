@@ -52,11 +52,9 @@ impl Before {
 }
 
 impl Look {
-    /// Put a style on, another one in its place, or take it off. Whatever the user changes after that stays until the next choice.
+    /// Put a style on, another one in its place, or take it off. Whatever the user changes after that stays until the next choice,
+    /// and the same style once more brings back what is its own.
     pub fn choose(&mut self, m: Motif) {
-        if m == self.motif {
-            return;
-        }
         self.motif = m;
         if let Some(w) = m.wear() {
             // From one style to the next there is nothing of the user's to remember.
@@ -73,10 +71,19 @@ impl Look {
         match (self.motif.wear(), self.before.take()) {
             (None, Some(b)) => (self.theme, self.accent, self.corners, self.font) = (b.theme, b.accent, b.corners, b.font),
             (Some(w), None) => {
-                let was = Before::of(self);
+                let (mut was, none) = (Before::of(self), Before::default());
+                // What is the style's already says nothing about what was there before.
+                if was.accent == w.accent {
+                    (was.accent, was.theme) = (none.accent, none.theme);
+                }
+                if was.corners == w.corners {
+                    was.corners = none.corners;
+                }
+                if was.font == w.font {
+                    was.font = none.font;
+                }
                 self.put_on(w);
-                // If all of it is the style already, what was there before got lost.
-                self.before = Some(if was == Before::of(self) { Before::default() } else { was });
+                self.before = Some(was);
             }
             (_, before) => self.before = before,
         }
@@ -114,10 +121,10 @@ mod tests {
         assert!(worn(&l, Motif::Signal));
         l.choose(Motif::Rain);
         assert!(worn(&l, Motif::Rain));
-        // What is changed in between belongs to the style, and the same style again leaves it alone.
-        l.accent = "#ffffff".into();
+        // What is changed in between belongs to the style, and the same style again takes it back.
+        (l.accent, l.corners) = ("#ffffff".into(), 90.0);
         l.choose(Motif::Rain);
-        assert_eq!(l.accent, "#ffffff");
+        assert!(worn(&l, Motif::Rain));
         l.choose(Motif::Deco);
         assert!(worn(&l, Motif::Deco));
         l.choose(Motif::Off);
@@ -160,6 +167,12 @@ mod tests {
             l.choose(Motif::Off);
             assert_eq!(l, Look { accent: accent.into(), ..Look::default() }, "{before}");
         }
+    }
+    #[test]
+    fn a_colour_of_the_style_is_not_taken_for_one_of_the_user() {
+        let mut l = Config::parse("[look]\ntheme = \"dark\"\naccent = \"#F5C400\"\ncorners = 60.0\nfont = \"\"\nmotif = \"signal\"").look;
+        l.choose(Motif::Off);
+        assert_eq!(l, Look { corners: 60.0, ..Look::default() });
     }
     #[test]
     fn resetting_the_page_takes_the_style_off() {
